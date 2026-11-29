@@ -222,6 +222,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - デフォルトブランチの自動検出: ローカルに `origin/HEAD` の参照が無いクローン（新しく clone したクラウドのセッションなど）では、`git ls-remote --symref origin HEAD` で origin に問い合わせる（参照は書かない）。サイクルのフェーズの `branch verify` は、それでもデフォルトブランチを決められなければ、ブランチ名が合っていても `baseResolved: false` を返して終了コード 2 で止まる（`prBase` が null のまま `ok: true` で先へ進まないため）。`/security-review` を使えるかの判定は、従来どおりローカルの参照だけで行う（#142）
 - **「中」の知見の置き場を絞った**: `persistence.md` に、スキル・`workflow`・`conventions`・フックには高だけを置き、ユーザーの指示に由来する中や複数回挙がった中も上げないことを明記した。ユーザーに直されたことはそれだけでは重要度の根拠にならず、進め方の指示は従わないと誤りが成果物に残るときだけ高として残す。重要度で絞るのは落とし穴と基準で、`overview`・`decisions`・`constraints`・`glossary` へ昇格させる事実は重要度で落とさない。どのリポジトリでも起きる進め方の改善は `workflow` ではなく `upstream` に書く。retrospective は指示をすべて「スキル外で受けた指示」に記録し、基準を満たすものだけを「永続化すること」に上げる。close-cycle の G10 は候補ごとに重要度を当て直し、`workflow` などに宛てた中を落とし、どのリポジトリにも当てはまる進め方の改善を Hikyaku への報告に移す。retrospective のテンプレートと、`persistence.md`・G10・patch の P2 の例から、`workflow`・`conventions`・スキルに [中] を書く例をなくした
+- **`next` が instructions.md を示す**: `{HIKYAKU_ROOT}/instructions.md` があれば、テキストの先頭と JSON の `instructions` にそのパスを出す。builder はビルドを選ぶ前に読む。instructions.md にあるビルドの選び方の指示が、ビルドを選んだ後に読まれて効かなかったため
+- **builder のセッションの切り替えをユーザーに選ばせる**: implement の推奨が「切り替え」のとき、対話のセッションでは見込みと推奨を示し、切り替えるか続けるかを尋ねる（ask: `handover`）。conductor の子は従来どおり非対話規約で切り替える
+- **architect の G3・G4 と暫定の判断の記録**: G3 は判断を1つずつ問い、`--input` には判断ごとに1行で書く。責務の分担を問う判断では各案の置き場を先に並べ、推奨の理由のうち既存のコードの都合を分けて書く。本文でのやり取りを求められたら選択肢のダイアログを使わない。options は、推奨が外部ライブラリの既定の挙動に依るとき、動かして確かめる。G4 の差し戻しは、CLI のとおり G4 を直して提示し直し、判断が変わるときだけ質問に戻る（指示ファイルが質問に戻るとしていた食い違いを直した）。これから分割するビルドに結び付く暫定の判断（`--when phase:build-NN` / `merge@build-NN`）は、build-split の後に記録する
+- **planner の scope**: 4項目と推測の箇所のすべてに確認が得られるまで先へ進まない
+- **code-explorer**: git の履歴は調べられないことを明記し、推測で埋めずに「履歴は未確認」と返す。architect の survey は、それをメインセッションで確かめる
 ### Removed
 
 - BP（ビルドポイント）と `bp_max` 設定。リポジトリルートの `.hikyaku.config` に `bp_max` があるとエラーになる。サイクルの設定では、v3 の作業に使うときだけエラーになる

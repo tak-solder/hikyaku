@@ -70,6 +70,7 @@ export const ASKS: AskDefinition[] = [
   { id: "cycle", category: "route", where: "対象サイクルを決められない" },
   { id: "branch", category: "route", where: "ブランチが命名規則と一致しない" },
   { id: "build-select", category: "route", where: "builder: 着手中のビルドを選ぶ" },
+  { id: "handover", category: "route", where: "builder: 推奨が「切り替え」のとき、セッションを切り替えるか（対話のセッション）" },
   { id: "overlap", category: "route", where: "architect: 並行サイクルとの重複" },
   { id: "G2", category: "confirm", where: "architect: codebase-survey の確認", enabledWhen: (s) => s.gates.codebaseSurvey },
   { id: "G3", category: "confirm", where: "architect: 設計案の選択", enabledWhen: (s) => s.gates.designChoice },

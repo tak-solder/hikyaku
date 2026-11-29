@@ -319,6 +319,23 @@ test("CLI: doctor は v2 の bp-guide/ が残っていることを知らせる",
   assert.equal(check?.status, "warn");
 });
 
+test("CLI: next は instructions.md があればそのパスを示す", (t) => {
+  const directory = workspace(t, true);
+  const cycleDirectory = "docs/hikyaku/cycles/001-test";
+  write(directory, `${cycleDirectory}/planning/user-stories.md`);
+  write(directory, `${cycleDirectory}/design/design-delta.md`);
+  succeeds(directory, "tasklist", "add", "001", "--title", "基盤");
+
+  const without = JSON.parse(succeeds(directory, "next", "001", "--no-fetch", "--json"));
+  assert.equal(without.instructions, null);
+  assert.doesNotMatch(succeeds(directory, "next", "001", "--no-fetch"), /このリポジトリの指示/);
+
+  write(directory, "docs/hikyaku/instructions.md", "- 着手可能なビルドが複数あればユーザーに選ばせる\n");
+  const withFile = JSON.parse(succeeds(directory, "next", "001", "--no-fetch", "--json"));
+  assert.equal(withFile.instructions, "docs/hikyaku/instructions.md");
+  assert.match(succeeds(directory, "next", "001", "--no-fetch"), /このリポジトリの指示があります: docs\/hikyaku\/instructions\.md/);
+});
+
 test("CLI: return.md があれば cycle status・next・cycle list が差し戻し中として扱う", (t) => {
   const directory = workspace(t, true);
   const cycleDirectory = "docs/hikyaku/cycles/001-test";

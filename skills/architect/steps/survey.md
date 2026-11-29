@@ -26,6 +26,7 @@
 - [ ] Key Files をメインセッションで直接読む
   - 重複を排除し、Read tool で実ファイルを読む
   - **このステップを省略しない。** 要約だけで設計を進めると規約・インターフェースの解像度が落ちる
+  - 「履歴は未確認」と返った問い（過去の実装・移行の経緯など）は、メインセッションが git で確かめる
 - [ ] `cycles/{cycle}/design/codebase-survey.md` を作成する
   - フォーマットは `${CLAUDE_PLUGIN_ROOT}/skills/architect/references/templates.md` を参照
   - overview に既にある内容は書かない。これが差分調査の肝で、書いてしまうと
