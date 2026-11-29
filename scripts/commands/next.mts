@@ -1,5 +1,7 @@
 /** next — 着手可能なビルドを返す */
 
+import { existsSync } from "node:fs";
+import { join, relative } from "node:path";
 import { flagBoolean } from "../lib/args.mts";
 import { branchName, buildPhase } from "../lib/branch.mts";
 import { listRemoteBranches } from "../lib/git.mts";
@@ -58,6 +60,9 @@ register({
     "JSON の waiting には、ユーザーの答えを待っている問い（items）と、それを待っているビルド（builds）が入ります",
     "（導出は conductor waiting と同じ）。着手可否の判定は変えません。テキストでは、待ちがあれば",
     "「答えを待っているビルド」の節を足します。",
+    "",
+    "{HIKYAKU_ROOT}/instructions.md があれば、そのパスを JSON の instructions とテキストの先頭に出します。",
+    "ビルドの選び方の指示が書かれていることがあり、builder はビルドを選ぶ前に読みます。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const { config, context: ctx } = openCycle(args, operands[0]);
@@ -87,6 +92,10 @@ register({
 
     // ユーザーの答えを待っている問いとビルド（conductor が積んだ問い）。着手可否は変えない
     const waiting = await deriveWaiting(config, ctx, builds);
+
+    // このリポジトリの指示（ビルドの選び方を含むことがある）。builder はビルドを選ぶ前に読む
+    const instructionsPath = join(config.hikyakuRoot, "instructions.md");
+    const instructions = existsSync(instructionsPath) ? relative(config.repoRoot, instructionsPath) : null;
 
     // 依存が HEAD には在るが base には無い＝スタックしている
     const stacked =
@@ -120,9 +129,13 @@ register({
         remoteUnavailable: remote.unavailable,
         waiting: { items: waiting.items, builds: waiting.builds },
         waitingUnavailable: waiting.unavailable,
+        instructions,
       },
       () => {
         const lines = [`cycle ${ctx.name}: ${phaseLabel(state)}`, ""];
+        if (instructions !== null) {
+          lines.push(`! このリポジトリの指示があります: ${instructions}（ビルドを選ぶ前に読んでください）`, "");
+        }
 
         if (state.returned !== undefined) {
           lines.push(

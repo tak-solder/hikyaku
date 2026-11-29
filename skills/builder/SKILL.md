@@ -57,6 +57,8 @@ close-cycle がそれを素材として昇格させる。
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" next {cycle}
 ```
 
+`next` がこのリポジトリの指示（instructions.md）を示したら、ビルドを選ぶ前に読み、選び方の指示があれば従う。
+
 `next` が「着手中」と表示したビルドと、待機中で `ブランチあり` のビルドは、他セッションが作業している
 可能性がある。選ぶ前にユーザーに確認する（ask: build-select）。
 

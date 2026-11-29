@@ -22,3 +22,6 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" ledger open architect {cycle} -
 
   確かめるビルドが確定するなら `--who ai:build-NN`（そのビルドが `--by ai:build-NN` で決める）、
   ユーザーが確かめるなら `--who user`
+  - `--when phase:build-NN` / `merge@build-NN` は、そのビルドが tasklist.md にあるときだけ受け付けられる。
+    これから分割するビルドに結び付けるなら、ここでは記録せず、build-split でビルドを書き込んだ後に記録する
+    （何を記録するかは design-delta.md に書いておく）

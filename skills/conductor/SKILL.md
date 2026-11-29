@@ -496,6 +496,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready close {cycle} --pr {CL
 | `cycle` | 対象サイクル名を答える |
 | `branch` | Step 2 で用意したブランチなら「Hikyaku の規則に従う」。食い違いの理由が分からなければユーザーに上げる |
 | `build-select` | Step 1 で選んだビルドを答える |
+| `handover` | 子は問わずに、非対話規約の「セッションを切り替える」に従って終える。問いが上がったら「切り替える」と答える |
 | `overlap` | このサイクルの design-delta で分担を決められるなら答える。**他のサイクルの設計を変える必要があればユーザーに上げる** |
 | `G3` | 推奨案が user-stories と `constraints` に反していなければ推奨案を選ぶ（`--choice recommended`）。反していれば差し戻す（`rejected`）。推奨以外の案（`other`）は選べない。同意の回は `handler` が `user` になり、答えない |
 | `G2` / `G4` / `G7` | 成果物を読み、承認観点（スキルが示すもの）に沿って承認するか差し戻す（`approved` / `rejected`。G4 の同意の回は答えない） |
