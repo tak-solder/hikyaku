@@ -62,7 +62,7 @@ builder と patch のコードレビューとセキュリティレビューは�
 | コード | `/code-review` | `codex exec review --base` |
 | セキュリティ | `/security-review`。スタックしたビルドなどでは観点の指示文 | 観点の指示文を渡した `codex exec review` |
 
-セキュリティの観点の指示文は `skills/builder/references/security-review.md` にあります。plan.md のスコープから外れていないかは、組み込みのレビュー機能に指示文を渡せないため、builder 自身が確かめます。
+セキュリティの観点の指示文は `skills/builder/references/security-review.md` にあります。組み込みのレビュー機能には指示文を渡せないので、plan.md や合意のスコープから外れていないかは、その前の `doc-reviewer`（`context: agreement`）が確かめます。
 
 ## プロファイルとの対応
 
@@ -71,13 +71,14 @@ builder と patch のコードレビューとセキュリティレビューは�
 | `cycle-scanner` | 他サイクルがあれば起動 | 同左 | 同左 | 同左 |
 | `code-explorer` | 既存コードがあれば起動 | 同左 | 同左 | 同左 |
 | `code-architect` | 分岐がある判断で起動 | 同左 | 同左 | 同左 |
-| `doc-reviewer` | ✓ | ✗ | ✓ | ✓ |
+| `doc-reviewer`（中間成果物） | ✓ | ✗ | ✓ | ✓ |
+| `doc-reviewer`（`agreement`） | ✓ | ✓ | ✓ | ✓ |
 | `doc-triager` | 移行の回で起動 | 同左 | 同左 | 同左 |
 | コードレビュー | ✓ | ✓ | ✓ | ✓ |
 | セキュリティレビュー | 推奨時のみ確認 | 推奨時のみ確認 | 推奨時のみ確認 | 常に起動 |
 | `retrospective`（内部スキル） | auto | skip | auto | auto |
 
-economy が省くのは `doc-reviewer` と `retrospective` です。調査系（`cycle-scanner` / `code-explorer` / `code-architect`）は成果物の生成に必要なので、どのプロファイルでも起動します。express が承認を省いても品質が落ちないのは、`doc-reviewer` が全フェーズで動いているからです。
+economy が省くのは中間成果物の `doc-reviewer` と `retrospective` です。合意との突き合わせ（`agreement`）は、問題を黙って変えていないかを確かめるものなので、economy でも省きません。調査系（`cycle-scanner` / `code-explorer` / `code-architect`）は成果物の生成に必要なので、どのプロファイルでも起動します。express が承認を省いても品質が落ちないのは、`doc-reviewer` が全フェーズで動いているからです。
 
 ## 定義の場所
 

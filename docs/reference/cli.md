@@ -87,7 +87,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 
 | コマンド | いつ使うか |
 |---|---|
-| `promotions [<cycle>]` | サイクルを締めるとき。各ビルドの `handoff.md` と各フェーズの `retrospective.md` から、永続化の候補と「役に立たなかった記述」を集めて束ねる |
+| `promotions [<cycle>]` | サイクルを締めるとき。各ビルドとサイクルに属す patch の `handoff.md`、各フェーズの `retrospective.md`、`design-delta.md` から、永続化の候補と「役に立たなかった記述」を集めて束ねる |
 
 `promotions` は集めて束ねるだけで、取捨選択はしません。重複の判定、マージ済みのコードとの照合、重要度の見直しは close-cycle が行います。書式どおりに読めなかった行も捨てずに返すので、候補を落としたまま気づかないことはありません。考え方は [知見の置き場](../configuration/persistence.md) にあります。
 
@@ -262,10 +262,10 @@ conductor（`pr title conductor`・`session title conductor`）は `--build-titl
 | コマンド | いつ使うか |
 |---|---|
 | `conductor asks [<cycle>]` | 子の問いのうち、どれを監督が答え、どれをユーザーに上げるかを確認するとき |
-| `conductor launch <phase> [<cycle>] [<build>\|add]` | 子セッションの起動・再開コマンドを組み立てるとき（通常は `/hikyaku:conductor` が呼ぶ）（GraphQL が使えない環境では REST に切り替える。[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
-| `conductor parse <result.json> [<cycle>]` | 子の結果から gate / done / blocked を取り出すとき（同上） |
+| `conductor launch <phase> [<cycle>] [<build>\|add]` | 子セッションの起動・再開コマンドを組み立てるとき（通常は `/hikyaku:conductor` が呼ぶ） |
+| `conductor parse <result.json> [<cycle>]` | 子の結果から gate / done / blocked を取り出すとき |
 | `conductor waiting [<cycle>]` | ユーザーの答えを待っている問いと、それを待っているビルドを確かめるとき（監督が、着手できるビルドが無くなったときに呼ぶ） |
-| `conductor check-pr <pr> [<cycle>]` | フェーズの PR を conductor ブランチに取り込む前に、マージ先・Draft・レビューの依頼・未解決の指摘・CI（と、設定すれば承認）を確かめるとき。`--wait` で待てる問題が解消するまで確かめ直す（通常は `/hikyaku:conductor` が呼ぶ） |
+| `conductor check-pr <pr> [<cycle>]` | フェーズの PR を conductor ブランチに取り込む前に、マージ先・Draft・レビューの依頼・未解決の指摘・CI（と、設定すれば承認）を確かめるとき。`--wait` で待てる問題が解消するまで確かめ直す（通常は `/hikyaku:conductor` が呼ぶ）（GraphQL が使えない環境では REST に切り替える。[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
 | `conductor lint` | プラグイン本体の開発用。スキルに付けた問いの ID と、CLI の ID の表の食い違いを検出する |
 
 `asks` は、子に許可するツールの一覧と、設定のダイジェスト（profile と `.hikyaku.config` の内容から作る）も返します。監督は起動時にユーザーと合意したときのダイジェストを、以後の `launch` / `parse` に渡します。設定が変わっていれば両者はエラーで止まります。子が `.hikyaku.config` を書き換えて、合意していない権限や振り分けが効くのを防ぐためです。

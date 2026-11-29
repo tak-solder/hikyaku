@@ -13,14 +13,14 @@ claude plugin marketplace remove hikyaku
 ```
 
 ```bash
-claude plugin marketplace add tak-solder/hikyaku#v2.9.2
+claude plugin marketplace add tak-solder/hikyaku#v2.12.0
 ```
 
 ```bash
 claude plugin install hikyaku@hikyaku
 ```
 
-マーケットプレイスを削除すると、そこから入れたプラグインもアンインストールされます。入れ直したら `claude plugin list` で版が 2.9.2 になっていることを確かめてください。進行中のサイクルをすべて閉じたら、同じ手順でタグを付けずに追加し直すと v3 に戻ります。
+マーケットプレイスを削除すると、そこから入れたプラグインもアンインストールされます。入れ直したら `claude plugin list` で版が 2.12.0 になっていることを確かめてください。進行中のサイクルをすべて閉じたら、同じ手順でタグを付けずに追加し直すと v3 に戻ります。
 
 Codex で使っている場合も、進行中のサイクルは v2 のプラグインのまま終えてください。v3 には Codex 用のプラグインがありません（[Codex のホスト対応の廃止](#codex-のホスト対応の廃止)）。
 
@@ -117,9 +117,23 @@ hikyaku config migrate --drop      # 取り込まず、旧キーを消すだけ
 
 ## handoff と振り返りの形式
 
-v3 で作るサイクルでは、`handoff.md` と `retrospective.md` の形式が変わります。`handoff.md` は「後続ビルドが前提にすること」「残したこと」「永続化すること」の3節になり、`retrospective.md` は改善提案（R-N）とリポジトリ固有の学び（L-N）の代わりに、「永続化すること」と「役に立たなかった記述」を1件1行で書きます。close-cycle は `hikyaku promotions` でこれらを集めます。
+v3 で作るサイクルでは、`handoff.md` と `retrospective.md` の形式が変わります。`handoff.md` は「後続ビルドが前提にすること」「残したこと」「レビューの記録」「永続化すること」の4節になり、`retrospective.md` は改善提案（R-N）とリポジトリ固有の学び（L-N）の代わりに、「永続化すること」と「役に立たなかった記述」を1件1行で書きます。close-cycle は `hikyaku promotions` でこれらを集めます。
 
 v2 の形式で書かれた `handoff.md` と `retrospective.md` からは、候補を集められません。進行中のサイクルを v2 のまま終えてから v3 に上げる、という冒頭の手順に従っていれば、対応は要りません。
+
+## 承認と conductor の変更
+
+v3 では、承認を「確認」と「同意」に分けました（[概念と設計思想](../concepts.md#承認ゲートは確認と同意を分ける)）。同意はどのプロファイルでも、個別キーでも、conductor のもとでも省かれません。これに伴って、次のものに対応が要ります。
+
+- `user_stories_gate` はエラーになります。G1 は常に同意で外せないので、値に関わらず削除してください
+- express では、`decisions`・`constraints` の変更を含まない回の G10 が省かれるようになりました。これまでどおり止めたいなら `promotion_gate = true` を書きます
+- `[conductor] delegate` に `G10` を書けるようになりました。監督が答えるのは確認の回だけで、`decisions`・`constraints` の変更を含む回はユーザーに上がります。新しい同意ゲートの `delegation` と `deferred-consent` は書けません
+- conductor の子は auto モードで起動します（[conductor](../workflow/conductor.md#使う前に)）。auto モードを使えない環境では、子は `git` も `gh` も実行できずに止まります
+- 事後同意の `[consent]` はサイクル設定にだけ書けます。ルートの `.hikyaku.config` に書くとエラーになります
+- 差し戻しの `return.md` と行き詰まりの報告には、「試したこと」「問題を変える選択肢」（各項目に `失うもの:`）「推奨」の3つが要ります。旧テンプレートのままの `return.md` では、builder が止まり、architect も再設計の回を始められません
+- 独自に監督を動かしている場合、`conductor launch --resume` に `--message` を渡すときは `--from user|supervisor` か `--notice` が要ります
+- `tasklist done` は `--id` だけを受け取ります。ビルドの完了は `step report build-NN pr --result done --pr <URL>` で記録し、`PR` 列は `cycle close` がまとめて埋めます
+- `pr request-reviewers` と `pr ready` は、`gh` が使えないときも終了コード 0 で終わり、出力の `applied: false` で失敗を示します。終了コードで判定していたスクリプトは直してください
 
 ## close-cycle の変更
 

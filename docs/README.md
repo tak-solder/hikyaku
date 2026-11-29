@@ -20,6 +20,7 @@ Hikyaku がなぜこの形をしているのか（永続ドキュメントとサ
 - [BUILD — 実装](workflow/build.md)
 - [CLOSE — サイクル終了](workflow/close.md)
 - [conductor — ARCHITECT 以降を任せる](workflow/conductor.md)
+- [patch — サイクルを作らない小さな変更](workflow/patch.md)
 
 ## 設定する
 

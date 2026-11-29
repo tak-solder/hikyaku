@@ -35,7 +35,7 @@ hikyaku validate
 
 ### サイクル設定では上書きできないキーがあります
 
-サイクル設定に書けないのは `hikyaku_root` だけです。ワークスペースの所在そのものなので、サイクルごとに動かせるようにすると、そのサイクル設定をどこから読むかが決まりません。ルートの `.hikyaku.config` に書いてください。`base_branch` / `[branch]` / `[pr]` / `[session]` / `[external]` はサイクル側で上書きできます。
+このメッセージが出るのは `hikyaku_root` です。ワークスペースの所在そのものなので、サイクルごとに動かせるようにすると、そのサイクル設定をどこから読むかが決まりません。ルートの `.hikyaku.config` に書いてください。ほかにも `profile`・`ask`・`data_integrity.release_branches`・`[app]`・`[boundaries]` はサイクル設定に書けず、それぞれの理由を示すエラーになります（[サイクル側で上書きできないキー](../configuration/config-file.md#サイクル側で上書きできないキー)）。`base_branch` / `[branch]` / `[pr]` / `[session]` / `[external]` はサイクル側で上書きできます。
 
 ### サイクルを変えたのにブランチから対象サイクルが決まらない
 

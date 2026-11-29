@@ -130,7 +130,7 @@ cycles/{NNN}-{slug}/
 | `dependencies` | 依存する buildID。依存が満たされた = そのビルドが完了している |
 | `PR` | サイクルを締めるとき（`cycle close`）に、完了の記録からまとめて埋まる。サイクルの途中は空 |
 
-`status` 列はありません。v3 のベータ版まであった `issue` 列も無くなりました（読めますが、書き込むと列が落ちます）。`status` 列を持たせると「status は done だが完了の記録が無い」という嘘の状態を作れてしまいます。
+`status` 列はありません。v2 までの `issue` 列も無くなりました（読めますが、書き込むと列が落ちます）。`status` 列を持たせると「status は done だが完了の記録が無い」という嘘の状態を作れてしまいます。
 
 ビルドの完了は、そのビルドの `build-NN/progress.jsonl` にある完了の記録（builder の pr の `done`。PR の URL が添えてある）で判定します。`PR` 列が埋まっていれば（close-cycle の後や、この形より前に書かれたサイクル）、それも完了として読みます。
 
@@ -157,6 +157,7 @@ buildID の採番は `max(既存) + 1` で、リナンバリングは行いま�
 | `architect` | `hikyaku/002-billing/architect` |
 | `build-NN` | `hikyaku/002-billing/build-01` |
 | `close` | `hikyaku/002-billing/close` |
+| `conductor` | `hikyaku/002-billing/conductor`（[conductor](../workflow/conductor.md) の統合ブランチ） |
 | `patch-YYYYMM-slug` | `hikyaku/patch/202611/list-sort`（サイクルの有無に関わらずこの形） |
 
 patch はサイクルより先に `patch{separator}` で見分けます。サイクル名は数字で始まるので重なりません。年月をブランチ名に含めるのは、ブランチ名から記録の場所（`patches/{YYYYMM}/{slug}/`）を一意に導くためです。
