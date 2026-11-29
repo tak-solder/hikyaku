@@ -20,7 +20,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr body close {cycle}
   - G10 を省いた回（write の `promotionGate` が `skipped`）は、確認の変更をユーザーが初めて見る場がこの PR になる。
     その旨を本文の先頭に書く
   - 手を入れなかったが気づいた点（このサイクルの記録に根拠の無い、古そうな記述）と、
-    Hikyaku への報告（宛先 `upstream` の候補）と、G10 で示したリファクタの提案（宛先 `refactor`）があれば、本文に並べる
+    Hikyaku への報告（宛先 `upstream` の候補と、G10 で `workflow` から移したもの）と、G10 で示したリファクタの提案（宛先 `refactor`）があれば、本文に並べる
   - `pr body` の出力を本文の末尾にそのまま貼る（手で書き直さない）。末尾の `Closes #12` で、サイクルの issue はこの PR のマージで閉じる
   - 本文を `.tmp/hikyaku-pr-close.md` に書き（コミットしない）、`pr create` で作る。`--base` は `pr base close {cycle}` の値。
     同じ向きで開いている PR があれば作らずにそれを返す（`created: false`）。Draft に対応していないリポジトリでは

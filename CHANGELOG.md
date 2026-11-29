@@ -221,6 +221,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - GitHub の GraphQL が使えない環境（Claude Code のクラウドのセッションなど）: `gh` が「GraphQL is not available」で拒まれたときだけ、`conductor check-pr`・`pr ready`・`pr request-reviewers`・`external sync` が REST と CCR のルート（`pulls/{n}/ccr/review_threads`・`ccr/ready_for_review`）に切り替える。`check-pr` は出力に `source`（`graphql` / `rest`）と `warnings` を足し、REST で見えない `@copilot` の依頼は Bot のレビューが付くまで待ち、コミットのステータスを読めなければ check-runs だけで判定する。`pr request-reviewers` は `@copilot` に依頼できないので `reason: graphql-unavailable` と `manual` で返す（#142）
 
 - デフォルトブランチの自動検出: ローカルに `origin/HEAD` の参照が無いクローン（新しく clone したクラウドのセッションなど）では、`git ls-remote --symref origin HEAD` で origin に問い合わせる（参照は書かない）。サイクルのフェーズの `branch verify` は、それでもデフォルトブランチを決められなければ、ブランチ名が合っていても `baseResolved: false` を返して終了コード 2 で止まる（`prBase` が null のまま `ok: true` で先へ進まないため）。`/security-review` を使えるかの判定は、従来どおりローカルの参照だけで行う（#142）
+- **「中」の知見の置き場を絞った**: `persistence.md` に、スキル・`workflow`・`conventions`・フックには高だけを置き、ユーザーの指示に由来する中や複数回挙がった中も上げないことを明記した。ユーザーに直されたことはそれだけでは重要度の根拠にならず、進め方の指示は従わないと誤りが成果物に残るときだけ高として残す。重要度で絞るのは落とし穴と基準で、`overview`・`decisions`・`constraints`・`glossary` へ昇格させる事実は重要度で落とさない。どのリポジトリでも起きる進め方の改善は `workflow` ではなく `upstream` に書く。retrospective は指示をすべて「スキル外で受けた指示」に記録し、基準を満たすものだけを「永続化すること」に上げる。close-cycle の G10 は候補ごとに重要度を当て直し、`workflow` などに宛てた中を落とし、どのリポジトリにも当てはまる進め方の改善を Hikyaku への報告に移す。retrospective のテンプレートと、`persistence.md`・G10・patch の P2 の例から、`workflow`・`conventions`・スキルに [中] を書く例をなくした
 ### Removed
 
 - BP（ビルドポイント）と `bp_max` 設定。リポジトリルートの `.hikyaku.config` に `bp_max` があるとエラーになる。サイクルの設定では、v3 の作業に使うときだけエラーになる
@@ -240,6 +241,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
+- 「中」の置き場の絞り込みに対応は不要。進行中のサイクルの retrospective.md や handoff.md に `workflow`・`conventions`・スキル宛ての [中] があっても読めるが、close-cycle の G10 で採らないものとして並ぶ。採りたいものは G10 で戻せる
 - conductor には auto モードを使える環境が要る（Anthropic API なら Opus 4.6 以上・Sonnet 4.6 以上などのモデルと、auto モードを無効にしていない組織の設定）。使えない環境では Claude Code が子を Manual で起動し、子は `git` も `gh` も実行できずに止まる。判定のぶんトークンと待ち時間が増える。`[conductor] allowed_tools` に `git` や `gh` を足すと、その操作は判定を通らなくなる
 - 中間レビューの件数の記録に伴い、進行中の作業単位で planner の review・architecture-review・tasklist-review・plan-review・test-spec-review を `done` で報告するときは `--findings` と `--adopted` が要る（足りなければ `step report` がエラーで案内する。`step next` の報告のコマンドにも出る）。既存の `progress.jsonl` はそのまま読める。この版より前の報告は `review findings` で「件数なし」として数える
 - tasklist-review の回数の変更に対応は不要。進行中の build-manager の呼び出しで、すでにレビューを終えて `scope` から整理し直していれば、次の1手は G6 になる
