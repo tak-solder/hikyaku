@@ -6,6 +6,74 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.0.0]
+
+v3 は、フェーズの中の手順をスクリプトが1手ずつ決めるようにし、ビルドの大きさを BP から予測ピーク（メインセッションのコンテキストの予測）に置き換えたメジャーバージョンです。あわせて、承認を「確認」と「同意」に分け、AI に任せる範囲をユーザーの宣言と記録で決める仕組みを加えました。考え方は [概念と設計思想](docs/concepts.md)、移行の手順は [v2 → v3 移行ガイド](docs/migration/v2-to-v3.md) にあります。
+
+### Added
+
+- **手順のエンジン（`hikyaku step next / report / restart / status / where`）**: 各フェーズの中の手順を、設定と進捗から1手ずつ返す。進捗は作業単位のディレクトリの `progress.jsonl` に追記し、成果物と一緒にコミットする。現在地は保存せず、記録と成果物から毎回導く。`hikyaku start` がフェーズの冒頭の準備（サイクルの記録・ブランチ・状態・セッション名）をまとめて行う（[#50](https://github.com/tak-solder/hikyaku/issues/50)）
+- **Stop フック**（`hooks/hooks.json`）: スキルの手順の途中でセッションが止まろうとしたら、1回だけ続きを促す。Hikyaku の手順を進めていないセッションでは何もしない
+- **予測ピーク**: ビルドの大きさを、固定費・読み込み・実装・テスト・未知の領域の5成分の和（トークン）で見積もる。成分は LLM が見積もりのガイドに沿って出し、`hikyaku tokens estimate` が合計と判定を行う。境目は `[context] limit`（既定 600k）から求め、見積もりの上限は 90%（540k）、統合の目安は 2/3（400k）。実測は `tokens session`、予測と実測の比較は `tokens history` で行う（[#68](https://github.com/tak-solder/hikyaku/issues/68)）
+- **コンテキストの区切り**: builder の G8・実装開始前・レビュー前に、`step next` がコンテキストを実測して完了時点の見込みを出し、継続・セッションの切り替え・分割のどれかを推奨する。切り替えは `step report build-NN implement --result handover` で記録し、新しいセッションが実装から続ける
+- **token-guide スキル（`/hikyaku:token-guide`）**: 見積もりのガイドをリポジトリの実績で校正する。ガイドは版とハッシュを持ち（`tokens guide` / `tokens stamp`）、close-cycle は予測が同じ向きに大きく外れたサイクルでこのスキルを呼んで別の PR にする
+- **承認を「確認」と「同意」に分けた**: 同意（G1、patch の P1 / P2、`decisions`・`constraints` の変更を含む G10、差し戻しからの再設計の回の G3 / G4 など）は、どのプロファイルでも、個別キーでも、conductor のもとでも省かない。`step next` の directive に `approval` が付く
+- **アプリケーションの状況と境界の宣言（`[app]`・`[[app.areas]]`・`[boundaries]`）**: 公開範囲・データの重さ・壊れたときの影響から AI に任せてよい害の上限を決め、上限を超える案・重い領域・外との境界に触れる回の G3 / G4 を同意にする。上限はユーザーがマージした宣言（基準のブランチとの merge-base）で決め、作業中のブランチでは緩められない。G4・G8 の提示は `hikyaku gate brief` が組み立てる
+- **合意との突き合わせ（builder の `agreement-review`）**: 検証の後・コードレビューの前に、どのプロファイルでも、`hikyaku diff facts` が差分から並べた事実（テストの削除・スキップ・アサーションの変更・設定の宣言の変更・合意の文書の書き換え）を、doc-reviewer（`context: agreement`）が合意と突き合わせる。印は `[diff]` で足せる
+- **未決事項と決定の記録（`hikyaku ledger`・`decisions.jsonl`）**: 決めずに進めたこと・暫定の決定・異議・受け入れたリスクを、いつ・誰が決めるかとともに記録する。期限が来たものは `step next` と `cycle status` が示す。ユーザーの選択が宣言や記録と食い違うときの異議（`ledger object`）と、委任の前提が崩れたあとの `delegation` ゲートを加えた
+- **事後同意（`[consent] deferred`）**: マージがユーザーの関門である（`merge_gate = "user"`）サイクルで、ユーザーが G1 で選べば、上限を超えるリスクの受け入れを止めずに積み、PR を作る直前の同意ゲートでまとめて同意する。退けた項目は作り直しの経路（`ledger return-draft` など）で扱う
+- **patch スキル（`/hikyaku:patch`）**: サイクルを作らずに、小さな変更を依頼のすり合わせから PR まで1セッションで進める。サイクルに属さない patch は、コードと同じ PR で永続ドキュメントも直す。古い記録は `hikyaku patch prune` で消す（[#93](https://github.com/tak-solder/hikyaku/issues/93)）
+- **知見の置き場**: 知見を重要度（高・中・低）で絞り、読み込まれ方で置き場（なくす → 機械で防ぐ → パス指定の rule → スキル → `conventions` → `overview` / `decisions` / `constraints`）を選ぶ。基準は `skills/close-cycle/references/persistence.md`。`hikyaku promotions`・`rules check`・`rules candidates`・`areas dormant` を加えた
+- **close-cycle が記述を消し、置き換える**: G10 で追加・置き換え・削除を分けて提示する。PR のあとの `followups` で、見積もりのガイドの見直し、フック、基準を試しに消す PR をそれぞれ別のブランチの PR にし、消した基準の効果をマージ前後の指標（`[metrics] window`）で比べる
+- **conductor が走りきる**: ユーザーに上げる問いはその場で尋ねずに積み、依存しないビルドを先に進める（`conductor waiting`）。監督の答えは安全側の値だけを `conductor launch --from supervisor` が受け付け、子が `ledger conductor-answer` で記録する。最後の PR に `ledger answers` の一覧を載せる
+- `hikyaku pr create` / `pr update-body` / `pr body`: Draft PR の作成と本文の差し替えを REST だけで行い、本文に貼る事実の節をまとめて出す
+- `hikyaku review findings`: 中間レビューの指摘の件数と採用率をステップごとに集計する
+- `hikyaku feedback export`: Hikyaku へのフィードバックを、中身を含まない記録から書き出す。外部には送らない
+
+### Changed
+
+- planner・architect・build-manager・builder・close-cycle・retrospective・create-cycle・init が、`step next` の転送ループで進むようになった。各ステップの指示は `skills/<name>/steps/` に分かれ、実行するステップの分だけを読む
+- **ビルドの完了**を、`tasklist.md` の `PR` 列ではなく、builder の pr の `done`（`build-NN/progress.jsonl`）から導くようにした。`PR` 列は `cycle close` がまとめて埋める。依存グラフはビルドごとのブロックに分け、並行するビルドの PR がコンフリクトしない形にした。`tasklist.md` の列は `buildID` / `title` / `予測ピーク` / `dependencies` / `PR` になった
+- **永続ドキュメントの論理名を5つに絞った**: `overview` / `decisions` / `constraints` / `conventions`（必須）と `glossary`（任意）。BUILD は `overview` / `decisions` / `constraints` の全文を読まず、`issue.md` が指す節だけを読む。`document-guide.md` のパスにアンカーを付けて節を指せる
+- **handoff.md と retrospective.md の形式**: handoff.md は「後続ビルドが前提にすること」「残したこと」「レビューの記録」「永続化すること」の4節にした。retrospective.md は「永続化すること」と「役に立たなかった記述」を1件1行で書く
+- **外部連携はサイクルごとの GitHub issue だけになった**: planner が PLAN の PR の直前に1回起票し、各フェーズの PR は `Refs`、close の PR は `Closes` で参照する
+- G10 は、`decisions`・`constraints` の変更を含まない回が確認になり、express では省かれる（新しい `promotion_gate`）
+- conductor の子を auto モードとバックグラウンドの実行の無効で起動するようにした。既定の許可から `git` と `gh` を外し、Claude Code の安全判定にかける
+- レビュー: メインのセッションは常に Claude Code として扱う。Codex はレビューの実行先（`[review] provider = "codex"`）としてだけ使う
+- `origin/HEAD` の参照が無いクローンではデフォルトブランチを origin に問い合わせ、GitHub の GraphQL が使えない環境では `check-pr`・`pr ready`・`pr request-reviewers`・`external sync` が REST に切り替える（[#142](https://github.com/tak-solder/hikyaku/issues/142)）
+- `pr request-reviewers` と `pr ready` は、`gh` が使えなくても手順を止めず、`applied: false` と代わりに行うことを返す
+
+### Removed
+
+- BP（ビルドポイント）: `bp_max`、`hikyaku bp` のコマンド、`{HIKYAKU_ROOT}/bp-guide/`、`/hikyaku:bp-guide`、`--bp`（予測ピーク・`hikyaku tokens`・`/hikyaku:token-guide`・`--peak` に置き換え）
+- 論理名 `learnings` / `test-strategy` / `security-model` / `tech-stack` / `db-schema` / `interfaces`
+- Codex のホスト対応（Codex 用のマニフェスト・入口・実行規約、`codex-plugin` ブランチの配布）、`[review.provider_for]`、`review resolve` / `review run` の `--self`、`tokens session` の `--host`
+- ビルドごとの外部起票と Asana への投影（`tasklist link`、`tasklist add --issue`、`[external] target = "asana"`、`asana_project_gid`、`cycle new --external-project`）
+- `user_stories_gate`（G1 は常に同意）
+- v2 の conductor の設定（`[conductor] provider`・`[conductor.claude]`・`[conductor.codex]`）
+- close-cycle 自身の振り返りと、close-cycle による見積もりのガイドの補正
+- `tasklist done` の `--pr`（完了は pr の `done` で記録する）
+
+### Migration
+
+- **v2 で作成したサイクルは v3 のフェーズでは扱わない。** 進行中のサイクルは v2.12.0 に固定して終えてから上げる（[v2 → v3 移行ガイド](docs/migration/v2-to-v3.md#v2-のまま進行中のサイクルを終える)）
+- 次の設定はエラーになるので、直してから使う
+  - `bp_max` は削除する。境目は `[context] limit` から求まり、既定のままでよい
+  - `user_stories_gate` は削除する
+  - `[review.provider_for]` は、`claude = "codex"` なら `provider = "codex"` に書き換え、それ以外は削除する
+  - `[external] target = "asana"` と `asana_project_gid` は、`"github"` か `"none"` にして削除する
+  - v2 の conductor の設定は `hikyaku config migrate`（または `/hikyaku:init`）で移す
+  - `[consent]` はルートに書けない。使うサイクルのサイクル設定に書く
+  - v3 のベータ版で使っていた `[context]` の `merge_below`・`split_above`・`approval`・`implement`・`review` は削除する。`split_above` を変えていたなら `limit` を `split_above ÷ 0.9` を目安に書く
+- 廃止した論理名の行が `document-guide.md` に残っていると `validate` が失敗する。行を消すだけにせず、`/hikyaku:init` の移行の回で中身を振り分ける
+- `bp-guide/README.md` に固有の数え方を書いていたら、`/hikyaku:token-guide` でガイドに書き直してから `bp-guide/` を消す。`[pr] reviewers_skip` の `bp-guide` は `token-guide` に直す
+- `progress.jsonl` と `decisions.jsonl` はコミット対象。`.gitignore` で除外しない
+- conductor には auto モードを使える環境が要る。使えない環境では子が `git` も `gh` も実行できずに止まる
+- express で G10 を止めたいなら `promotion_gate = true` を書く
+- 差し戻し中の `return.md` が旧テンプレートのままなら、「試したこと」「問題を変える選択肢」（各項目に `失うもの:`）「推奨」を書き足す
+- `feedback export` を使うなら、`{HIKYAKU_ROOT}/.gitignore` に `feedback/` を足す（`hikyaku init --root <HIKYAKU_ROOT>` の再実行でもよい）
+- CLI を独自のスクリプトから呼んでいる場合は次を直す: `tasklist done --pr`（pr の `done` で記録してから `tasklist done --id`）、`pr request-reviewers` / `pr ready` の失敗の判定（終了コードではなく `applied: false`）、`config --json` の `review.<種類>.providers`（`provider` に）、`conductor asks` / `parse` の `handler` の `human`（`user` に）、`conductor launch --resume --message`（`--from user|supervisor` か `--notice` が要る）
+
 ## [2.12.0]
 
 ### Changed

@@ -1,5 +1,7 @@
 /** next — 着手可能なビルドを返す */
 
+import { existsSync } from "node:fs";
+import { join, relative } from "node:path";
 import { flagBoolean } from "../lib/args.mts";
 import { branchName, buildPhase } from "../lib/branch.mts";
 import { listRemoteBranches } from "../lib/git.mts";
@@ -14,6 +16,7 @@ import {
   type BuildRecord,
 } from "../lib/tasklist.mts";
 import { resolveViews, sectionNote, type TasklistViews } from "../lib/views.mts";
+import { deriveWaiting, waitingLines } from "../lib/waiting.mts";
 import { openCycle } from "../lib/workspace.mts";
 
 register({
@@ -26,18 +29,20 @@ register({
     "マージは成果が履歴に入る経路の1つで、先行ビルドのブランチから積む",
     "（スタックする）のがもう1つです。**どちらでも着手できます。**",
     "",
-    "tasklist.md を3つの断面で読み、buildID で突き合わせます。",
+    "tasklist.md と各ビルドの完了の記録（build-NN/progress.jsonl の builder の pr の done）を",
+    "3つの断面で読み、buildID で突き合わせます。",
     "",
-    "  一覧・依存グラフ   作業ツリー    まだコミットしていない追加分も候補に出すため",
-    "  PR 列（着手判定）  HEAD          「実装が自分の履歴に在る」ことの確認",
-    "  PR 列（マージ済み） origin/{base} 依存のラベルと、サイクルが完了したかの判定",
+    "  一覧・依存グラフ         作業ツリー    まだコミットしていない追加分も候補に出すため",
+    "  完了の記録（着手判定）   HEAD          「実装が自分の履歴に在る」ことの確認",
+    "  完了の記録（マージ済み） origin/{base} 依存のラベルと、サイクルが完了したかの判定",
     "",
-    "PR 列の更新は実装と同じコミットに同梱されるため、**HEAD で PR 列が非空で",
-    "あること自体が、その実装が自分の履歴に在ることを意味します**。作業ツリーを",
-    "読むと未コミットの編集まで数えてしまうため、HEAD を見ます。",
+    "完了の記録は実装と同じブランチにコミットされるため、**HEAD に記録が在る",
+    "こと自体が、その実装が自分の履歴に在ることを意味します**。作業ツリーを",
+    "読むと未コミットの編集まで数えてしまうため、HEAD を見ます。tasklist.md の",
+    "PR 列が埋まっていれば（close-cycle の後など）、それも完了として読みます。",
     "",
     "縮退は常に安全側に倒れます。デフォルトブランチに居て先行ビルドが未マージなら",
-    "PR 列は空なので待機中になり、手元に無いコードの上に実装を始めることはありません。",
+    "完了の記録が無いので待機中になり、手元に無いコードの上に実装を始めることはありません。",
     "**着手判定は HEAD までで閉じるので、ネットワークにもリモート追跡参照にも",
     "依存しません。**",
     "",
@@ -47,10 +52,17 @@ register({
     "",
     "着手中の表示には origin のブランチ一覧を使いますが、これも判定には影響しません。",
     "マージ後にブランチを削除しない設定のリポジトリでは残存ブランチが「着手中」に",
-    "見えるため、PR 列が非空のビルドは着手中として扱いません。",
+    "見えるため、完了したビルドは着手中として扱いません。",
     "",
     "作業ツリーに差し戻しの記録（return.md）があれば、着手可能なビルドを返しません。",
     "設計を見直している最中なので、どのビルドもその上に積むべきではないためです。",
+    "",
+    "JSON の waiting には、ユーザーの答えを待っている問い（items）と、それを待っているビルド（builds）が入ります",
+    "（導出は conductor waiting と同じ）。着手可否の判定は変えません。テキストでは、待ちがあれば",
+    "「答えを待っているビルド」の節を足します。",
+    "",
+    "{HIKYAKU_ROOT}/instructions.md があれば、そのパスを JSON の instructions とテキストの先頭に出します。",
+    "ビルドの選び方の指示が書かれていることがあり、builder はビルドを選ぶ前に読みます。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const { config, context: ctx } = openCycle(args, operands[0]);
@@ -61,7 +73,7 @@ register({
       fetch: !flagBoolean(args, "no-fetch"),
     });
 
-    // 一覧は作業ツリー、PR 列は HEAD。これが「このツリーから着手できるか」の答え
+    // 一覧は作業ツリー、完了は HEAD。これが「このツリーから着手できるか」の答え
     const builds = views.builds;
     const ready = readyBuilds(builds);
     const blocked = blockedBuilds(builds);
@@ -77,6 +89,13 @@ register({
     const inProgress = ready.filter((build) => hasBranch(build));
     // 待機中のビルドにブランチがあるなら、他セッションが積んで作業している可能性がある
     const blockedWithBranch = blocked.filter((build) => hasBranch(build));
+
+    // ユーザーの答えを待っている問いとビルド（conductor が積んだ問い）。着手可否は変えない
+    const waiting = await deriveWaiting(config, ctx, builds);
+
+    // このリポジトリの指示（ビルドの選び方を含むことがある）。builder はビルドを選ぶ前に読む
+    const instructionsPath = join(config.hikyakuRoot, "instructions.md");
+    const instructions = existsSync(instructionsPath) ? relative(config.repoRoot, instructionsPath) : null;
 
     // 依存が HEAD には在るが base には無い＝スタックしている
     const stacked =
@@ -108,9 +127,15 @@ register({
           fetched: views.fetched,
         },
         remoteUnavailable: remote.unavailable,
+        waiting: { items: waiting.items, builds: waiting.builds },
+        waitingUnavailable: waiting.unavailable,
+        instructions,
       },
       () => {
         const lines = [`cycle ${ctx.name}: ${phaseLabel(state)}`, ""];
+        if (instructions !== null) {
+          lines.push(`! このリポジトリの指示があります: ${instructions}（ビルドを選ぶ前に読んでください）`, "");
+        }
 
         if (state.returned !== undefined) {
           lines.push(
@@ -122,14 +147,17 @@ register({
           return lines.join("\n");
         }
 
+        const waitingSection = waitingLines(waiting, builds);
         if (state.phase !== "building") {
           lines.push(
             `このサイクルはまだビルド段階ではありません。`,
             "",
             `  ${suggestCommand(state.phase, ctx.name)}`,
             "",
-            sectionNote("判定", views.head, " の PR 列（未コミットの変更は数えません）"),
-            sectionNote("マージ状況", views.base, " の PR 列"),
+            // ARCHITECT の問いを待っている間もビルド段階の前なので、待ちの節はここにも出す
+            ...(waitingSection.length > 0 ? [...waitingSection, ""] : []),
+            sectionNote("判定", views.head, " の完了の記録（未コミットの変更は数えません）"),
+            sectionNote("マージ状況", views.base, " の完了の記録"),
           );
           if (views.fetched) lines.push(`  origin/${views.baseBranch} を更新しました`);
           return lines.join("\n");
@@ -166,6 +194,8 @@ register({
           }
         }
 
+        if (waitingSection.length > 0) lines.push("", ...waitingSection);
+
         if (ready.length === 0 && blocked.length === 0 && state.mergePending.length > 0) {
           lines.push(
             "",
@@ -178,9 +208,9 @@ register({
 
         lines.push(
           "",
-          sectionNote("判定", views.head, " の PR 列（未コミットの変更は数えません）"),
+          sectionNote("判定", views.head, " の完了の記録（未コミットの変更は数えません）"),
           `  一覧と依存グラフは作業ツリーの ${views.relativePath} から`,
-          sectionNote("マージ状況", views.base, " の PR 列"),
+          sectionNote("マージ状況", views.base, " の完了の記録"),
         );
 
         if (views.fetched) {
