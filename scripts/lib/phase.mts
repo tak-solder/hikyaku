@@ -90,6 +90,8 @@ const ARCHITECT_ARTIFACTS: ArtifactSpec[] = [
   { path: "design/codebase-survey.md", required: false },
   { path: "design/design-questions.md", required: false },
   { path: "design/design-delta.md", required: true },
+  // 外との契約を変えるサイクルだけが作る
+  { path: "design/contracts.md", required: false },
   { path: "tasklist.md", required: true },
 ];
 

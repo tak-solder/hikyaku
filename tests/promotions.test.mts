@@ -128,6 +128,19 @@ test("context build-NN: overview などは出さず、自動で読み込まれ�
   assert.deepEqual(docs(), [], "AGENTS.md の規約はホストが読み込むので出さない");
 });
 
+test("context build-NN: contracts.md は在るときだけ、design-delta.md の後ろに候補として出す", (t) => {
+  const directory = workspace(t, true);
+  succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
+  write(directory, `${CYCLE}/build-01/issue.md`);
+  write(directory, `${CYCLE}/design/design-delta.md`);
+  const cycleRefs = (): string[] =>
+    (JSON.parse(succeeds(directory, "context", "build-01", "001", "--json")) as { suggestions: { ref: string; origin: string }[] })
+      .suggestions.filter((s) => s.origin === "cycle").map((s) => s.ref);
+  assert.deepEqual(cycleRefs(), ["design/design-delta.md", "build-01/issue.md"], "外との契約を変えないサイクルでは出さない");
+  write(directory, `${CYCLE}/design/contracts.md`);
+  assert.deepEqual(cycleRefs(), ["design/design-delta.md", "design/contracts.md", "build-01/issue.md"]);
+});
+
 // ---------------------------------------------------------------------------
 // 「なくす」と基準の理由（build-10）
 

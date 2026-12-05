@@ -3,7 +3,7 @@
 テストシナリオを Agent に委任して `cycles/{cycle}/build-{NN}/test-spec.md` を生成させる。
 洗い出し過程のコンテキスト消費を避けるため、メインセッションでは直接作成しない。
 
-- [ ] Agent に渡す情報: `plan.md`, `issue.md`, `design-delta.md`, 関連する永続ドキュメント
+- [ ] Agent に渡す情報: `plan.md`, `issue.md`, `design-delta.md`, issue.md が指す `contracts.md` の節, 関連する永続ドキュメント
 - [ ] テスト対象が無いビルド（ドキュメントのみ等）では生成せず、`skipped` を報告する
 
 Agent に渡すフォーマット指定:

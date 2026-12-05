@@ -100,6 +100,7 @@ issue.md の本文は build-manager（LLM）が書きます。tasklist.md の行
 ## 参照する設計ドキュメント
 
 - `design/design-delta.md` の「（節）」
+- `design/contracts.md` の「（契約の名前）」（外との契約に触れるビルドだけ）
 - `constraints` の「（節）」— （このビルドの何を縛るか）
 - `decisions` の `{ADR のファイル名}` — （このビルドのどの実装がこの判断に従うか）
 

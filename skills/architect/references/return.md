@@ -16,7 +16,7 @@
   設計の変更はそのビルドの PR に入るので、積んでいる場合も連鎖が一直線のまま保てる。
   コミット前のブランチ確認も `branch verify build-{NN} {cycle}` で行う
 - 入力: `return.md` と、差し戻し元のビルドの `questions.md` を必ず読む。何が崩れたか、
-  何を決め直すかはそこに書かれている。企画成果物と既存の design-delta.md も通常どおり読む
+  何を決め直すかはそこに書かれている。企画成果物と既存の design-delta.md・contracts.md も通常どおり読む
 - 回の区切り: ブランチの design/progress.jsonl には通常の設計の記録が完了済みで残っているので、
   `step next` の前に再設計の回を区切る。`--round return` が回の種類を表す
 
