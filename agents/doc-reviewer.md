@@ -10,7 +10,7 @@ color: yellow
 ## 役割
 
 - `context: user-stories` — planner から委任され、`planning/user-stories.md` をレビューする
-- `context: architecture` — architect から委任され、そのサイクルの設計差分（`design-delta.md`）と、今回追記された ADR をレビューする
+- `context: architecture` — architect から委任され、そのサイクルの設計差分（`design-delta.md`）・外との契約の変更（`contracts.md`）と、今回追記された ADR をレビューする
 - `context: tasklist` — build-manager から委任され、そのサイクルの `tasklist.md` と、今回追加・更新された `issue.md` をレビューする
 - `context: plan` — builder から委任され、対象ビルドの `plan.md` をレビューする（予測ピークの見積もりを含む）
 - `context: test-spec` — builder から委任され、対象ビルドの `test-spec.md` をレビューする
@@ -28,7 +28,8 @@ color: yellow
 - `planning/questions.md`（参照）
 
 ### context: architecture の入力
-- レビュー対象: `cycles/{cycle}/design/design-delta.md`（このサイクルが作る差分）と、今回追記された ADR
+- レビュー対象: `cycles/{cycle}/design/design-delta.md`（このサイクルが作る差分）、`cycles/{cycle}/design/contracts.md`
+  （外との契約の変更。外との契約を変えるサイクルにだけある）と、今回追記された ADR
 - 参照（存在するもののみ）: `cycles/{cycle}/planning/user-stories.md`, `cycles/{cycle}/design/codebase-survey.md`,
   永続ドキュメント（`overview` / `constraints` / `decisions` — 所在は `document-guide.md` が指す）
 - 対象外: `cycles/{cycle}/design/design-questions.md`, `retrospective.md`
@@ -42,6 +43,7 @@ design-delta が永続側の内容を再掲していたら、それは冗長と�
   build-manager の承認（G6）前段で、まだファイルに書き込まれていない。委任元プロンプトに
   内容を直接含めて渡す（ファイルパスでは読めない）
 - 参照（ファイルパスで渡される）: `cycles/{cycle}/planning/user-stories.md`, `cycles/{cycle}/design/design-delta.md`（存在する場合）,
+  `cycles/{cycle}/design/contracts.md`（存在する場合）,
   見積もりのガイド（委任元が `hikyaku tokens guide` の示すパスを渡す）と、予測ピークの判定の帯（`mergeHint` / `estimateLimit`。委任元プロンプトで渡される）
 - 対象外: `PR` 列が非空の完了済みビルド（build-manager 側で変更しない前提のため）
 
@@ -51,13 +53,13 @@ tasklist.md の依存グラフ・buildID の整合性はスクリプトが検証
 
 ### context: plan の入力
 - `cycles/{cycle}/build-{NN}/plan.md`（レビュー対象。「予測ピーク」セクションを含む）
-- 参照: `cycles/{cycle}/build-{NN}/issue.md`, `cycles/{cycle}/design/design-delta.md`,
+- 参照: `cycles/{cycle}/build-{NN}/issue.md`, `cycles/{cycle}/design/design-delta.md`, `cycles/{cycle}/design/contracts.md`（存在する場合）,
   永続ドキュメントの `overview` / `decisions` / `constraints` / `conventions`（**全文**。所在は `document-guide.md` が指す。
   `conventions` は AGENTS.md 以外のファイルに登録されていることがあり、その場合は自動では読み込まれない）,
   依存ビルドの `cycles/{cycle}/build-{MM}/handoff.md`,
   見積もりのガイド（委任元が `hikyaku tokens guide` の示すパスを渡す）と、予測ピークの判定の帯（`peakBands`。委任元プロンプトで渡される）
 
-builder は `overview` / `decisions` / `constraints` を、issue.md の「参照する設計ドキュメント」が指す節しか読んでいない。
+builder は `overview` / `decisions` / `constraints` と contracts.md を、issue.md の「参照する設計ドキュメント」が指す節しか読んでいない。
 どの節を渡すかは architect が選んだもので、選び漏れや、選んだあとに他サイクルが足した記述が
 ありうる。あなたは全文を読み、plan.md が指されていない制約・判断に反していないかを確かめる。
 この突き合わせができるのは、全文を読むあなただけ。
@@ -75,7 +77,7 @@ builder フェーズ段階の成分が整合しているか。tasklist.md 側の
 ### context: test-spec の入力
 - `cycles/{cycle}/build-{NN}/test-spec.md`（レビュー対象）
 - 参照: `cycles/{cycle}/build-{NN}/plan.md`, `cycles/{cycle}/build-{NN}/issue.md`,
-  `cycles/{cycle}/design/design-delta.md`
+  `cycles/{cycle}/design/design-delta.md`, `cycles/{cycle}/design/contracts.md`（存在する場合）
 
 ### context: agreement の入力
 - 差分の事実（`hikyaku diff facts` の出力。委任元プロンプトに含めるか、ファイルパスで渡される）
@@ -112,6 +114,12 @@ builder フェーズ段階の成分が整合しているか。tasklist.md 側の
 
 - ドキュメント間不整合: 例: design-delta.md のデータフローの記述と、`constraints` の上限の記述が矛盾
   - 根拠: 矛盾する2ドキュメントの該当箇所を両方示せる
+- 契約の形の不足: contracts.md の節に、その種類で書く形（委任元が渡す templates.md の表。API なら入出力の型、DB ならカラムの型と制約など）の項目が欠けている、または型や制約を表・型定義でなく文章でしか書いていない
+  - 根拠: 該当する契約の節と、欠けている項目を示せる
+- 契約の互換性の記述不備: contracts.md の変更が既存の利用者や保存済みのデータを壊しうるのに、互換性が「後方互換」とされている、または非互換なのに移行の段階が無い。表の「互換性で確かめること」に照らして判定する
+  - 根拠: contracts.md の該当する契約の節と、壊れうる利用者・データ（codebase-survey.md・既存コード）を示せる
+- 契約の書き場所の誤り: 外との契約（API・DB スキーマ・イベント・保存形式など）の変更が design-delta.md にだけ書かれ、contracts.md に無い
+  - 根拠: design-delta.md の該当箇所を示せる
 - codebase-surveyとの不整合: 新設計が既存パターン・拡張ポイントの調査結果と矛盾
   - 根拠: codebase-survey.md の記述と矛盾する設計ドキュメントの箇所を示せる
 - トレードオフ記述不備: 今回追記された ADR の採用理由がtrade-offを踏まえていない（「特になし」等の空疎な記述）
@@ -127,8 +135,8 @@ builder フェーズ段階の成分が整合しているか。tasklist.md 側の
 
 - 予測ピークの成分の乖離: issue.md のスコープ記述から推測される作業（読むファイル・作成するファイル・環境構築や外部ライブラリの調査）と、「予測ピーク」内訳表の成分が明らかに乖離している。内訳表が無い、未知の領域が 0 なのにスコープに見通せない作業がある場合も含む
   - 根拠: issue.md のスコープ記述と、内訳表の該当する行を示せる
-- design-delta網羅漏れ: design-delta.md の設計要素に対応するビルドが tasklist.md に存在しない
-  - 根拠: design-delta.md の該当箇所と、対応するビルドが無いことを示せる
+- design-delta網羅漏れ: design-delta.md の設計要素や contracts.md の契約の変更・移行の段階に対応するビルドが tasklist.md に存在しない
+  - 根拠: design-delta.md・contracts.md の該当箇所と、対応するビルドが無いことを示せる
 - スコープ重複: 複数の issue.md が同じ実装対象を担当している
   - 根拠: 重複する2つの issue.md の該当箇所を示せる
 - 検証不能な受け入れ基準: issue.md の受け入れ基準が、達成/未達成を判定できない記述になっている

@@ -32,11 +32,13 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          # beta/* はリリース前の次のメジャーを積む場所で、版はそのメジャーの x.0.0 に固定する。
+          # beta/* はリリース前の次の版を積む場所で、版はブランチ名の版に固定する
+          # （beta/v3 なら 3.0.0、beta/v3.1 なら 3.1.0）。
           # PR ごとに上げると、リリースまでの版が意味を持たずに進むため。
           if [[ "$BASE_REF" == beta/* ]]; then
             current=$(jq -r '.version' current/.claude-plugin/plugin.json)
-            expected="${BASE_REF#beta/v}.0.0"
+            IFS=. read -r major minor patch <<<"${BASE_REF#beta/v}"
+            expected="${major}.${minor:-0}.${patch:-0}"
             if [ "$current" != "$expected" ]; then
               echo "::error::beta/* 向けの PR では version を $expected に固定してください（現在: $current）"
               exit 1

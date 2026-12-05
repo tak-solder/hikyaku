@@ -11,7 +11,9 @@ import { register } from "../lib/registry.mts";
 import {
   blockedBuilds,
   buildDirName,
+  directDependentCounts,
   isComplete,
+  orderForStart,
   readyBuilds,
   type BuildRecord,
 } from "../lib/tasklist.mts";
@@ -63,6 +65,12 @@ register({
     "",
     "{HIKYAKU_ROOT}/instructions.md があれば、そのパスを JSON の instructions とテキストの先頭に出します。",
     "ビルドの選び方の指示が書かれていることがあり、builder はビルドを選ぶ前に読みます。",
+    "",
+    "available は着手する順に並びます。直接依存されている数（そのビルドを dependencies に持つビルドの数）が",
+    "多い順で、同数ならビルド番号の小さい順です。JSON の recommended は、そのうちユーザーの答えを待っていない",
+    "（waiting.builds に無い）先頭の1件で、テキストでは「← 推奨」を付けます。builder が buildID を省略したとき",
+    "（instructions.md に選び方の指示が無ければ）と、conductor が次のビルドを選ぶときに使います。",
+    "着手可能なビルドがすべて答えを待っていれば null です。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const { config, context: ctx } = openCycle(args, operands[0]);
@@ -75,7 +83,9 @@ register({
 
     // 一覧は作業ツリー、完了は HEAD。これが「このツリーから着手できるか」の答え
     const builds = views.builds;
-    const ready = readyBuilds(builds);
+    // 着手する順（直接依存されている数が多い順、同数なら番号順）。先頭が推奨
+    const ready = orderForStart(readyBuilds(builds), builds);
+    const dependents = directDependentCounts(builds);
     const blocked = blockedBuilds(builds);
 
     const state = deriveState(ctx.directory, ctx.record, builds, views.mergedIds);
@@ -92,6 +102,8 @@ register({
 
     // ユーザーの答えを待っている問いとビルド（conductor が積んだ問い）。着手可否は変えない
     const waiting = await deriveWaiting(config, ctx, builds);
+    // 次に着手するビルド。答えを待っているビルドは、答えが出るまで選ばない
+    const recommended = available.find((build) => !waiting.builds.some((w) => w.id === build.id));
 
     // このリポジトリの指示（ビルドの選び方を含むことがある）。builder はビルドを選ぶ前に読む
     const instructionsPath = join(config.hikyakuRoot, "instructions.md");
@@ -108,6 +120,7 @@ register({
         phase: state.phase,
         returned: state.returned ?? null,
         available: available.map((b) => b.id),
+        recommended: recommended?.id ?? null,
         inProgress: inProgress.map((b) => b.id),
         blocked: blocked.map((b) => b.id),
         blockedWithBranch: blockedWithBranch.map((b) => b.id),
@@ -168,7 +181,14 @@ register({
           lines.push("  （なし）");
         } else {
           for (const build of available) {
-            lines.push(`  ${buildDirName(build.id)}  ${build.title}${dependencyNote(build, views)}`);
+            const count = dependents.get(build.id) ?? 0;
+            const mark = build === recommended ? "  ← 推奨" : "";
+            lines.push(
+              `  ${buildDirName(build.id)}  ${build.title}${dependencyNote(build, views)}  後続: ${count}件${mark}`,
+            );
+          }
+          if (available.length > 1) {
+            lines.push("  （直接依存されている数が多い順、同数なら番号順）");
           }
         }
 

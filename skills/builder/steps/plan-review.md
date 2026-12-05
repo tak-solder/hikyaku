@@ -2,7 +2,7 @@
 
 `doc-reviewer` で plan.md をレビューする（`--context plan`）。起動方法は SKILL.md の「doc-reviewer の起動」。
 
-- [ ] 渡す情報: `plan.md`, `issue.md`, `design-delta.md`, 依存ビルドの `handoff.md`,
+- [ ] 渡す情報: `plan.md`, `issue.md`, `design-delta.md`, `contracts.md`（あれば。全文を読ませる）, 依存ビルドの `handoff.md`,
   永続ドキュメントの `overview` / `decisions` / `constraints` / `conventions` のパス（`docs list` で引く。全文を読ませる。
   `conventions` は AGENTS.md 以外のファイルに登録されていても渡す）,
   見積もりに使ったガイド（`tokens guide {cycle}` が示すパス）, `config --json` の `peakBands`

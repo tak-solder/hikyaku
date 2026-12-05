@@ -455,6 +455,29 @@ test("G4: 外との境界に触れる設計は express でも同意で、args �
   });
 });
 
+test("G4: design-delta.md が触れず contracts.md だけが外との境界に触れても同意で、提示に contracts.md の全文が出る", (t) => {
+  const directory = workspace(t, { committed: boundaries(["src/api/**"]) });
+  const contracts = "# 外との契約の変更\n\n## API\n\n- `src/api/handler.ts` の応答に `email` を足す\n";
+  const g4 = driveTo(directory, ["G4", "build-split"], {
+    options: [],
+    delta: "# 設計差分\n\n- 外との契約は contracts.md\n",
+    files: { [`${DESIGN}/contracts.md`]: contracts },
+  });
+  assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
+  assert.deepEqual(g4.args?.["boundaries"], {
+    declared: true,
+    external: [{ boundary: "src/api/**", touched: ["src/api/handler.ts"] }],
+    internal: [],
+  });
+  const text = succeeds(directory, "gate", "brief", "G4", "architect", "001");
+  assert.match(text, /照合した文書: .*contracts\.md/);
+  assert.match(text, /contracts\.md（外との契約の変更。全文）/);
+  assert.ok(text.includes(contracts.trimEnd()));
+  assert.doesNotMatch(text, /design-delta\.md（全文）/);
+  const json = JSON.parse(succeeds(directory, "gate", "brief", "G4", "architect", "001", "--json"));
+  assert.equal(json.contracts, contracts);
+});
+
 test("G4: [app] が無く [boundaries] だけのワークスペースでも同意になり、args が揃う", (t) => {
   const directory = workspace(t, { committed: boundaries(["src/api/**"]) });
   const g4 = driveTo(directory, ["G4", "build-split"], { options: [], delta: PUBLIC_DELTA });

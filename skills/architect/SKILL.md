@@ -24,7 +24,7 @@ argument-hint: "[{cycle}] [build-{NN} | add {指摘}]"
 
 永続ドキュメント（overview / decisions / constraints / conventions 等）は
 「実装済みの現実（as-is）」を表す。あなたが作るのは「これから作るもの（to-be）」で、
-それは `design-delta.md` に書く。
+それは `design-delta.md` に書く。外との契約（API・DB スキーマなど）の変更は `contracts.md` に分けて書く。
 
 この区別があるから、並行して走る別サイクルが未実装の設計を現実として読む事故が防げる。
 昇格は実装が全部終わってから close-cycle が行う。

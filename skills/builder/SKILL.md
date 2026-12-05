@@ -51,16 +51,17 @@ close-cycle がそれを素材として昇格させる。
 ### Step 0: 対象ビルドの決定と準備
 
 - [ ] 対象ビルドを決める。`$ARGUMENTS[1]` で buildID が指定されていればそれを使い、省略されたら
-  `next` が返した着手可能なビルドから選ぶ（サイクルは `$ARGUMENTS[0]`。省略してよい）
+  `next` が `← 推奨` を付けたビルドを選ぶ（サイクルは `$ARGUMENTS[0]`。省略してよい）
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" next {cycle}
 ```
 
-`next` がこのリポジトリの指示（instructions.md）を示したら、ビルドを選ぶ前に読み、選び方の指示があれば従う。
+`next` がこのリポジトリの指示（instructions.md）を示したら、ビルドを選ぶ前に読み、選び方の指示があれば推奨より優先して従う。
 
 `next` が「着手中」と表示したビルドと、待機中で `ブランチあり` のビルドは、他セッションが作業している
-可能性がある。選ぶ前にユーザーに確認する（ask: build-select）。
+可能性がある。選ぶ前にユーザーに確認する（ask: build-select）。着手可能なビルドがあるのに推奨が無い
+（すべてがユーザーの答えを待っている）ときも、選ぶ前に確認する。
 
 - [ ] 準備をまとめて行う（作業サイクルの記録・ブランチ・状態の確認・セッション名）
 
@@ -94,7 +95,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context build-{NN} {cycle}
 | 層 | 何を表すか |
 |---|---|
 | 永続（`conventions` だけ） | リポジトリ全体に効く取り決め。AGENTS.md / CLAUDE.md 以外のファイルに登録されているときだけ返る（自動では読み込まれないため）。返ったら全体を読む |
-| サイクル | このサイクルが作ろうとしている差分 |
+| サイクル | このサイクルが作ろうとしている差分と、変える外との契約（`contracts.md`。外との契約を変えるサイクルだけ） |
 | ビルド | 同一サイクル内の先行ビルドの実績（依存ビルドの `handoff.md`） |
 
 依存ビルドの `handoff.md` は `context` が tasklist.md の依存グラフから辿る。
@@ -108,6 +109,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context build-{NN} {cycle}
 
 - [ ] 今回のビルドに関係するものを読む
   - `issue.md`（対象ビルドの定義）と `design-delta.md` は必ず読む
+  - `contracts.md`（外との契約の変更）が返っていれば、`issue.md` の「参照する設計ドキュメント」が指す節を読む。
+    指されていない契約に触れると分かったら、その節も読む
   - `conventions` が返っていれば必ず読む。コードを書くたびに効く取り決めで、節を選んで読むものではない
   - `issue.md` が指す永続ドキュメントの節を読む。`decisions` は採用理由とトレードオフを把握し、
     実装中に判断を覆さない
