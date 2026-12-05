@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
-- **buildID を省略した builder は、直接依存されている数が最も多いビルドを選ぶ**: `hikyaku next` は着手可能なビルドを、そのビルドを `dependencies` に持つビルドの数が多い順（同数ならビルド番号の小さい順）に並べ、先頭に「推奨」と各行に後続の件数を表示する。`--json` には `recommended` を足した。builder は buildID を省略するとこの推奨を選び、conductor も次のビルドを `available` の先頭から選ぶ（これまでは番号が最も小さいビルド）。builder では instructions.md の選び方の指示がこの順より優先する
+- **buildID を省略した builder は、直接依存されている数が最も多いビルドを選ぶ**: `hikyaku next` は着手可能なビルドを、そのビルドを `dependencies` に持つビルドの数が多い順（同数ならビルド番号の小さい順）に並べ、各行に後続の件数を、ユーザーの答えを待っていない先頭のビルドに「推奨」を表示する。`--json` には `recommended` を足した。builder は buildID を省略するとこの推奨を選び、conductor も次のビルドに `recommended` を使う（これまでは `available` から `waiting.builds` を除いた、番号が最も小さいビルドを LLM が選んでいた）。builder では instructions.md の選び方の指示がこの順より優先する
 
 ### Migration
 

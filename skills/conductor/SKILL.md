@@ -127,15 +127,14 @@ PR を作って止まります。
 
 - `cycle status` の `resumeAt` が `build-NN/…` を指し、そのビルドが `waiting.builds` に**無ければ**、途中で
   止まったそのビルドを再開する（待っているビルドは再開に選ばない）
-- そうでなければ `next` を実行し、`available` のうち `waiting.builds` に無い、**並びの先頭の1件**を選ぶ（`available` は
-  直接依存されている数が多い順、同数なら番号順に並んでいる）
+- そうでなければ `next` を実行し、`recommended` のビルドを選ぶ（答えを待っていないビルドから、スクリプトが選んだもの）
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" next {cycle} --json
 ```
 
-- 選べるビルドが無く、`waiting.items` が空でなければ、下の「待っている問いを尋ねる」へ
-- 選べるビルドが無く、`tasklist read {cycle}` で全ビルドが完了なら Step 4 へ
+- `recommended` が `null` で、`waiting.items` が空でなければ、下の「待っている問いを尋ねる」へ
+- `recommended` が `null` で、`tasklist read {cycle}` で全ビルドが完了なら Step 4 へ
 - それ以外（依存が満たされず進めない）は、`next` の出力を示してユーザーに上げる
 
 #### 待っている問いを尋ねる
