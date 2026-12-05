@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import { flagBoolean } from "../lib/args.mts";
 import { HikyakuError } from "../lib/errors.mts";
-import { boundaryChanges, DESIGN_DELTA, g8Brief, readIfExists, renderG4Brief, renderG8Brief, type G4Brief } from "../lib/gate-brief.mts";
+import { boundaryChanges, CONTRACTS, DESIGN_DELTA, g8Brief, readIfExists, renderG4Brief, renderG8Brief, type G4Brief } from "../lib/gate-brief.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { open } from "../lib/steps/directive.mts";
@@ -21,10 +21,11 @@ register({
   details: [
     "G4 は architect、G8 は build-NN のフェーズでだけ実行します。",
     "",
-    "  G4  design-delta.md とこのサイクルの ADR が触れるパスを [boundaries] の external / internal と照合し、",
-    "      外との境界の変更（同意が要る）と内部の境界の変更（確かめる）を分けて示します。境界は、作業ツリーと",
+    "  G4  design-delta.md・contracts.md とこのサイクルの ADR が触れるパスを [boundaries] の external / internal と",
+    "      照合し、外との境界の変更（同意が要る）と内部の境界の変更（確かめる）を分けて示します。境界は、作業ツリーと",
     "      基準のブランチ（merge-base）の宣言の和です。G3 の申告に無い重い領域（G4 の args と同じ）も並べます。",
-    "      [boundaries] を宣言していなければ、従来どおりの提示（design-delta と指摘への対処）を案内します",
+    "      [boundaries] を宣言していなければ、従来どおりの提示（design-delta と指摘への対処）を案内します。",
+    "      contracts.md（外との契約の変更）があれば、--full が無くても全文を添えます",
     "  G8  test-spec.md の「（解釈）」の印が付いたシナリオと、どのシナリオの「- 対応:」にも無い受け入れ基準だけを",
     "      示します。番号で追跡できないときは issue.md の受け入れ基準の節を、test-spec が無いときは plan.md の",
     "      提示を案内します",
@@ -55,8 +56,10 @@ register({
       // G3 の申告の裏取りは、G4 の args と同じ関数で、step next と同じ文脈から求める
       const brief: G4Brief = { boundaries: changes instanceof Error ? { error: changes.message } : changes, ...g4Verification(opened.ctx) };
       const delta = readIfExists(join(directory, DESIGN_DELTA));
-      emit(brief, () => {
-        const text = renderG4Brief(brief, full ? (delta ?? `（${DESIGN_DELTA} がありません）`) : undefined);
+      const contracts = readIfExists(join(directory, CONTRACTS));
+      // contracts は --full が無くても添える（外との契約の変更はユーザーが判断する中身そのもの）
+      emit({ ...brief, contracts: contracts ?? null }, () => {
+        const text = renderG4Brief(brief, { contracts, delta: full ? (delta ?? `（${DESIGN_DELTA} がありません）`) : undefined });
         return changes instanceof Error || changes.declared || delta !== undefined ? text : `${text}\n\n! ${DESIGN_DELTA} がまだありません`;
       });
       return;

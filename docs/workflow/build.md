@@ -206,7 +206,7 @@ PR のマージ先は `hikyaku pr base` が導出します。通常はデフォ�
 
 PR にレビューが付いたら、同じサイクル・同じビルドで `/hikyaku:builder` を呼び出します。`plan.md` を読んでコンテキストを復元し、修正・検証・振り返りの追記を済ませてから、まとめて1回 push します。
 
-更新してよいのはサイクルドキュメントだけです（`plan.md`, `issue.md`, `test-spec.md`, `handoff.md`, 設計レベルの変更があれば `design-delta.md`）。永続ドキュメントは更新せず、昇格が必要な内容は `handoff.md` の「永続化すること」に記録します。
+更新してよいのはサイクルドキュメントだけです（`plan.md`, `issue.md`, `test-spec.md`, `handoff.md`, 設計レベルの変更があれば `design-delta.md`、外との契約の変更があれば `contracts.md`）。永続ドキュメントは更新せず、昇格が必要な内容は `handoff.md` の「永続化すること」に記録します。
 
 ## 予測ピーク
 

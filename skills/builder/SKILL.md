@@ -94,7 +94,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context build-{NN} {cycle}
 | 層 | 何を表すか |
 |---|---|
 | 永続（`conventions` だけ） | リポジトリ全体に効く取り決め。AGENTS.md / CLAUDE.md 以外のファイルに登録されているときだけ返る（自動では読み込まれないため）。返ったら全体を読む |
-| サイクル | このサイクルが作ろうとしている差分 |
+| サイクル | このサイクルが作ろうとしている差分と、変える外との契約（`contracts.md`。外との契約を変えるサイクルだけ） |
 | ビルド | 同一サイクル内の先行ビルドの実績（依存ビルドの `handoff.md`） |
 
 依存ビルドの `handoff.md` は `context` が tasklist.md の依存グラフから辿る。
@@ -108,6 +108,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context build-{NN} {cycle}
 
 - [ ] 今回のビルドに関係するものを読む
   - `issue.md`（対象ビルドの定義）と `design-delta.md` は必ず読む
+  - `contracts.md`（外との契約の変更）が返っていれば、`issue.md` の「参照する設計ドキュメント」が指す節を読む。
+    指されていない契約に触れると分かったら、その節も読む
   - `conventions` が返っていれば必ず読む。コードを書くたびに効く取り決めで、節を選んで読むものではない
   - `issue.md` が指す永続ドキュメントの節を読む。`decisions` は採用理由とトレードオフを把握し、
     実装中に判断を覆さない

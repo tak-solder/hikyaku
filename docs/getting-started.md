@@ -95,7 +95,7 @@ CLI を自分のシェルからも叩きたい場合は、[実行方法](referen
 
 続いてビルド分割です。各ビルドのセッションのコンテキストのピークを見積もり（予測ピーク）、1セッションに収まる単位へ割ります。tasklist と issue.md の差分が提示されるので、承認します。
 
-成果物は `design/design-delta.md`、`design/codebase-survey.md`、`tasklist.md`、`build-{NN}/issue.md`、そして PR です。**この PR もマージしてから次へ進んでください。** `tasklist.md` がデフォルトブランチに無いと、他のサイクルからも外からもこのサイクルの進捗が見えません。
+成果物は `design/design-delta.md`、`design/codebase-survey.md`、外との契約を変えるなら `design/contracts.md`、`tasklist.md`、`build-{NN}/issue.md`、そして PR です。**この PR もマージしてから次へ進んでください。** `tasklist.md` がデフォルトブランチに無いと、他のサイクルからも外からもこのサイクルの進捗が見えません。
 
 ## 6. BUILD — 実装
 

@@ -73,6 +73,7 @@ cycles/{NNN}-{slug}/
 │   ├── codebase-survey.md    # 既存コードがある場合
 │   ├── design-questions.md   # 質問が発生した場合のみ
 │   ├── design-delta.md
+│   ├── contracts.md          # 外との契約を変える場合のみ（API・DB スキーマ・イベント・保存形式など）
 │   ├── progress.jsonl        # 手順の進捗（architect と build-manager の記録）
 │   └── retrospective.md
 ├── tasklist.md

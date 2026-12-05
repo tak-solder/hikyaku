@@ -189,6 +189,7 @@ test("g8Brief: test-spec.md が無ければ未対応として並べず、受け�
 // 描画
 
 const NO_BOUNDARIES = { declared: false, external: [], internal: [], unverified: false, documents: [], notices: [] };
+const NO_TEXTS = { contracts: undefined, delta: undefined };
 
 test("renderG4Brief: 要約は外と内の境界を分けて示し、全文を含めない", () => {
   const brief: G4Brief = {
@@ -201,7 +202,7 @@ test("renderG4Brief: 要約は外と内の境界を分けて示し、全文を�
     undeclaredAreas: [],
     verified: true,
   };
-  const text = renderG4Brief(brief, undefined);
+  const text = renderG4Brief(brief, NO_TEXTS);
   const external = text.indexOf("外との境界の変更（同意が要る）");
   const internal = text.indexOf("内部の境界の変更（確かめる）");
   assert.ok(external !== -1 && internal > external);
@@ -211,7 +212,7 @@ test("renderG4Brief: 要約は外と内の境界を分けて示し、全文を�
 });
 
 test("renderG4Brief: 宣言が無ければ従来どおりの提示で、境界の節を出さない", () => {
-  const text = renderG4Brief({ boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, undefined);
+  const text = renderG4Brief({ boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, NO_TEXTS);
   assert.doesNotMatch(text, /外との境界の変更/);
   assert.match(text, /従来どおり/);
 });
@@ -221,29 +222,40 @@ test("renderG4Brief: 境界の変更と、重い領域の裏取りを並べて�
     boundaries: { ...NO_BOUNDARIES, declared: true, external: [{ boundary: "api/public/**", touched: ["api/public/users.ts"] }] },
     undeclaredAreas: [{ name: "billing", touched: ["src/billing/invoice.ts"] }],
     verified: true,
-  }, undefined);
+  }, NO_TEXTS);
   assert.match(text, /外との境界の変更/);
   assert.match(text, /G3 の申告に無い重い領域/);
   assert.match(text, /billing: src\/billing\/invoice\.ts/);
 });
 
 test("renderG4Brief: 境界を照合できなかった・unverified・裏取りできない旨を出す", () => {
-  const error = renderG4Brief({ boundaries: { error: "document-guide.md を読めません" }, undeclaredAreas: [], verified: true }, undefined);
+  const error = renderG4Brief({ boundaries: { error: "document-guide.md を読めません" }, undeclaredAreas: [], verified: true }, NO_TEXTS);
   assert.match(error, /境界を照合できませんでした.*document-guide\.md を読めません/);
   const unverified = renderG4Brief({
     boundaries: { ...NO_BOUNDARIES, declared: true, unverified: true, notices: ["基準のブランチの [boundaries] を1つも読めないので、G4 を同意にしています"] },
     undeclaredAreas: [],
     verified: true,
-  }, undefined);
+  }, NO_TEXTS);
   assert.match(unverified, /G4 を同意にしています/);
-  const unverifiedAreas = renderG4Brief({ boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: false }, undefined);
+  const unverifiedAreas = renderG4Brief({ boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: false }, NO_TEXTS);
   assert.match(unverifiedAreas, /裏取りできませんでした/);
 });
 
 test("renderG4Brief: --full では design-delta.md の全文を添える", () => {
   const body = "# 設計差分\n\n- `api/public/users.ts` を変える\n";
-  const text = renderG4Brief({ boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, body);
+  const text = renderG4Brief({ boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, { contracts: undefined, delta: body });
   assert.ok(text.includes(body.trimEnd()));
+});
+
+test("renderG4Brief: contracts.md は --full が無くても全文を添え、design-delta.md より前に置く", () => {
+  const contracts = "# 外との契約の変更\n\n## API\n\n- `GET /users` に `email` を足す\n";
+  const brief: G4Brief = { boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true };
+  const summary = renderG4Brief(brief, { contracts, delta: undefined });
+  assert.ok(summary.includes(contracts.trimEnd()));
+  assert.match(summary, /contracts\.md（外との契約の変更。全文）/);
+  assert.doesNotMatch(summary, /design-delta\.md（全文）/);
+  const full = renderG4Brief(brief, { contracts, delta: "# 設計差分\n" });
+  assert.ok(full.indexOf("contracts.md（") < full.indexOf("design-delta.md（全文）"));
 });
 
 const G8_BASE: G8Brief = { testSpec: true, interpreted: [], uncovered: [], criteriaSection: undefined };

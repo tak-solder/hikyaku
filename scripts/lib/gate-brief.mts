@@ -1,8 +1,9 @@
 /**
  * G4・G8 の提示の中身（US-12。原則12「ユーザーに見せる量は、限られた時間で読める量に合わせる」）。
  *
- *   G4  design-delta.md とこのサイクルの ADR が触れるパスを [boundaries] と照合し、外との境界の変更（同意が要る）と
- *       内部の境界の変更（確かめる）を分ける。宣言が無ければ従来どおりの提示（design-delta と指摘への対処）
+ *   G4  design-delta.md・contracts.md とこのサイクルの ADR が触れるパスを [boundaries] と照合し、外との境界の変更
+ *       （同意が要る）と内部の境界の変更（確かめる）を分ける。宣言が無ければ従来どおりの提示（design-delta と指摘への対処）。
+ *       contracts.md（外との契約の変更）は、ユーザーが判断する中身そのものなので、あれば全文を添える
  *   G8  test-spec.md の「（解釈）」のシナリオと、どのシナリオの「- 対応:」にも無い受け入れ基準だけを示す
  *
  * 全文は求められたときに --full で出す。G4 の同意の判定（steps/architect.mts）も boundaryChanges を使う。
@@ -42,9 +43,11 @@ export interface BoundaryChanges {
 }
 
 export const DESIGN_DELTA = "design-delta.md";
+/** 外との契約（API・DB スキーマ・イベント・保存形式など）の変更。変えるサイクルだけが作る */
+export const CONTRACTS = "contracts.md";
 
 /**
- * design-delta.md と、このサイクルの ADR が触れるパスを、境界と照合する。迷う形は overlaps のとおり当たる側に倒す。
+ * design-delta.md・contracts.md と、このサイクルの ADR が触れるパスを、境界と照合する。迷う形は overlaps のとおり当たる側に倒す。
  * 宣言が無ければ declared: false で、ADR も読まない。ADR の一覧・文書を読めなければ Error
  */
 export function boundaryChanges(config: ResolvedConfig, designDirectory: string): BoundaryChanges | Error {
@@ -94,8 +97,9 @@ function computeBoundaryChanges(config: ResolvedConfig, designDirectory: string)
 }
 
 /**
- * design-delta.md とこのサイクルの ADR が触れるパス（touchedPaths）。G4 の境界の照合と、G3 の申告の裏取り
- * （steps/architect.mts）が同じ文書の集合で判定するよう、ここだけで集める。ADR の一覧・文書を読めなければ Error
+ * design-delta.md・contracts.md とこのサイクルの ADR が触れるパス（touchedPaths）。G4 の境界の照合と、G3 の申告の
+ * 裏取り（steps/architect.mts）が同じ文書の集合で判定するよう、ここだけで集める。contracts.md を外すと、外との契約の
+ * 変更が境界の照合から漏れ、G4 が同意にならない。ADR の一覧・文書を読めなければ Error
  */
 export function designTouchedPaths(config: ResolvedConfig, designDirectory: string): { documents: string[]; touched: string[] } | Error {
   let adrs: string[];
@@ -106,7 +110,8 @@ export function designTouchedPaths(config: ResolvedConfig, designDirectory: stri
   }
   const documents: string[] = [];
   const touched: string[] = [];
-  for (const path of [join(designDirectory, DESIGN_DELTA), ...adrs.map((adr) => join(config.repoRoot, adr))]) {
+  const designDocuments = [DESIGN_DELTA, CONTRACTS].map((name) => join(designDirectory, name));
+  for (const path of [...designDocuments, ...adrs.map((adr) => join(config.repoRoot, adr))]) {
     if (!existsSync(path)) continue;
     let text: string;
     try {
@@ -128,7 +133,15 @@ export interface G4Brief {
   verified: boolean;
 }
 
-export function renderG4Brief(brief: G4Brief, full: string | undefined): string {
+/** G4 に添える全文。contracts は --full が無くても添える（外との契約の変更はユーザーが判断する中身そのもの） */
+export interface G4Texts {
+  /** contracts.md の本文。無ければ undefined */
+  contracts: string | undefined;
+  /** --full のときの design-delta.md の本文 */
+  delta: string | undefined;
+}
+
+export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
   const lines: string[] = ["# G4 の提示", ""];
   const boundaries = brief.boundaries;
   if ("error" in boundaries) {
@@ -154,7 +167,8 @@ export function renderG4Brief(brief: G4Brief, full: string | undefined): string 
     lines.push("");
   }
   if (!brief.verified) lines.push("! G3 の申告を裏取りできませんでした（このサイクルの ADR を読めない）。G4 は同意です", "");
-  if (full !== undefined) lines.push("---", "", `# ${DESIGN_DELTA}（全文）`, "", full);
+  if (texts.contracts !== undefined) lines.push("---", "", `# ${CONTRACTS}（外との契約の変更。全文）`, "", texts.contracts.trimEnd(), "");
+  if (texts.delta !== undefined) lines.push("---", "", `# ${DESIGN_DELTA}（全文）`, "", texts.delta);
   return lines.join("\n").trimEnd();
 }
 

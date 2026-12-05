@@ -114,6 +114,7 @@ function cycleArtifacts(phase: Phase): [string, string][] {
     return [
       ["planning/user-stories.md", "このサイクルの要件。変更が合意済みの要件と食い違わないかを見る"],
       ["design/design-delta.md", "このサイクルの設計。変更が設計と食い違わないかを見る"],
+      ["design/contracts.md", "このサイクルが変える外との契約。変更が触れる節だけを読み、契約と食い違わないかを見る"],
     ];
   }
   if (phase === "architect") {
@@ -134,6 +135,7 @@ function cycleArtifacts(phase: Phase): [string, string][] {
   if (phase.startsWith("build-")) {
     return [
       ["design/design-delta.md", "このサイクルが作ろうとしている差分"],
+      ["design/contracts.md", "このサイクルが変える外との契約。issue.md の「参照する設計ドキュメント」が指す節だけを読む"],
       ["design/codebase-survey.md", "既存コード調査"],
       ["planning/user-stories.md", "このサイクルの要件"],
     ];

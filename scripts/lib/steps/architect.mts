@@ -495,7 +495,7 @@ export const ARCHITECT_STEPS: SkillSteps = {
     {
       id: "design-delta",
       kind: "run",
-      title: "design-delta.md の作成",
+      title: "design-delta.md（と contracts.md）の作成",
       when: designChanges,
       produces: ["design-delta.md"],
       // 設計が G3 の申告に無い重い領域に触れる回は、事後同意が有効なら risk の事項として積む（外との境界は積まない）

@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.1.0]
+
+### Added
+
+- **architect が外との契約の変更を `design/contracts.md` に分ける**: API・DB スキーマ・イベント・保存形式・設定・CLI のように、リポジトリの外が依存する契約を変えるサイクルだけが作る。契約1つにつき1節で、種類・正の在処（パス）・使う側・形・互換性・移行の段階を書く。形は承認する人が判断に使うものを種類ごとに決め（API は入出力の型・エラー・呼べる人、DB スキーマはカラムの型・NULL 可否・既定値・制約・インデックスなど）、表か型定義で書く。互換性も種類ごとに確かめることを決めた。データの形を変える設計の移行の段階は design-delta.md から contracts.md に移った。close-cycle は昇格させない（実装後の正はコード側）
+- **G4 の提示に contracts.md の全文を添える**: `hikyaku gate brief G4` は contracts.md があれば `--full` 無しでも全文を出し、`--json` には `contracts` を足した。`[boundaries]` の照合と G3 の申告の裏取りは、design-delta.md・ADR に加えて contracts.md が触れるパスも見る
+- `hikyaku context build-NN` と patch のフェーズが contracts.md を候補に返す。builder は issue.md の「参照する設計ドキュメント」が指す節だけを読む。doc-reviewer（architecture / tasklist / plan / test-spec）と cycle-scanner も contracts.md を読む
+
+### Migration
+
+- 対応は不要。進行中のサイクルは contracts.md が無いまま従来どおり動く。design-delta.md に契約の変更を書いたままのサイクルでも、G4 の境界の照合は design-delta.md を読み続ける
+
 ## [3.0.0]
 
 v3 は、フェーズの中の手順をスクリプトが1手ずつ決めるようにし、ビルドの大きさを BP から予測ピーク（メインセッションのコンテキストの予測）に置き換えたメジャーバージョンです。あわせて、承認を「確認」と「同意」に分け、AI に任せる範囲をユーザーの宣言と記録で決める仕組みを加えました。考え方は [概念と設計思想](docs/concepts.md)、移行の手順は [v2 → v3 移行ガイド](docs/migration/v2-to-v3.md) にあります。
