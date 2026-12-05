@@ -51,13 +51,13 @@ close-cycle がそれを素材として昇格させる。
 ### Step 0: 対象ビルドの決定と準備
 
 - [ ] 対象ビルドを決める。`$ARGUMENTS[1]` で buildID が指定されていればそれを使い、省略されたら
-  `next` が返した着手可能なビルドから選ぶ（サイクルは `$ARGUMENTS[0]`。省略してよい）
+  `next` が推奨したビルド（`着手可能` の先頭）を選ぶ（サイクルは `$ARGUMENTS[0]`。省略してよい）
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" next {cycle}
 ```
 
-`next` がこのリポジトリの指示（instructions.md）を示したら、ビルドを選ぶ前に読み、選び方の指示があれば従う。
+`next` がこのリポジトリの指示（instructions.md）を示したら、ビルドを選ぶ前に読み、選び方の指示があれば推奨より優先して従う。
 
 `next` が「着手中」と表示したビルドと、待機中で `ブランチあり` のビルドは、他セッションが作業している
 可能性がある。選ぶ前にユーザーに確認する（ask: build-select）。

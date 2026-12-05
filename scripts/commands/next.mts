@@ -11,7 +11,9 @@ import { register } from "../lib/registry.mts";
 import {
   blockedBuilds,
   buildDirName,
+  directDependentCounts,
   isComplete,
+  orderForStart,
   readyBuilds,
   type BuildRecord,
 } from "../lib/tasklist.mts";
@@ -63,6 +65,11 @@ register({
     "",
     "{HIKYAKU_ROOT}/instructions.md があれば、そのパスを JSON の instructions とテキストの先頭に出します。",
     "ビルドの選び方の指示が書かれていることがあり、builder はビルドを選ぶ前に読みます。",
+    "",
+    "available は着手する順に並びます。直接依存されている数（そのビルドを dependencies に持つビルドの数）が",
+    "多い順で、同数ならビルド番号の小さい順です。JSON の recommended はその先頭で、builder が buildID を",
+    "省略したときに選ぶビルドです（instructions.md に選び方の指示があれば、そちらが優先）。",
+    "conductor は、waiting のビルドを除いた先頭を選びます。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const { config, context: ctx } = openCycle(args, operands[0]);
@@ -75,7 +82,9 @@ register({
 
     // 一覧は作業ツリー、完了は HEAD。これが「このツリーから着手できるか」の答え
     const builds = views.builds;
-    const ready = readyBuilds(builds);
+    // 着手する順（直接依存されている数が多い順、同数なら番号順）。先頭が推奨
+    const ready = orderForStart(readyBuilds(builds), builds);
+    const dependents = directDependentCounts(builds);
     const blocked = blockedBuilds(builds);
 
     const state = deriveState(ctx.directory, ctx.record, builds, views.mergedIds);
@@ -108,6 +117,7 @@ register({
         phase: state.phase,
         returned: state.returned ?? null,
         available: available.map((b) => b.id),
+        recommended: available[0]?.id ?? null,
         inProgress: inProgress.map((b) => b.id),
         blocked: blocked.map((b) => b.id),
         blockedWithBranch: blockedWithBranch.map((b) => b.id),
@@ -167,8 +177,15 @@ register({
         if (available.length === 0) {
           lines.push("  （なし）");
         } else {
-          for (const build of available) {
-            lines.push(`  ${buildDirName(build.id)}  ${build.title}${dependencyNote(build, views)}`);
+          for (const [index, build] of available.entries()) {
+            const count = dependents.get(build.id) ?? 0;
+            const mark = index === 0 ? "  ← 推奨" : "";
+            lines.push(
+              `  ${buildDirName(build.id)}  ${build.title}${dependencyNote(build, views)}  後続: ${count}件${mark}`,
+            );
+          }
+          if (available.length > 1) {
+            lines.push("  （直接依存されている数が多い順、同数なら番号順）");
           }
         }
 

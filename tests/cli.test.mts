@@ -336,6 +336,25 @@ test("CLI: next は instructions.md があればそのパスを示す", (t) => {
   assert.match(succeeds(directory, "next", "001", "--no-fetch"), /このリポジトリの指示があります: docs\/hikyaku\/instructions\.md/);
 });
 
+test("CLI: next は着手可能なビルドを直接依存されている数の多い順に並べ、先頭を推奨する", (t) => {
+  const directory = workspace(t, true);
+  const cycleDirectory = "docs/hikyaku/cycles/001-test";
+  write(directory, `${cycleDirectory}/planning/user-stories.md`);
+  write(directory, `${cycleDirectory}/design/design-delta.md`);
+  for (const title of ["基盤", "API", "画面", "通知"]) succeeds(directory, "tasklist", "add", "001", "--title", title);
+  succeeds(directory, "tasklist", "update", "001", "--id", "4", "--deps", "2");
+
+  const tie = JSON.parse(succeeds(directory, "next", "001", "--no-fetch", "--json"));
+  assert.deepEqual(tie.available, ["2", "1", "3"]);
+  assert.equal(tie.recommended, "2");
+  assert.match(succeeds(directory, "next", "001", "--no-fetch"), /build-02 {2}API {2}依存: なし {2}後続: 1件 {2}← 推奨\n {2}build-01/);
+
+  succeeds(directory, "tasklist", "update", "001", "--id", "4", "--deps", "");
+  const none = JSON.parse(succeeds(directory, "next", "001", "--no-fetch", "--json"));
+  assert.deepEqual(none.available, ["1", "2", "3", "4"], "同数ならビルド番号の小さい順");
+  assert.equal(none.recommended, "1");
+});
+
 test("CLI: return.md があれば cycle status・next・cycle list が差し戻し中として扱う", (t) => {
   const directory = workspace(t, true);
   const cycleDirectory = "docs/hikyaku/cycles/001-test";

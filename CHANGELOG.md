@@ -14,9 +14,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **G4 の提示に contracts.md の全文を添える**: `hikyaku gate brief G4` は contracts.md があれば `--full` 無しでも全文を出し、`--json` には `contracts` を足した。`[boundaries]` の照合と G3 の申告の裏取りは、design-delta.md・ADR に加えて contracts.md が触れるパスも見る
 - `hikyaku context build-NN` と patch のフェーズが contracts.md を候補に返す。builder は issue.md の「参照する設計ドキュメント」が指す節だけを読む。doc-reviewer（architecture / tasklist / plan / test-spec）と cycle-scanner も contracts.md を読む
 
+### Changed
+
+- **buildID を省略した builder は、直接依存されている数が最も多いビルドを選ぶ**: `hikyaku next` は着手可能なビルドを、そのビルドを `dependencies` に持つビルドの数が多い順（同数ならビルド番号の小さい順）に並べ、先頭に「推奨」と各行に後続の件数を表示する。`--json` には `recommended` を足した。builder は buildID を省略するとこの推奨を選び、conductor も次のビルドを `available` の先頭から選ぶ（これまでは番号が最も小さいビルド）。builder では instructions.md の選び方の指示がこの順より優先する
+
 ### Migration
 
 - 対応は不要。進行中のサイクルは contracts.md が無いまま従来どおり動く。design-delta.md に契約の変更を書いたままのサイクルでも、G4 の境界の照合は design-delta.md を読み続ける
+- buildID を省略した builder と conductor が選ぶビルドが変わる。builder で従来どおり番号順に進めたい場合は、buildID を指定するか instructions.md に選び方を書く
 
 ## [3.0.0]
 

@@ -367,6 +367,36 @@ export function readyBuilds(builds: BuildRecord[]): BuildRecord[] {
   });
 }
 
+/** 各ビルドを直接依存先に持つビルドの数（被依存数）。推移的な依存は数えない */
+export function directDependentCounts(builds: BuildRecord[]): Map<string, number> {
+  const counts = new Map(builds.map((b) => [b.id, 0]));
+  for (const build of builds) {
+    for (const dep of new Set(build.dependsOn)) {
+      if (dep !== build.id && counts.has(dep)) counts.set(dep, (counts.get(dep) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/**
+ * 着手する順に並べる。直接依存されている数が多いビルドを先にし（後続を早く着手可能にするため）、
+ * 同数ならビルド番号が小さい順にする。builder が buildID を省略したとき・conductor が次を選ぶときは先頭を選ぶ。
+ * 被依存数は candidates ではなく builds 全体から数える。
+ */
+export function orderForStart(candidates: BuildRecord[], builds: BuildRecord[]): BuildRecord[] {
+  const counts = directDependentCounts(builds);
+  const number = (id: string): number => {
+    const value = Number.parseInt(id, 10);
+    return Number.isInteger(value) ? value : Number.POSITIVE_INFINITY;
+  };
+  return [...candidates].sort(
+    (a, b) =>
+      (counts.get(b.id) ?? 0) - (counts.get(a.id) ?? 0) ||
+      number(a.id) - number(b.id) ||
+      a.id.localeCompare(b.id),
+  );
+}
+
 /** 依存が満たされておらず待機中のビルド */
 export function blockedBuilds(builds: BuildRecord[]): BuildRecord[] {
   const ready = new Set(readyBuilds(builds).map((b) => b.id));

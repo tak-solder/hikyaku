@@ -127,7 +127,8 @@ PR を作って止まります。
 
 - `cycle status` の `resumeAt` が `build-NN/…` を指し、そのビルドが `waiting.builds` に**無ければ**、途中で
   止まったそのビルドを再開する（待っているビルドは再開に選ばない）
-- そうでなければ `next` を実行し、`available` のうち `waiting.builds` に無い、**番号が最も小さい1件**を選ぶ
+- そうでなければ `next` を実行し、`available` のうち `waiting.builds` に無い、**並びの先頭の1件**を選ぶ（`available` は
+  直接依存されている数が多い順、同数なら番号順に並んでいる）
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" next {cycle} --json
