@@ -154,6 +154,7 @@ test("next --json: 依存しないビルドが available に残り、waiting に
   const before = snapshot(directory);
   const json = JSON.parse(succeeds(directory, "next", "001", "--no-fetch", "--json"));
   assert.ok(json.available.includes("3"));
+  assert.equal(json.recommended, "3", "答えを待っているビルドは推奨しない");
   assert.deepEqual(json.waiting.items.map((item: { id: string }) => item.id), [q1]);
   assert.deepEqual(json.waiting.builds, [{ id: "1", waitingFor: [q1] }, { id: "2", waitingFor: [q1] }]);
   const text = succeeds(directory, "next", "001", "--no-fetch");
@@ -164,6 +165,16 @@ test("next --json: 依存しないビルドが available に残り、waiting に
   assert.deepEqual(Object.keys(conductor).filter((key) => ["items", "builds", "unavailable"].includes(key)).sort(), ["builds", "items", "unavailable"]);
   assert.match(succeeds(directory, "conductor", "waiting", "001"), new RegExp(`build-02 .*${q1.replace(".", "\\.")}（既存の API を残すか）`));
   assert.deepEqual(snapshot(directory), before);
+});
+
+test("next: 着手可能なビルドがすべて答えを待っていれば、recommended は null で推奨を付けない", (t) => {
+  const directory = cycleWith(t, [["1"], ["2"]]);
+  const architect = openQuestion(directory, "architect");
+  const json = JSON.parse(succeeds(directory, "next", "001", "--no-fetch", "--json"));
+  assert.deepEqual(json.available, ["1", "2"]);
+  assert.deepEqual(json.waiting.builds, [{ id: "1", waitingFor: [architect] }, { id: "2", waitingFor: [architect] }]);
+  assert.equal(json.recommended, null);
+  assert.doesNotMatch(succeeds(directory, "next", "001", "--no-fetch"), /← 推奨/);
 });
 
 test("next: 待ちが無ければ waiting は空で、テキストに待ちの節を出さない", (t) => {

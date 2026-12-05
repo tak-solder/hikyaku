@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { HikyakuError } from "../scripts/lib/errors.mts";
-import { type BuildRecord, blockedBuilds, graphEdges, isLegacyTasklist, nextBuildId, parseTasklist, readyBuilds, renderGraph, renderTasklistFile, validateGraph } from "../scripts/lib/tasklist.mts";
+import { type BuildRecord, blockedBuilds, directDependentCounts, graphEdges, isLegacyTasklist, nextBuildId, orderForStart, parseTasklist, readyBuilds, renderGraph, renderTasklistFile, validateGraph } from "../scripts/lib/tasklist.mts";
 import { build } from "./helpers.mts";
 
 test("tasklist: ビルド ID と依存 ID の接頭辞・ゼロ埋めを同じように正規化する", () => {
@@ -60,6 +60,18 @@ test("tasklist: 完了済みを除外し、すべての依存が完了したビ�
   ];
   assert.deepEqual(readyBuilds(builds).map((b) => b.id), ["2", "3"]);
   assert.deepEqual(blockedBuilds(builds).map((b) => b.id), ["4", "5"]);
+});
+
+test("tasklist: 着手する順は直接依存されている数が多い順で、同数ならビルド番号の小さい順", () => {
+  const builds = [
+    build("1"), build("2"), build("3"), build("10"),
+    build("4", { dependsOn: ["2", "3"] }), build("5", { dependsOn: ["3", "3"] }),
+    build("6", { dependsOn: ["4"] }), build("7", { dependsOn: ["1", "7"] }),
+  ];
+  // 3 は 4・5 から（重複は1件）、2 は 4 から、1 は 7 から。自己依存と推移的な依存（6 → 4 → 2）は数えない
+  assert.deepEqual(Object.fromEntries(directDependentCounts(builds)), { "1": 1, "2": 1, "3": 2, "10": 0, "4": 1, "5": 0, "6": 0, "7": 0 });
+  assert.deepEqual(orderForStart(readyBuilds(builds), builds).map((b) => b.id), ["3", "1", "2", "10"]);
+  assert.deepEqual(orderForStart([build("10"), build("2")], [build("10"), build("2")]).map((b) => b.id), ["2", "10"], "番号は数値で比べる");
 });
 
 test("tasklist: 存在しない依存と自己依存を検出する", () => {
