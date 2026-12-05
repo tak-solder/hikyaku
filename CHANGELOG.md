@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- **architect が外との契約の変更を `design/contracts.md` に分ける**: API・DB スキーマ・イベント・保存形式・設定・CLI のように、リポジトリの外が依存する契約を変えるサイクルだけが作る。契約1つにつき1節で、種類・正の在処（パス）・使う側・変更・互換性・移行の段階を書く。データの形を変える設計の移行の段階は design-delta.md から contracts.md に移った。close-cycle は昇格させない（実装後の正はコード側）
+- **architect が外との契約の変更を `design/contracts.md` に分ける**: API・DB スキーマ・イベント・保存形式・設定・CLI のように、リポジトリの外が依存する契約を変えるサイクルだけが作る。契約1つにつき1節で、種類・正の在処（パス）・使う側・形・互換性・移行の段階を書く。形は承認する人が判断に使うものを種類ごとに決め（API は入出力の型・エラー・呼べる人、DB スキーマはカラムの型・NULL 可否・既定値・制約・インデックスなど）、表か型定義で書く。互換性も種類ごとに確かめることを決めた。データの形を変える設計の移行の段階は design-delta.md から contracts.md に移った。close-cycle は昇格させない（実装後の正はコード側）
 - **G4 の提示に contracts.md の全文を添える**: `hikyaku gate brief G4` は contracts.md があれば `--full` 無しでも全文を出し、`--json` には `contracts` を足した。`[boundaries]` の照合と G3 の申告の裏取りは、design-delta.md・ADR に加えて contracts.md が触れるパスも見る
 - `hikyaku context build-NN` と patch のフェーズが contracts.md を候補に返す。builder は issue.md の「参照する設計ドキュメント」が指す節だけを読む。doc-reviewer（architecture / tasklist / plan / test-spec）と cycle-scanner も contracts.md を読む
 
