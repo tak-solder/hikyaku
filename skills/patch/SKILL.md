@@ -1,8 +1,7 @@
 ---
 name: patch
-description: "Hikyaku の小さな変更: サイクルを作らずに、バグ修正・軽い仕様変更・使い勝手の改善を、依頼のすり合わせから実装・検証・コードレビュー・PR まで1セッションで進める。QA のフィードバックを複数件まとめて受け取れる。明示的に起動したときだけ動く。"
+description: "Hikyaku の小さな変更: サイクルを作らずに、バグ修正・軽い仕様変更・使い勝手の改善を、依頼のすり合わせから実装・検証・コードレビュー・PR まで1セッションで進める。QA のフィードバックを複数件まとめて受け取れる。ユーザーが patch の使用を明示的に指示したとき（`/hikyaku:patch` や「patch で対応して」など）だけ使う。小さな変更の依頼というだけでは使わない。"
 user-invocable: true
-disable-model-invocation: true
 argument-hint: "[--cycle {cycle}] {依頼}"
 ---
 

@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.1.1]
+
+### Changed
+
+- **patch をモデルから呼び出せるようにした**: `skills/patch/SKILL.md` の `disable-model-invocation: true` を外し、description の「明示的に起動したときだけ動く」を「ユーザーが patch の使用を明示的に指示したときだけ使う」に変えた。これにより、`/hikyaku:patch` に加えて「patch で対応して」のような自然文の指示でも起動でき、小さな変更の依頼というだけでは AI は patch を選ばない。navigator は従来どおりユーザーの明示的な起動だけで動く
+
+### Migration
+
+- 対応は不要。`/hikyaku:patch` の使い方は変わらない。自然文の指示でも起動させたくない場合は、patch のスキルのフロントマターに `disable-model-invocation: true` を戻す
+
 ## [3.1.0]
 
 ### Added
