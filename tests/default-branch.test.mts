@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { resolvableRef } from "../scripts/lib/stack.mts";
 import { cli, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 
 function git(cwd: string, ...args: string[]): string {
@@ -62,4 +63,37 @@ test("branch verify: サイクルに属さないフェーズは、デフォル�
   const output = JSON.parse(result.stdout);
   assert.equal(output.baseResolved, true);
   assert.doesNotMatch(result.stderr, /デフォルトブランチを決められない/);
+});
+
+test("resolvableRef: ローカルのブランチが追跡参照より遅れているときだけ、追跡参照を使う", async (t) => {
+  const directory = workspace(t, false);
+  const bare = temporaryDirectory(t);
+  const commit = (message: string) =>
+    git(directory, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--allow-empty", "-m", message);
+  git(bare, "init", "--quiet", "--bare", "--initial-branch=trunk");
+  git(directory, "add", "-A");
+  commit("init");
+  git(directory, "branch", "-M", "trunk");
+  git(directory, "remote", "add", "origin", bare);
+  git(directory, "push", "--quiet", "origin", "trunk");
+  git(directory, "fetch", "--quiet", "origin");
+  assert.equal(await resolvableRef(directory, "trunk"), "trunk", "同じならローカル");
+
+  // origin だけが進んだ（他の PR が取り込まれ、fetch した）
+  git(directory, "switch", "--quiet", "-c", "work");
+  commit("merged elsewhere");
+  git(directory, "push", "--quiet", "origin", "work:trunk");
+  git(directory, "fetch", "--quiet", "origin");
+  assert.equal(await resolvableRef(directory, "trunk"), "origin/trunk", "遅れていれば追跡参照");
+
+  // ローカルにしか無いコミットがあれば、ローカルを使う
+  git(directory, "switch", "--quiet", "trunk");
+  commit("local only");
+  assert.equal(await resolvableRef(directory, "trunk"), "trunk", "分岐していればローカル");
+
+  // 追跡参照しか無いブランチ
+  git(directory, "push", "--quiet", "origin", "work:remote-only");
+  git(directory, "fetch", "--quiet", "origin");
+  assert.equal(await resolvableRef(directory, "remote-only"), "origin/remote-only");
+  assert.equal(await resolvableRef(directory, "missing"), undefined);
 });

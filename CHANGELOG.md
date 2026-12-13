@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **builder はセキュリティレビューの起動を尋ねる前に、コードレビューを起動する**: `skills/builder/steps/review.md` の手順を、code のレビュー（`review run code`）をバックグラウンドで起動 → `security_review = "recommended"` で判定基準に該当すれば `AskUserQuestion` で起動を確認（ask: security-review）→ 起動するなら security のレビューを並列に起動、の順にした。これまでは確認の答えを待ってから2つを起動していたため、答えるまでコードレビューも始まらなかった。conductor の子では従来どおり1つずつ前景で実行し、問いで止まるのは code のレビューを終えたあと
 
+### Fixed
+
+- **差分の基準が古いローカルのブランチにならないようにした**: `scripts/lib/stack.mts` の `resolvableRef` は、ローカルのブランチが追跡参照（`origin/<branch>`）より遅れているだけなら追跡参照を返す。これまではローカルのブランチがあれば常にそれを使っていたため、fetch しても古いローカルの main を基準に merge-base を取り、`diff facts`・`review`・`pr body` などの差分に他の PR の変更が混ざった。ローカルにしか無いコミットがあるときは従来どおりローカルを使う（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+- planner の G1 で未決事項の答えを記録するコマンドに `--decision decided` を足した。`ledger decide` は `--decision` を必須にしているため、書かれていたとおりに打つと失敗していた（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+
 ### Migration
 
 - 対応は不要
