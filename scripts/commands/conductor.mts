@@ -41,7 +41,7 @@ import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit, table } from "../lib/output.mts";
 import { writeProtocol } from "../lib/headless.mts";
 import { describeParallelSource, parseWorktreeList, parseWorktreeUnit, worktreePathFor, type WorktreeUnit } from "../lib/parallel.mts";
-import { pluginRoot } from "../lib/paths.mts";
+import { fromInvocation, pluginRoot } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
 import type { Directive } from "../lib/steps/directive.mts";
 import { asConductorChild, consentGateSlot, consentTargets } from "../lib/steps/consent.mts";
@@ -506,7 +506,7 @@ register({
     "その token を持つ監督の決定が作業ツリーの記録に無ければ、stepProblems に入れます。",
   ].join("\n"),
   run: ({ args, operands }) => {
-    const file = operands[0];
+    const file = operands[0] === undefined ? undefined : fromInvocation(operands[0]);
     if (file === undefined) throw new HikyakuError("結果ファイルを指定してください");
     if (!existsSync(file)) throw new HikyakuError(`結果ファイルがありません: ${file}`);
 

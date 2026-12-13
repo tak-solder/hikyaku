@@ -16,7 +16,10 @@ import { existsSync, statSync } from "node:fs";
 import { flagBoolean, flagString, parseArgs } from "./lib/args.mts";
 import { EXIT_ERROR, EXIT_OK, EXIT_VALIDATION, HikyakuError, ValidationError } from "./lib/errors.mts";
 import { isJsonMode, setJsonMode } from "./lib/output.mts";
-import { pluginVersion } from "./lib/paths.mts";
+import { fromInvocation, pluginVersion, setInvocationCwd } from "./lib/paths.mts";
+
+/** ファイルを指すフラグ。--cwd で作業ディレクトリを移しても、起動した場所から解決する */
+const PATH_FLAGS = ["message", "out", "body-file", "transcript"];
 import { assertArguments, renderCommandHelp, renderOverview, resolveCommand } from "./lib/registry.mts";
 
 // コマンドの登録（import の副作用で register される）
@@ -57,9 +60,15 @@ async function main(): Promise<number> {
 
   // そのディレクトリで実行したものとして扱う。conductor の監督が、自分の作業ディレクトリを動かさずに
   // ビルドの worktree を読むため（リポジトリ・ブランチ・サイクルはすべて作業ディレクトリから導く）
+  // ファイルを指すフラグは、移る前の場所から解決する（監督がスクラッチパッドに書いた回答などを指すため）
+  setInvocationCwd(process.cwd());
   const cwd = flagString(args, "cwd");
   if (cwd !== undefined) {
     if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new HikyakuError(`--cwd のディレクトリがありません: ${cwd}`);
+    for (const name of PATH_FLAGS) {
+      const value = args.flags.get(name);
+      if (typeof value === "string" && value !== "") args.flags.set(name, fromInvocation(value));
+    }
     process.chdir(cwd);
   }
 

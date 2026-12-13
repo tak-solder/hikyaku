@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - `[conductor] worktree_setup` を足した。add が worktree を作った直後に、その中で実行するコマンド（依存関係のインストールなど。新しい worktree には gitignore されたファイルが無いため）。失敗したら worktree を残して止まり、`setup` でやり直す。add と setup は `--expect-digest` が要る
   - `conductor launch` は、子の作業単位の worktree の中（`--cwd`）でしか組み立てず、`(cd <worktree> && …)` のサブシェルで子を起動するコマンドを返す（JSON の `worktree`）。`conductor asks` に `worktreeSetup` を足した
   - `conductor parse` は、子の手順の記録が作業ディレクトリに無く別の worktree にあれば、`--cwd` を案内する
-  - グローバルオプション `--cwd <path>` を足した。監督が自分の作業ディレクトリを動かさずに、worktree の中で CLI を実行するため
+  - グローバルオプション `--cwd <path>` を足した。監督が自分の作業ディレクトリを動かさずに、worktree の中で CLI を実行するため。ファイルを指す引数（`--message`・`--out`・`--body-file`・`--transcript`、`conductor parse` の結果ファイル）は、移る前の場所から解決する
 - **conductor がビルドを並列に走らせられるようにした**: `[conductor] max_parallel`（1 以上の整数、既定 `1`、上限なし）を足した。2 以上にすると、監督は依存し合わないビルドの子をその数まで同時に走らせる。ARCHITECT と CLOSE は従来どおり1つずつ
   - 環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL`（1 以上の整数）が `max_parallel` より優先する。クラウドのセッションなど、リポジトリの設定を変えずに並列数を決めるため。出どころは `conductor asks` の `parallel` に出る
   - `conductor slots` を足した。今起動するビルド（`launch`）と、走っているビルド（このサイクルのビルドのブランチを持つ worktree から導く `inFlight`）を返す。答えを待つビルドは選ばず（`--answered` で答えを受け取ったビルドを先に選ぶ）、差し戻しの再設計の間は新しく起動しない。事後同意が有効なら、最後のビルドになりうるビルドをほかの子と並べない（並べるとどちらも最後のビルドにならず、同意ゲートが手順から消えるため）

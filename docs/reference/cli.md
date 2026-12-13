@@ -35,7 +35,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | オプション | 意味 |
 |---|---|
 | `--root <path>` | HIKYAKU_ROOT を明示指定する |
-| `--cwd <path>` | そのディレクトリで実行したものとして扱う（conductor の監督が、自分の作業ディレクトリを動かさずに子の worktree を読むとき） |
+| `--cwd <path>` | そのディレクトリで実行したものとして扱う（conductor の監督が、自分の作業ディレクトリを動かさずに子の worktree を読むとき）。ファイルを指す引数（`--message`・`--out`・`--body-file`・`--transcript`、`conductor parse` の結果ファイル）は、移る前の場所から解決する |
 | `--profile <name>` | profile を上書きする（what-if の確認用） |
 | `--json` | 機械可読な JSON で出力する |
 | `--dry-run` | 書き込みを行わず、何が起きるかだけを表示する |

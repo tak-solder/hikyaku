@@ -278,6 +278,14 @@ test("CLI: conductor launch は作業単位の worktree の中でしか組み立
   assert.equal(redesign.status, 0, redesign.stderr);
   assert.match(cli(added.path, "conductor", "launch", "architect", "001", "--expect-digest", expected).stderr, /architect の worktree で起動します/);
 
+  // --cwd で移っても、--message と parse の結果ファイルの相対パスは起動した場所から解決する
+  write(directory, "answer.md", "回答（委任された判断）: 承認\n");
+  const resumed = cli(directory, "conductor", "launch", "builder", "001", "1", "--cwd", added.path, "--resume", "s-1", "--message", "answer.md", "--notice", "--expect-digest", expected, "--json");
+  assert.equal(resumed.status, 0, resumed.stderr);
+  write(directory, "r.json", JSON.stringify({ type: "result", subtype: "success", is_error: false, session_id: "s-1", total_cost_usd: 0.1, result: "<hikyaku-done next=\"\">\nok\n</hikyaku-done>" }));
+  const parsed = cli(directory, "conductor", "parse", "r.json", "001", "--cwd", added.path, "--expect-digest", expected, "--json");
+  assert.equal(parsed.status, 0, parsed.stderr);
+
   const missing = cli(directory, "conductor", "asks", "001", "--cwd", join(directory, "nowhere"));
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /--cwd のディレクトリがありません/);
