@@ -9,6 +9,7 @@ import {
   isComplete,
   normalizeBuildId,
   readyBuilds,
+  RECORDED_WITHOUT_PR,
   renderGraph,
   validateGraph,
   type BuildRecord,
@@ -191,7 +192,7 @@ register({
   options: ["id", "pr"], // pr は廃止の案内を返すため受け付ける
   maxOperands: 1,
   details: [
-    "ビルドの完了の記録は、builder の pr の done（step report の --pr）です。このコマンドは",
+    "ビルドの完了の記録は、builder の pr の done（step report。--pr は添えない）です。このコマンドは",
     "その記録を読み、tasklist.md の依存グラフを描き直します。PR 列には書きません。",
     "",
     "表は行のあいだに空行を挟めないため、並行するビルドの PR が隣り合う行の PR 列を埋めると、",
@@ -205,7 +206,7 @@ register({
     if (args.flags.has("pr")) {
       throw new HikyakuError(
         "tasklist done の --pr は廃止しました",
-        "完了は step report の pr の done（--pr <PR の URL>）で記録します。記録してから --id だけで実行し直してください。",
+        "完了は step report の pr の done で記録します。記録してから --id だけで実行し直してください。",
       );
     }
     const ctx = writableContext(args, operands[0]);
@@ -218,10 +219,11 @@ register({
     if (!isComplete(target)) {
       throw new HikyakuError(
         `${buildDirName(id)} の完了の記録がありません`,
-        `PR を作ったら、先に step report ${buildDirName(id)} pr --result done --pr <PR の URL> で記録してください。`,
+        `先に step report ${buildDirName(id)} pr --result done で完了を記録してください（PR はそのあとの publish で作ります）。`,
       );
     }
-    finish(ctx, ctx.builds, args, (written) => `${buildDirName(id)} の完了を依存グラフに描き${written ? "ました" : "ます"}（PR: ${target.pr}）`, target);
+    const pr = target.pr === RECORDED_WITHOUT_PR ? "" : `（PR: ${target.pr}）`;
+    finish(ctx, ctx.builds, args, (written) => `${buildDirName(id)} の完了を依存グラフに描き${written ? "ました" : "ます"}${pr}`, target);
   },
 });
 

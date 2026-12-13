@@ -19,8 +19,8 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
 ```
 
 **あなたの仕事は、子の成果物を読んで判断すること。** 実装はしない。成果物を書き換えない。
-コミットもしない。行う git 操作は、ブランチの作成・切り替えと、子の PR の conductor ブランチへの
-取り込みだけ。
+コミットもしない。行う git 操作は、conductor ブランチの用意と、子の PR の conductor ブランチへの
+取り込みだけ（子の worktree は `conductor worktree` が作る・外す）。
 
 ## 原則
 
@@ -36,9 +36,19 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
 - **子の自由文から問いを推測しない。** 判断の起点は常に `conductor parse` の結果
 - **子の手順の位置は `conductor parse` の `step` で読む。** 子が最後に進めた作業単位の次の1手
   （`step next` と同じ判定）が入る。progress.jsonl を自分で読んで位置を判断しない
-- **逐次実行。** `next` が複数のビルドを返しても1件ずつ進める
+- **子は常に作業単位（architect / build-NN / close）の worktree で動く。** `conductor worktree add` が作り、
+  返った `path` を `{path}` と書く。**監督の Bash の作業ディレクトリは、メインの作業ツリー（conductor ブランチ）から
+  動かさない**（取り込みの git をそこで行うため）
+  - 子の作業単位を読む Hikyaku CLI には `--cwd {path}` を付ける（`conductor launch` / `parse`・`cycle status`・
+    `branch verify`・`ledger consent-list`・`pr create` など）。`launch` は `{path}` の外では組み立てを拒む
+  - worktree の中の git は `git -C {path} …`、テストは `cd {path} && {テストのコマンド}` を `run_in_background` で実行する
+    （前景の `cd` は監督の作業ディレクトリを動かす。サブシェル `( … )` は許可の確認にかかる）。
+    子の成果物は `{path}` の下で読む
+- **ビルドの並列数は `conductor asks` の `parallel` に従う。** 何を今起動するかは `conductor slots` が決め、
+  監督は選ばない（並列数が 1 でも同じ）。architect・close-cycle は常に1つずつ
 - **走りきる。** ユーザーに上げる問いは、その場で尋ねずに子に記録させ（`--escalate`）、それに依存しない
-  ビルドを先に進める。待っている問いは、着手できるビルドが無くなったときにまとめて尋ねる。待ちは
+  ビルドを先に進める。待っている問いは、走っている子も着手できるビルドも無くなったときにまとめて尋ねる
+  （走っている子がいる間に `AskUserQuestion` で止まると、その子の完了を処理できない）。待ちは
   `conductor waiting` が記録から導く（保存しない）。障害（error）・2回目の violation・stepProblems・
   `check-pr` の不合格は、従来どおりその場でユーザーに上げる
 - **監督は安全側にだけ倒す。** 監督の答えは `conductor launch --from supervisor` で渡し、CLI が
@@ -83,6 +93,9 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor asks {cycle} --json
     （既定はファイル操作と Hikyaku CLI の実行などだけで、`git`・`gh`・`npm test` / `node --test` は含まない）
   - 許可されていなければ、下の確認に「テストのコマンドは auto モードの安全判定にかかり、止められると builder は
     ローカル検証で blocked になる。判定を通さずに許可するなら `[conductor] allowed_tools` に足してコミットする」と添える
+  - テストに依存関係のインストール（`node_modules` など gitignore されたもの）が要るのに、`asks` の `worktreeSetup` が
+    null なら、下の確認に「子の worktree には依存関係が無い。`[conductor] worktree_setup` にインストールのコマンドを書いて
+    コミットする」と添える
 
 - [ ] **ユーザーに1回だけ確認する**（`AskUserQuestion`）。次を示し、進めてよいかを尋ねる
 
@@ -92,6 +105,8 @@ planning/user-stories.md を承認済みの要件として扱います。
 監督が判断する問い: {asks の出力}
 ユーザーに上げる問い: {asks の出力（同意ゲートを含む）}、回によって同意になるゲート（consentWhen）、およびスコープを広げる回答が要る問い
 子のモデル: {asks の出力の models。null は「既定」と書く}
+ビルドの並列数: {asks の出力の parallel}
+子の作業場所: 作業単位ごとの worktree（.claude/worktrees/）。作った直後の準備: {asks の出力の worktreeSetup。null は「なし」}
 フェーズの PR のレビュアーと、待つ上限: {asks の出力の review}
 最後の PR のレビュアー: {asks の出力の review.finalReviewers}
 問いの扱い: {asks の出力の queueing}
@@ -109,35 +124,36 @@ PR を作って止まります。
 
 ### Step 1: 次の作業を決める
 
-- [ ] `cycle status {cycle} --json` を実行し、次の表で決める
+- [ ] メインの作業ツリーを conductor ブランチに置き（Step 2 の前半）、`cycle status {cycle} --json` を実行して次の表で決める
+  （`completed` から先は、conductor ブランチがマージされたあと。そのときはデフォルトブランチを最新にした上で見る）
 
 | 状態 | 次の作業 |
 |---|---|
-| `architecting` | Step 2 → Step 3（`architect`） |
-| `building` かつ `returned` あり | 差し戻されたビルドのブランチのまま Step 3（`architect {cycle} build-NN`） |
-| `building` | 下記で着手するビルドを決めて Step 2 → Step 3（`builder {cycle} {NN}`） |
-| `completed` | `conductor waiting` に `close` の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2 → Step 3（`close-cycle`） |
+| `architecting` | `conductor waiting` に architect の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2（`architect`）→ Step 3 |
+| `building` | 「ビルドを起動する」へ |
+| `completed` | `conductor waiting` に `close` の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2（`close`）→ Step 3（`close-cycle`） |
 | `closed` | Step 5 へ |
 
-状態は **conductor ブランチの上で**見る（途中のビルドを再開するときは、そのビルドのブランチの上）。
-デフォルトブランチの上では、取り込み済みの成果物が見えない。
-
-`building` のときは、次の順に決める。待っているビルドは `next --json` の `waiting.builds` にある
-（`architecting` のときも、`waiting.items` に architect の問いがあれば、下の「待っている問いを尋ねる」へ）。
-
-- `cycle status` の `resumeAt` が `build-NN/…` を指し、そのビルドが `waiting.builds` に**無ければ**、途中で
-  止まったそのビルドを再開する（待っているビルドは再開に選ばない）
-- そうでなければ `next` を実行し、`recommended` のビルドを選ぶ（答えを待っていないビルドから、スクリプトが選んだもの）
+#### ビルドを起動する
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" next {cycle} --json
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor slots {cycle} --json
 ```
 
-- `recommended` が `null` で、`waiting.items` が空でなければ、下の「待っている問いを尋ねる」へ
-- `recommended` が `null` で、`tasklist read {cycle}` で全ビルドが完了なら Step 4 へ
-- それ以外（依存が満たされず進めない）は、`next` の出力を示してユーザーに上げる
+- `stale`（取り込んだあとに外し損ねた worktree）があれば、`conductor worktree remove {build} {cycle}` で外す
+- `inFlight` のうち、この会話で子が走っていないもの（監督が落ちて起動し直したとき）は、その worktree で
+  新しい session で起動する（Step 3。`returned` が true なら `architect {cycle} build-NN`、そうでなければ `builder`）。
+  子は `step next` で続きから進む
+- `launch` のビルドごとに Step 2（`build-NN`）→ Step 3 で起動する。起動したら、ほかのビルドの起動に戻る
+  （子の完了は待たない）
+- `idle` が true なら、`waitingItems` があれば「待っている問いを尋ねる」へ。無ければ、`tasklist read {cycle}` で
+  全ビルドが完了なら Step 4、それ以外は slots の出力（`held`）を示してユーザーに上げる
+- それ以外は、走っている子の完了の通知を待つ（ポーリングしない）。通知が来た子ごとに Step 3 の解析から処理する。
+  処理は1件ずつで、その間に届いた通知はあとで処理する。処理を終えたら、ここへ戻る
 
 #### 待っている問いを尋ねる
+
+`slots` の `idle` が true のとき（architect・close の待ちは、ビルドが走っていないときに出る）にだけ尋ねる。
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor waiting {cycle} --json
@@ -146,35 +162,39 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor waiting {cycle} --jso
 - [ ] `items` の問いを、`AskUserQuestion` でまとめて尋ねる。各問いの本文・選択肢・推奨は、問いを出した
   子の記録先（builder なら `build-NN/questions.md`、architect なら `design/design-questions.md`。`source` の
   ブランチの上にある）から読み、要約せずに示す
-  - `ask` が `deferred-consent` の待ち（最後のビルドの同意ゲート）は、そのビルドのブランチで次の出力を要約せずに示し、
+  - `ask` が `deferred-consent` の待ち（最後のビルドの同意ゲート）は、先にそのビルドの worktree を Step 2 で用意し
+    （答えを待つ blocked で外しているため）、conductor ブランチを取り込んでから、その worktree で次の出力を要約せずに示し、
     **項目ごとに**ユーザーの決定（同意 / 退ける など）を受け取る。高として扱う異議には、ユーザーが受け入れると書いた言葉も受け取る
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" ledger consent-list build-NN {cycle} --all --full
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" ledger consent-list build-NN {cycle} --all --full --cwd {path}
 ```
 
   （`--all` は、最後のビルドの子の同意ゲートと同じくサイクル全体の項目を並べるため）
-- [ ] 答えごとに、待っている作業単位のブランチ（`source` の `origin/` を除いたもの。`build-NN`、ARCHITECT なら `architect`、
-  差し戻しの再設計ならそのビルドのブランチ、CLOSE なら `close`）へ conductor ブランチを
-  取り込む（`git switch {ブランチ}`・`git merge {conductor}`・push）。取り込みで衝突したら、ユーザーに上げる
+- [ ] 答えを渡すビルドを `conductor slots {cycle} --answered {build,...} --json` に渡し、`launch` に返ったビルドだけを
+  再開する（並列数と事後同意の制限は再開にも効く）。残りのビルドの答えは会話に控え、次に `launch` に返ったときに渡す。
+  architect・close の待ちはそのまま再開する
+- [ ] 再開する作業単位（`source` の `origin/` を除いたブランチの単位。`build-NN`・`architect`・差し戻しの再設計ならその
+  ビルド・`close`）ごとに、Step 2 で worktree を用意し（残っているブランチから作り直す）、conductor ブランチを取り込む
+  （`git -C {path} merge {conductor}` と `git -C {path} push`。close では取り込まない）。取り込みで衝突したら、ユーザーに上げる
 - [ ] 答えをスクラッチパッドのファイルに `回答（ユーザーの判断）: …` の形で書き、`--from user --closes {待ちの ID}` で
   子を再開する。session-id が会話に無ければ（監督が落ちた後など）、`--resume` を外して新しく起動する
   （`--from` を添えれば初回の起動でも `--message` を渡せる）
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle} [{build}] \
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle} [{build}] --cwd {path} \
   [--resume {sessionId}] --message {回答ファイル} --from user --closes {ID,...} --expect-digest {digest} --json
 ```
 
-  - 1件ずつ再開し、結果を Step 3 の解析から処理する（逐次実行は保つ）。`--closes` に渡せるのは、作業ツリーの
-    記録にある未決の待ちの事項と、再開する子の同意ゲートの項目だけ（取り込み前のブランチで再開すると拒まれる）
+  - 結果は Step 3 の解析から処理する。`--closes` に渡せるのは、worktree の記録にある未決の待ちの事項と、
+    再開する子の同意ゲートの項目だけ（conductor ブランチを取り込む前に再開すると拒まれる）
   - `deferred-consent` の待ちは、`--closes` に待ちの ID と同意の項目の ID をすべて渡す。回答ファイルには項目ごとの
     ユーザーの決定を、ID を添えて書く（子が項目ごとに `ledger decide --by user` で記録する）
   - 答えを渡し終えたら Step 1 へ
 
-### Step 2: ブランチを用意する
+### Step 2: worktree を用意する
 
-子に `branch` の問いを出させないため、**子を起動する前に**期待されるブランチへ切り替えておく。
+子に `branch` の問いを出させないため、**子を起動する前に**作業単位の worktree を用意する。
 
 - [ ] conductor ブランチを用意する（close-cycle では不要）
 
@@ -182,33 +202,34 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" branch verify conductor {cycle} --json
 ```
 
-`expected` が conductor ブランチの名前。既にあれば（ローカルか origin に）それに切り替えて最新にする。
-無ければ、デフォルトブランチを最新にしてから `git switch -c {expected}` で作り、push する。
+`expected` が conductor ブランチの名前。既にあれば（ローカルか origin に）メインの作業ツリーをそれに切り替えて最新にする
+（`git pull --ff-only`）。無ければ、デフォルトブランチを最新にしてから `git switch -c {expected}` で作り、push する。
 plan の PR がまだマージされていなければ、デフォルトブランチではなく plan のブランチから作る
 （plan の成果物が無いと architect が始められない。plan の変更も最後の PR に含まれる）。
 
-- [ ] フェーズのブランチを用意する
+- [ ] 作業単位の worktree を用意する（`{unit}` は `architect` / `build-NN` / `close`）
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" branch verify {phase} {cycle} --json
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor worktree add {unit} {cycle} --expect-digest {digest} --json
 ```
 
-`{phase}` は `architect` / `build-NN` / `close`。
+  - ブランチは、残っていればそれを、無ければ architect / build は conductor ブランチから、close はベースブランチから作る
+  - `created` が false なら、前の子がその worktree で途中まで進めている（監督が落ちた後など）。session-id が会話に
+    無ければ、Step 3 で新しい session で起動する
+  - `[conductor] worktree_setup` の準備が失敗したら（終了コード 1）、出力を示してユーザーに上げる。子は起動しない。
+    直ったら `conductor worktree setup {unit} {cycle} --expect-digest {digest}` でやり直す
 
-| 状況 | 対応 |
-|---|---|
-| `ok: true` | そのまま |
-| `expected` のブランチが既にある | `git switch {expected}`（中断からの再開） |
-| 無い（architect / build） | conductor ブランチに切り替えてから `git switch -c {expected}` |
-| 無い（close） | デフォルトブランチを最新にしてから `git switch -c {expected}` |
+- [ ] ブランチを確かめる
 
-切り替えたあと、もう一度 `branch verify` を実行して `ok: true` を確認する。architect / build では
-出力の `prBase` が conductor ブランチになっていることも確認する（子が作る PR の向き先になる）。
-`baseResolved: false`（終了コード 2）なら、デフォルトブランチを決められず `prBase` が分からないので、
-子を起動せずに出力の案内（`base_branch` の設定か `git remote set-head origin --auto`）をユーザーに示して上げる。
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" branch verify {unit} {cycle} --cwd {path} --json
+```
 
-**差し戻しの再設計（`returned` あり）ではブランチを切らない。** 差し戻されたビルドのブランチに居ることを
-`branch verify build-NN {cycle}` で確認する。
+`ok: true` を確認する。architect / build では、出力の `prBase` が conductor ブランチになっていることも確認する
+（子が作る PR の向き先になる）。`baseResolved: false`（終了コード 2）なら、デフォルトブランチを決められず `prBase` が
+分からないので、子を起動せずに出力の案内（`base_branch` の設定か `git remote set-head origin --auto`）をユーザーに示して上げる。
+
+**差し戻しの再設計（`returned`）では worktree を作らない。** 差し戻されたビルドの worktree で architect を起動する。
 
 ### Step 3: 子を起動して結果を処理する
 
@@ -216,16 +237,18 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" branch verify {phase} {cycle} -
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {architect|builder|close-cycle} {cycle} [{build}] \
-  --expect-digest {digest} --json
+  --cwd {path} --expect-digest {digest} --json
 ```
 
 - [ ] 返ってきた `command` を **Bash の `run_in_background` で実行**する（`timeout` は最大値にする）
+  - `command` は `cd {path} && claude -p …` の形で、そのまま実行する（書き換えると許可ルール `Bash(claude -p:*)` に
+    当たらなくなる）。バックグラウンドの実行なので、監督の作業ディレクトリは動かない
   - 子は10分を超えうる。フォアグラウンドで待たない。完了の通知を待ち、ポーリングしない
   - 起動が許可ルールで拒否されたら、`Bash(claude -p:*)` を許可するようユーザーに案内して止まる
-- [ ] 完了したら結果を解析する
+- [ ] 完了したら結果を解析する。`{出力ファイル}` は、完了の通知にあるバックグラウンドの実行の出力ファイル
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor parse {resultFile} {cycle} --expect-digest {digest} \
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor parse {出力ファイル} {cycle} --cwd {path} --expect-digest {digest} \
   [--expect-answer {answerToken}] --json
 ```
 
@@ -239,7 +262,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor parse {resultFile} {c
   同じく、1回目は同じ session-id で `--notice` で再開し、「`step next` で現在地を確かめ、返った1手から続けてください。
   {stepProblems の内容}」とだけ伝える。ただし `--expect-answer` の食い違い（監督の答えの記録が無い）の1回目は、
   同じ答え（`--from supervisor --ask --choice` と申告）で再開し直し、次の parse には新しい `answerToken` を渡す。
-  2回目も食い違えば、`stepProblems` と `body` を示してユーザーに上げる
+  2回目も食い違えば、`stepProblems` と `body` を示してユーザーに上げる。`--cwd` の付け忘れ（記録が別の worktree にある）
+  なら、示された `--cwd` で読み直す
+- 障害・2回目の violation・stepProblems・`check-pr` の不合格をその場で尋ねている間も、ほかの子は走り続ける。
+  答えを受け取ったら、届いていた通知を順に処理する
 
 #### gate
 
@@ -255,12 +281,12 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor parse {resultFile} {c
 
 ```bash
 # supervisor: 監督の答え（拒まれたら答えずに、下の user の手順でユーザーに上げる）
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle} [{build}] \
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle} [{build}] --cwd {path} \
   --resume {sessionId} --message {回答ファイル} --from supervisor --ask {id} [--choice {値}] \
   [--harm 高|中 --premises {ref,...} | --no-risk] --expect-digest {digest} --json
 
 # user: 子に問いを記録させ、答えを待つ blocked で終えさせる
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle} [{build}] \
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle} [{build}] --cwd {path} \
   --resume {sessionId} --escalate --ask {id} --expect-digest {digest} --json
 ```
 
@@ -287,7 +313,7 @@ launch が `--from supervisor` を拒んだら（ユーザーが答える問い�
 
 `stepProblems` が空なら、子の手順は `step` の作業単位で終わっている（`step.kind` が `done`）。
 
-- [ ] 「検証の義務」のうち、そのフェーズの done に当たるものを行う
+- [ ] 「検証の義務」のうち、そのフェーズの done に当たるものを行う（テストは `{path}` で再実行する）
 - [ ] 問題があればユーザーに上げる（自分で直さない）
 - [ ] 子の architect / builder の PR を取り込む前に、監督として公開する
 
@@ -306,7 +332,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor check-pr {PR の番�
 
   - 確かめるのは、**マージ先が conductor ブランチであること**、PR が開いていること、**Draft でない
     （Ready for Review の）こと**、**レビューの依頼が残っていないこと**、**未解決のレビュースレッドが
-    無いこと**、**CI が失敗も待機もしていないこと**。`[conductor] require_approval = true` なら、1人以上の
+    無いこと**、**CI が失敗も待機もしていないこと**、**conductor ブランチと衝突していないこと**。`[conductor] require_approval = true` なら、1人以上の
     承認があり変更の要求が残っていないことも求める（既定では承認は不問）。満たしていなければ
     終了コード 2 になり、理由が `problems` に入る
   - 取り込みはローカルの `git merge` と push で行うので、GitHub のブランチ保護や必須チェックは働かない。
@@ -315,12 +341,12 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor check-pr {PR の番�
     アサインされている（設定が空なら何も依頼されない）
   - `--wait` は、待てば解消しうる問題（CI の実行中、レビューの依頼が残っている）だけで止まっているあいだ、
     確かめ直す。上限は `[conductor] review_timeout`（既定 15 分。0 なら待たない）。上限を超えると
-    `timedOut: true` で終了コード 2 になる。Draft・未解決の指摘・CI の失敗・マージ先の食い違いは、待っても
-    解消しないので、見つけた時点で返る
+    `timedOut: true` で終了コード 2 になる。Draft・未解決の指摘・CI の失敗・マージ先の食い違い・衝突は、待っても
+    解消しないので、見つけた時点で返る（GitHub が衝突の有無を計算しているあいだは待つ）
   - **未解決のレビュースレッド**（`threads.unresolved`）があれば、取り込まない。指摘の場所・投稿者・URL を
     ユーザーに示して上げる。**監督は指摘に自分で対応せず、子を再開して直させることもしない**。ユーザーが対応するか、
     同意して resolve したら、`check-pr` をやり直す
-  - Draft・承認の不足・CI の失敗・マージ先の食い違い・待機の上限超過も、取り込まずに `problems` を示して
+  - Draft・承認の不足・CI の失敗・マージ先の食い違い・衝突・待機の上限超過も、取り込まずに `problems` を示して
     ユーザーに上げる（`gh pr ready` で Draft を外したり、依頼を取り下げたりしない）。ユーザーが対応したら
     `check-pr` をやり直す
   - **終了コード 1**（`gh` の応答に必須のフィールドが無い、型が違う、取得できないなど、状態を判定できなかった）
@@ -331,51 +357,64 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor check-pr {PR の番�
     本文に「フェーズの PR に CI が走っていなかった」と書く
   - 結果の `headSha` は、検証した PR の head のコミット。取り込みにはブランチ名ではなくこれを使う
 
-- [ ] 検証を通った PR を conductor ブランチに取り込む
+- [ ] 検証を通った PR を conductor ブランチに取り込む（メインの作業ツリーで行う）
 
 ```bash
 git fetch origin {フェーズのブランチ}
 git rev-parse {フェーズのブランチ} origin/{フェーズのブランチ}
+git merge-base --is-ancestor {conductor} {headSha}
 ```
 
   - 2行とも `headSha` と一致することを確かめる。一致しなければ取り込まず、ユーザーに上げる。
     ローカルに push されていないコミットがある、または検証のあとに push されたコミットがあるので、
     検証していないコミットを取り込むことになる。`check-pr` をやり直すかはユーザーが決める
+  - `merge-base --is-ancestor` が偽（終了コード 1）なら、そのフェーズを切ったあとにほかのビルドを conductor ブランチへ
+    取り込んでいる（並列実行）。下のマージのあと、push の前に conductor ブランチでテストを再実行する。並べたビルド同士の
+    組み合わせは、どちらの PR の CI も確かめていない。失敗したら push せずにユーザーに上げる
+  - マージが衝突したら、`git merge --abort` で取り込みをやめ、push せずに、衝突したファイルを示してユーザーに上げる。
+    再実行したテストが、どちらかのビルドの途中の形（両方が触る行の完全一致など）を期待して落ちたときも同じ。
+    衝突の解消もテストの期待値の変更も成果物の書き換えなので、監督は行わない（issue.md が「後からマージする側が解消する」と
+    書いていても、並列では後のビルドの子はもう終わっている）
 
 ```bash
-git switch {conductor}
 git pull --ff-only
 git merge --no-ff {headSha} -m "{フェーズ} を conductor に取り込む（{PR の URL}）"
 git push origin {conductor}
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor worktree remove {unit} {cycle}
 git branch -d {フェーズのブランチ}
 git push origin --delete {フェーズのブランチ}
 git ls-remote --heads origin {フェーズのブランチ}
 ```
 
   - ブランチ名ではなく、`check-pr` が検証したコミット（`headSha`）を `--no-ff` で取り込む
-  - 取り込んだブランチは消す。残すと、次のフェーズの PR の向き先（`pr base`）を導くときの候補に混ざる
+  - 取り込んだブランチは消す。残すと、次のフェーズの PR の向き先（`pr base`）を導くときの候補に混ざる。checkout された
+    ブランチは消せないので、先に worktree を外す（外せなければユーザーに上げる）
   - `ls-remote` の出力が空であることを確かめる。削除が何も消さずに終わる（Everything up-to-date）ことがあるので、
     残っていれば次のフェーズへ進まず、ユーザーに上げる
   - push すると、GitHub はその PR をマージ済みとして扱う
   - 取り込んだ PR の `check-pr` の結果（CI の状態）は、Step 4 の最後の PR の本文に、PR へのリンクと1行で残す
     （チェックの件数は PR から読めるので写さない）
-  - 差し戻しの再設計（`architect {cycle} build-NN`）は PR を作らない。取り込まずに Step 1 へ
-    （同じビルドのブランチで builder を起動し直す）
-  - close-cycle の PR はデフォルトブランチへ向く。取り込まない
-- → Step 1 へ
+  - 差し戻しの再設計（`architect {cycle} build-NN`）は PR を作らない。取り込まずに、同じビルドの worktree で
+    builder を起動し直す（Step 3）
+  - close-cycle の PR はデフォルトブランチへ向く。取り込まずに Step 5 へ（close の PR はまだマージされていないので、
+    Step 1 のデフォルトブランチの `cycle status` は `completed` のままになり、close を起動し直してしまう）
+- → Step 1 へ（ビルドなら「ビルドを起動する」へ。close なら Step 5 へ）
 
 #### blocked
 
-- [ ] `cycle status {cycle} --json` を実行する。`step` があれば、子がどこで止まったか（`step.kind` が `stop` なら
+- [ ] `cycle status {cycle} --cwd {path} --json` を実行する。`step` があれば、子がどこで止まったか（`step.kind` が `stop` なら
   `step.message`）もユーザーに上げるときに添える
-- `waiting` があれば（答えを待つ blocked。`--escalate` で記録させた問い）、ユーザーに上げずに conductor ブランチへ
-  切り替えて Step 1 へ（問いは「待っている問いを尋ねる」でまとめて尋ねる）
-- `returned` があれば（builder からの差し戻し）→ Step 1 へ（architect が差し戻しを扱う）
-- `handover` があれば（子が区切りの推奨に従ってセッションを切り替えた）、ユーザーに上げずに、同じビルドを
+- `waiting` があれば（答えを待つ blocked。`--escalate` で記録させた問い）、ユーザーに上げずに
+  `conductor worktree remove {unit} {cycle}` で worktree を外し（ブランチと記録は push 済み。並列実行の枠も空く）、Step 1 へ
+  （問いは「待っている問いを尋ねる」でまとめて尋ねる）。外せなければユーザーに上げる
+- `returned` があれば（builder からの差し戻し）、同じビルドの worktree で `architect {cycle} build-NN` を起動する（Step 3）。
+  再設計の間、`slots` は新しいビルドを起動しない
+- `handover` があれば（子が区切りの推奨に従ってセッションを切り替えた）、ユーザーに上げずに、同じ worktree で
   **新しい session で**起動し直す（Step 3。`--resume` は付けない）。新しい子は `step next` で implement から続ける
-- 本文が PR の作成の代行を頼んでいれば（子が `pr create` で PR を作れなかった）、子が書いた `.tmp/hikyaku-pr-{phase}.md` を
-  本文にして、子が push したブランチから PR を Draft で作る（`pr create` を子のブランチで実行するか、GitHub の MCP ツールで作る）。作れたら同じ session-id で `--notice` で再開し、
-  「PR を作りました: {URL}。この URL で pr の done を報告して続けてください」と伝える。作れなければユーザーに上げる
+- 本文が PR の作成の代行を頼んでいれば（子が `pr create` で PR を作れなかった）、子が書いた `{path}/.tmp/hikyaku-pr-{phase}.md` を
+  本文にして、子が push したブランチから PR を Draft で作る（`pr create` を `--cwd {path}` で実行するか、GitHub の MCP ツールで作る）。
+  作れたら同じ session-id で `--notice` で再開し、「PR を作りました: {URL}。この URL で publish を続け、`--pr` に添えて done を報告してください」と
+  伝える。作れなければユーザーに上げる
 - それ以外は、`body` を示してユーザーに上げる。指示があればそれに従い、無ければ**終了**する
 
 #### violation
@@ -465,11 +504,11 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready conductor {cycle} --pr
 - [ ] 対応するなら、対応する指摘をユーザーから受け取る（PR のコメントの URL と内容。監督は指摘を選ばない）。
   architect のブランチ（`branch verify architect {cycle}` の `expected`）が残っていれば、前回の追加設計が
   途中で止まっている。そのこともユーザーに示す
-- [ ] 指摘をスクラッチパッドのファイルに書き、architect を指摘からの追加設計として起動する。ブランチは
-  Step 2 の architect と同じく、conductor ブランチから用意する（残っていればそれに切り替える）
+- [ ] 指摘をスクラッチパッドのファイルに書き、architect を指摘からの追加設計として起動する。worktree は
+  Step 2 の architect と同じく用意する（残っていればそのまま使う）
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch architect {cycle} add \
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch architect {cycle} add --cwd {path} \
   --message {指摘のファイル} --expect-digest {digest} --json
 ```
 
@@ -479,7 +518,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch architect {cyc
 
 ### Step 5: 完了
 
-close-cycle の子が done になったら、`cycle status` が `closed` であることを確認する。
+close-cycle の子が done になったら、close の worktree で `cycle status {cycle} --cwd {path} --json` が `closed` であることを
+確認し、`conductor worktree remove close {cycle}` で外す（外せなければユーザーに上げる）。
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready close {cycle} --pr {CLOSE の PR}
@@ -519,7 +559,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready close {cycle} --pr {CL
 | 時点 | 行うこと |
 |---|---|
 | G8 の前 | plan.md と test-spec.md が、issue.md の受け入れ基準をすべて網羅しているかを読む |
-| builder の done の後 | テストを自分で再実行する。差分（`git diff {conductor}...HEAD --stat` と主要ファイル）が plan.md の範囲に収まっているかを読む |
+| builder の done の後 | テストを `{path}` で自分で再実行する（`cd {path} && …` を `run_in_background` で）。差分（`git -C {path} diff {conductor}...HEAD --stat` と主要ファイル）が plan.md の範囲に収まっているかを読む |
 
 テストのコマンドは handoff.md / plan.md から引く。再実行に許可が要ればユーザーに案内する。
 

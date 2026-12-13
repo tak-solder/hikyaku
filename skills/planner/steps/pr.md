@@ -1,4 +1,7 @@
-# pr: サイクルの issue と PR の作成
+# pr: サイクルの issue と完了の記録・push（PR は publish で作る）
+
+PR の本文の下書きを作り、完了を記録して、ここまでの成果を1回だけ push する。PR はこのあとの publish で作るので、
+PR を作ったあとに記録だけのコミットと push は要らない。
 
 - [ ] コミット前にブランチを確認する
 
@@ -27,20 +30,11 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr body plan {cycle}
 
   終了コード 2 で止まったら、マージの前にユーザーが同意する項目に決定が足りない。出力の手順で一覧をユーザーに示し、
   項目ごとの決定を記録してから（ask: deferred-consent）やり直す。
-- [ ] PR を Draft で作成する（タイトルは `pr create` が `pr title` と同じ規則で付ける）
+- [ ] PR の本文の下書きを `.tmp/hikyaku-pr-plan.md` に書く（コミットしない。PR を作ったあと `pr create` が消す）
   - `pr body` の出力を本文の末尾にそのまま貼る（手で書き直さない）
   - create-cycle を代行した場合は、cycles.md の変更もこの PR に含める
-  - 本文を `.tmp/hikyaku-pr-plan.md` に書き（コミットしない）、`pr create` で作る。`--base` は `pr base plan {cycle}` の値。
-    同じ向きで開いている PR があれば作らずにそれを返す（`created: false`）。Draft に対応していないリポジトリでは
-    スクリプトが Draft を外して作る（`draft: false`）ので、Ready への切り替えは飛ばし、完了の案内で Draft にできなかったことを伝える
-
-```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr create plan {cycle} --base {base} --body-file .tmp/hikyaku-pr-plan.md --json
-```
-
-- [ ] `done` を報告し（`--pr` に PR の URL）、progress.jsonl をコミット & push する
-
-
+- [ ] `done` を報告する（`--pr` は添えない）
+- [ ] progress.jsonl をコミットし、ここまでのコミットと一緒に push する（push はこの1回にする）
 
 このフェーズの PR はドキュメントのみで、速やかにマージすることを想定している。
 デフォルトブランチに入っていない情報は他サイクルから見えないため。

@@ -134,6 +134,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next plan {cycle}
   そのステップを `done` で報告し直してやり直す
 - 報告したら、成果物と `cycles/{cycle}/planning/progress.jsonl` をコミット & push する。コミットされていなければ、
   中断時に他セッションから進捗が見えず、再開点を検出できない。pr の指示にコミットの時機の定めがあれば、そちらに従う
+- publish（PR の作成と公開）の記録はコミットしないローカルの記録に入る。publish では何もコミット・push しない
 - 迷ったら `step next` を呼び直す。同じ状態なら同じ1手が返る
 
 ### 完了の案内

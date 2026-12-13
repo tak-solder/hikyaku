@@ -127,7 +127,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next {phase} {cycle}
 - 合意の範囲を変えることになったら（実装中に依頼が広がった、レビューで方針が変わった）、`scope` を
   `done` で報告し直す。そこから後ろはやり直しになり、P1 の合意も取り直す
 - 報告したら、progress.jsonl（`patch resolve` の `unitDirectory`）をコミット & push する。
-  指示ファイルにコミット・push の時機の定めがあれば（implement / verify / review）、そちらに従う
+  指示ファイルにコミット・push の時機の定めがあれば（implement / verify / review / publish）、そちらに従う
+- publish（PR の本文の仕上げと公開）の記録はコミットしないローカルの記録に入る。publish では何もコミット・push しない
 - 再開したとき、前のステップで会話の中に作った成果（方針の案・指摘の統合など）が手元に無ければ、
   PR の本文と差分から復元する。復元できなければ、そのステップを `done` で報告し直してやり直す
 - 迷ったら `step next` を呼び直す。同じ状態なら同じ1手が返る
@@ -145,12 +146,15 @@ patch {phase} の PR を公開しました: {PR の URL}
 
 ## PR レビュー指摘への対応
 
-PR を公開したあとに指摘への対応を頼まれたら、patch のブランチで次を行う。手順の記録は使わない
-（step は `done` を返す）。
+PR を公開したあとに指摘への対応を頼まれたら、patch のブランチで次を行う。手順のステップは使わない
+（step は `done` を返す）。修正ごとに1回だけ push し、記録だけのコミットや push はしない。
 
 - [ ] PR の本文（合意した挙動）とレビューコメントを読み、指摘が合意の範囲内かを判断する。範囲を
   広げる指摘は、ユーザーに確かめてから扱う（広げるなら本文の合意を更新する）
 - [ ] 修正し、`steps/verify.md` と同じ検証を通す
 - [ ] 永続ドキュメントに効く変更なら、サイクルに属さない patch は直す内容を示して承認を得てから、
   この PR で直す。サイクルに属す patch は `handoff.md` の「永続化すること」に追記する
-- [ ] PR の本文の検証結果を更新し、まとめてコミット & push する
+- [ ] 修正を記録する（`step feedback {phase} {cycle} --summary "<指摘と直したこと>" [--source <URL>,...]`）
+- [ ] 修正・ドキュメント・progress.jsonl をまとめて1つのコミットにし、1回だけ push する
+- [ ] PR の本文の検証結果を更新し、事実の節を `pr update-body {phase} {cycle} --pr {PR} --facts` で作り直す
+  （どちらも GitHub の API で本文を変えるだけで、コミットも push もしない）

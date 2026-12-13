@@ -579,9 +579,11 @@ export const ARCHITECT_STEPS: SkillSteps = {
     {
       id: "pr",
       kind: "run",
-      title: "PR の作成とレビュアーのアサイン",
+      title: "完了の記録（PR は publish で作る）",
       when: (ctx) => roundOf(ctx) !== "return",
-      recordsPr: true,
+      // 完了の記録は PR を作る前に報告する（PR は publish で作る）。--pr は以前の版との互換のために受け付ける
+      recordsPr: "optional",
+      prHint: "通常は添えない。PR はこのあとの publish で作る",
       accepts: consentProblem("architect"),
       args: (ctx) => ({ ...designChoiceGate(ctx), round: roundOf(ctx), ...declarationArgs(ctx) }),
     },

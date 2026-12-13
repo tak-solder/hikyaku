@@ -34,7 +34,9 @@ import { pluginVersion } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
 import { formatRef } from "../lib/refs.mts";
 import { cycleTimeline, itemJson, itemLine, readLedger, summarize, type LedgerSummary } from "../lib/ledger.mts";
-import { buildDirName, fillPrColumn, isComplete, isLegacyTasklist, loadTasklist, normalizeBuildId, renderTasklistFile, tasklistPath } from "../lib/tasklist.mts";
+import { buildDirName, fillPrColumn, isComplete, isLegacyTasklist, loadTasklist, normalizeBuildId, RECORDED_WITHOUT_PR, renderTasklistFile, tasklistPath, type BuildRecord } from "../lib/tasklist.mts";
+import { prOfRecord } from "../lib/pr-history.mts";
+import { readProgress } from "../lib/progress.mts";
 import { resolveViews, sectionNote } from "../lib/views.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
 
@@ -479,7 +481,7 @@ register({
         .map(async (record) => {
           const directory = cycleDir(config.hikyakuRoot, record);
           // base_branch はサイクル側で上書きできるので、そのサイクルの設定で読む
-          const cycleConfig = loadConfig({ root, cycleDir: directory });
+          const cycleConfig = loadConfig({ root, cycleDir: directory, closedCycle: record.status !== "active" });
           const ctx: CycleContext = {
             record,
             name: cycleDirName(record),
@@ -567,7 +569,7 @@ register({
     const directory = cycleDir(base.hikyakuRoot, record);
     // [branch] はサイクル側で上書きできるので、着手中ブランチの絞り込みには
     // そのサイクルの設定を使う。ベースの規則で絞ると1件も当たらない
-    const config = loadConfig({ root, cycleDir: directory });
+    const config = loadConfig({ root, cycleDir: directory, closedCycle: record.status !== "active" });
 
     const remote = await listRemoteBranches(config.repoRoot);
     const ctx: CycleContext = {
@@ -716,8 +718,11 @@ register({
     "全ビルドが完了していない場合は警告しますが、中止（abandoned）にする場合も",
     "あるため実行は止めません。--status abandoned で中止として記録できます。",
     "",
-    "tasklist.md の PR 列も、各ビルドの完了の記録（build-NN/progress.jsonl の pr の done）から",
+    "tasklist.md の PR 列も、各ビルドの完了の記録（build-NN/progress.jsonl の pr の done）を取り込んだ履歴から",
     "まとめて埋めます。サイクルの途中は、並行するビルドの PR がコンフリクトしないよう PR 列を書きません。",
+    "完了の記録は PR を作る前に書くので、PR は履歴から導きます。記録の行を入れたコミットを最初に取り込んだ",
+    "マージのメッセージ（Merge pull request #N、conductor の取り込みの PR の URL）か、squash の件名の (#N) を読み、",
+    "読めなければ gh でコミットに紐づく PR を引きます。導けなければ「（完了の記録）」と書きます。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const config = loadConfig({ root: flagString(args, "root") });
@@ -732,7 +737,7 @@ register({
     }
 
     const directory = cycleDir(config.hikyakuRoot, record);
-    const builds = loadTasklist(directory);
+    const builds = withHistoryPrs(config.repoRoot, directory, loadTasklist(directory));
     const incomplete = builds.filter((build) => !isComplete(build));
     // 完了の記録から読んだ PR を、締めるときに PR 列へ書く（v2 の形式は書き換えない）
     const listPath = tasklistPath(directory);
@@ -748,10 +753,14 @@ register({
     const dryRun = flagBoolean(args, "dry-run");
 
     const prColumn = fillsPrColumn ? filled.map((b) => b.id) : [];
-    emit({ cycle: updated, incomplete: incomplete.map((b) => b.id), prColumn, dryRun }, () => {
+    const prs = filled.map((build) => ({ id: build.id, title: build.title, pr: build.pr }));
+    emit({ cycle: updated, incomplete: incomplete.map((b) => b.id), prColumn, prs, dryRun }, () => {
       const lines = [`サイクル ${cycleDirName(record)} を ${status} にします`, `  完了日  ${updated.finished}`];
       if (updated.summary !== "") lines.push(`  要約    ${updated.summary}`);
-      if (prColumn.length > 0) lines.push(`  PR 列   ${prColumn.map(buildDirName).join(", ")} を完了の記録から埋めます（tasklist.md）`);
+      if (prColumn.length > 0) {
+        lines.push(`  PR 列   ${prColumn.map(buildDirName).join(", ")} を完了の記録を取り込んだ履歴から埋めます（tasklist.md）`);
+        for (const build of filled) lines.push(`    ${buildDirName(build.id)}  ${build.title}  ${build.pr}`);
+      }
       if (incomplete.length > 0 && status === "closed") {
         lines.push(
           "",
@@ -773,4 +782,24 @@ register({
 /** 他コマンドから使う: 進行中サイクルの一覧 */
 export function activeCycles(hikyakuRoot: string): CycleRecord[] {
   return loadCycles(hikyakuRoot).filter((record) => record.status === "active");
+}
+
+/**
+ * PR の URL を持たない完了の記録（PR を作る前に書く）のビルドに、履歴から導いた PR を補う。
+ * 導けなければ印（RECORDED_WITHOUT_PR）のまま
+ */
+function withHistoryPrs(repoRoot: string, cycleDirectory: string, builds: BuildRecord[]): BuildRecord[] {
+  return builds.map((build) => {
+    if (build.prSource !== "record" || build.pr !== RECORDED_WITHOUT_PR) return build;
+    const unit = join(cycleDirectory, buildDirName(build.id));
+    let at: string | undefined;
+    try {
+      at = readProgress(unit).findLast((event) => event.skill === "builder" && event.step === "pr" && event.result === "done")?.at;
+    } catch {
+      return build;
+    }
+    if (at === undefined) return build;
+    const pr = prOfRecord(repoRoot, relative(repoRoot, join(unit, "progress.jsonl")).split("\\").join("/"), at);
+    return pr === undefined ? build : { ...build, pr: formatRef(pr, "PR") };
+  });
 }

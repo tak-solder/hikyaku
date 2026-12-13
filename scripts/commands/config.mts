@@ -1,15 +1,23 @@
 /** config — 解決済みの設定を出力する */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
 import { migrateConductor } from "../lib/config-migrate.mts";
 import { repoRoot } from "../lib/paths.mts";
-import { describeProvider, loadConfig, type AppDeclaration, type ResolvedConfig } from "../lib/config.mts";
+import {
+  describeProvider,
+  inspectConfigFile,
+  loadConfig,
+  type AppDeclaration,
+  type ConfigFileProblem,
+  type ResolvedConfig,
+} from "../lib/config.mts";
+import { cycleDir, cycleDirName, cyclesPath, loadCycles, type CycleStatus } from "../lib/cycles.mts";
 import { ceilingOf, effectiveDeclaration } from "../lib/risk.mts";
 import { deferredConsent } from "../lib/deferred-consent.mts";
 import { DEFAULT_BRANCH_MARK, resolveUnsafeSplit } from "../lib/integrity.mts";
-import { HikyakuError } from "../lib/errors.mts";
+import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit, warn } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { describeSource, openCycle, openCycleIfAny } from "../lib/workspace.mts";
@@ -23,7 +31,7 @@ register({
     "  1. リポジトリルート/.hikyaku.config（必須）",
     "  2. {HIKYAKU_ROOT}/cycles/{NNN}-{slug}/.hikyaku.config（任意）",
     "",
-    "サイクル側で上書きできないのは hikyaku_root・profile・data_integrity.release_branches・[app]・[boundaries] です",
+    "サイクル側で上書きできないのは hikyaku_root・profile・ask・data_integrity.release_branches・[app]・[boundaries] です",
     "（理由は docs/configuration/config-file.md の「サイクル側で上書きできないキー」）。",
     "",
     "サイクルを省略した場合は、現在のブランチ → .hikyaku.local の順で選択済みのサイクルを使い、",
@@ -210,6 +218,125 @@ register({
     });
   },
 });
+
+/** config validate が検査した設定ファイル1つ */
+interface InspectedFile {
+  path: string;
+  scope: "root" | "cycle";
+  /** サイクルの設定ならそのサイクル（ディレクトリ名）と status */
+  cycle?: string;
+  status?: CycleStatus;
+  problems: InspectedProblem[];
+}
+
+/** error = 作業が止まる / warning = 閉じたサイクルの設定の知らないキー・廃止キーで、読み込みが読み飛ばすので知らせるだけ */
+type InspectedProblem = Omit<ConfigFileProblem, "kind"> & { kind: ConfigFileProblem["kind"] | "load"; severity: "error" | "warning" };
+
+register({
+  name: "config validate",
+  summary: "リポジトリルートと各サイクルの .hikyaku.config を検査し、存在しないキー・不正な値・廃止キーをまとめて示す",
+  usage: "hikyaku config validate [--root <path>] [--json]",
+  options: [],
+  details: [
+    "読み込みは最初の問題で止まりますが、これは設定ファイルごとにすべての問題を並べます。読み取り専用です。",
+    "",
+    "検査する設定ファイル:",
+    "  - リポジトリルートの .hikyaku.config",
+    "  - cycles.md にある各サイクルの .hikyaku.config（あれば）",
+    "",
+    "示す問題:",
+    "  - 存在しないキー（綴りの近いキーがあれば「もしかして」で候補を添える）",
+    "  - 型の誤り・値の範囲外（使用できる値を添える）",
+    "  - 廃止したキー（移行先を案内する）",
+    "  - その設定ファイルには書けないキー（サイクル設定の profile、ルート設定の [consent] など）",
+    "  - キー同士の関係（[context] の merge_ratio < estimate_ratio など）。ほかの問題が無いときだけ、",
+    "    実際に読み込んで確かめる。サイクルの設定はルートの設定に重ねた結果で確かめる",
+    "",
+    "問題があれば終了コード 2 で終了します。閉じたサイクル（closed / abandoned）の設定の知らないキーと v3 で廃止したキーは、",
+    "前後の版の互換を壊さないよう警告にとどめます（終了コードは変えない）。読むだけの操作（cycle list・cycle status・",
+    "validate）も、閉じたサイクルの設定のそれらのキーは読み飛ばします。型や範囲の誤り・書けない場所のキー・",
+    "キー同士の関係の問題は、閉じたサイクルの設定でもそれらの操作を止めるので、エラーにします。",
+  ].join("\n"),
+  run: ({ args }) => {
+    const rootFlag = flagString(args, "root");
+    const repoConfigPath = join(repoRoot(), ".hikyaku.config");
+    if (!existsSync(repoConfigPath)) {
+      throw new HikyakuError(`リポジトリルートに .hikyaku.config がありません: ${repoConfigPath}`, "/hikyaku:init を実行して生成してください。");
+    }
+
+    const files: InspectedFile[] = [];
+    const rootInspection = inspectConfigFile(repoConfigPath, "root");
+    const rootFile: InspectedFile = { path: repoConfigPath, scope: "root", problems: rootInspection.problems.map((problem) => ({ ...problem, severity: "error" })) };
+    files.push(rootFile);
+    if (rootFile.problems.length === 0) rootFile.problems.push(...loadProblems(() => loadConfig({ root: rootFlag, allowMissingRoot: true })));
+
+    // HIKYAKU_ROOT はルートの設定に問題があっても引けるかぎり引き、サイクルの設定も検査する
+    const declared = rootInspection.table?.["hikyaku_root"] ?? rootInspection.table?.["doc_root"];
+    const configured = rootFlag ?? (typeof declared === "string" ? declared : undefined);
+    const hikyakuRoot = configured === undefined ? undefined : resolve(repoRoot(), configured);
+    const records = hikyakuRoot !== undefined && existsSync(cyclesPath(hikyakuRoot)) ? loadCycles(hikyakuRoot) : [];
+    for (const record of records) {
+      const directory = cycleDir(hikyakuRoot as string, record);
+      const path = join(directory, ".hikyaku.config");
+      if (!existsSync(path)) continue;
+      const closed = record.status !== "active";
+      const file: InspectedFile = {
+        path,
+        scope: "cycle",
+        cycle: cycleDirName(record),
+        status: record.status,
+        problems: inspectConfigFile(path, "cycle").problems.map((problem) => ({
+          ...problem,
+          // 閉じたサイクルの読み込みが読み飛ばすもの（知らないキーと v3 で廃止したキー）だけを警告にする
+          severity: closed && (problem.kind === "unknown" || problem.kind === "retired") ? "warning" : "error",
+        })),
+      };
+      // ルートの設定に問題があると、重ねた結果の問題がどちらのものか分からないので確かめない。
+      // 閉じたサイクルの知らないキーは読み込みも読み飛ばすので、それだけなら確かめる
+      if (file.problems.every((problem) => problem.severity === "warning") && rootFile.problems.length === 0) {
+        file.problems.push(...loadProblems(() => loadConfig({ root: rootFlag, cycleDir: directory, closedCycle: closed })));
+      }
+      files.push(file);
+    }
+
+    const count = (severity: InspectedProblem["severity"]): number =>
+      files.reduce((sum, file) => sum + file.problems.filter((problem) => problem.severity === severity).length, 0);
+    const errors = count("error");
+    const warnings = count("warning");
+    emit({ ok: errors === 0, errors, warnings, files }, () => {
+      const lines: string[] = [];
+      for (const file of files) {
+        const label = file.cycle === undefined ? file.path : `${file.path}（${file.cycle}・${file.status}）`;
+        const mark = file.problems.length === 0 ? "✓" : file.problems.some((problem) => problem.severity === "error") ? "✗" : "!";
+        lines.push(`${mark} ${label}`);
+        for (const problem of file.problems) {
+          const note = problem.severity === "warning" ? "（閉じたサイクルの設定なので警告にとどめます）" : "";
+          lines.push(`    - ${problem.message}${note}`);
+          for (const line of problem.hint?.split("\n") ?? []) lines.push(`      ${line}`);
+        }
+      }
+      if (hikyakuRoot === undefined) lines.push("", "HIKYAKU_ROOT を引けないので、サイクルの設定は検査していません。");
+      lines.push("", errors === 0 && warnings === 0 ? "問題はありません。" : `エラー ${errors} 件・警告 ${warnings} 件`);
+      return lines.join("\n");
+    });
+    if (errors > 0) {
+      throw new ValidationError(
+        files.flatMap((file) => file.problems.filter((problem) => problem.severity === "error").map((problem) => `${file.path}: ${problem.message}`)),
+      );
+    }
+  },
+});
+
+/** 読み込みで止まる問題（キー同士の関係など）。読み込めれば無し */
+function loadProblems(load: () => unknown): InspectedFile["problems"] {
+  try {
+    load();
+    return [];
+  } catch (error) {
+    if (!(error instanceof HikyakuError)) throw error;
+    return [{ kind: "load", message: error.message, hint: error.hint, severity: "error" }];
+  }
+}
 
 function onOff(value: boolean): string {
   return value ? "on" : "off";

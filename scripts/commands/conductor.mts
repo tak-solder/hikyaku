@@ -1,9 +1,8 @@
 /** conductor asks / launch / parse — 監督が子セッションを動かすための組み立てと解析 */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { join, relative } from "node:path";
 import { flagBoolean, flagList, flagString, type ParsedArgs } from "../lib/args.mts";
 import {
   ANSWER_ENV,
@@ -24,6 +23,7 @@ import {
   defaultAllowedTools,
   judgePr,
   lintTags,
+  MAX_PARALLEL_ENV,
   modelFor,
   parseResultJson,
   resolveAllAsks,
@@ -36,11 +36,13 @@ import {
   type ResolvedAsk,
 } from "../lib/conductor.mts";
 import { branchName } from "../lib/branch.mts";
+import { gitSync, mainWorktreeRoot } from "../lib/git.mts";
 import { fetchPrGraphql, fetchPrViewRest, isGraphqlUnavailable, parsePrView, PR_VIEW_FIELDS, run } from "../lib/github.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit, table } from "../lib/output.mts";
 import { writeProtocol } from "../lib/headless.mts";
-import { pluginRoot } from "../lib/paths.mts";
+import { describeParallelSource, parseWorktreeList, parseWorktreeUnit, worktreePathFor, type WorktreeUnit } from "../lib/parallel.mts";
+import { fromInvocation, pluginRoot } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
 import type { Directive } from "../lib/steps/directive.mts";
 import { asConductorChild, consentGateSlot, consentTargets } from "../lib/steps/consent.mts";
@@ -99,6 +101,10 @@ register({
     "JSON の queueing には問いを積む方針（ユーザーに上げる問いは記録に積み、依存しないビルドを先に進める）が入ります。",
     "JSON の deferredConsent（{ requested, effective, reason }）は、事後同意（[consent] deferred）を選んだか・有効か・その理由です。",
     "有効なら、上限を超える受け入れは最後のビルドの同意ゲートで一覧にしてユーザーに尋ねます。",
+    "JSON の parallel（{ maxParallel, source }）は、同時に走らせるビルドの子の数と、その出どころ（default | config | env）です。",
+    "環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が [conductor] max_parallel より優先します。子は並列数に関わらず、",
+    "作業単位ごとの worktree で走らせます（hikyaku conductor slots / worktree）。JSON の worktreeSetup は、",
+    "worktree を作った直後に実行する [conductor] worktree_setup（無ければ null）です。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const { config, context } = openCycle(args, operands[0]);
@@ -124,7 +130,9 @@ register({
       : judged.effective
         ? "有効（上限を超える受け入れは、最後のビルドの同意ゲートで一覧にしてユーザーに尋ねる）"
         : `無効（${judged.reason}）`;
-    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, models, review, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
+    const parallel = { maxParallel: config.conductor.maxParallel, source: config.conductor.maxParallelSource };
+    const worktreeSetup = config.conductor.worktreeSetup ?? null;
+    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, models, review, parallel, worktreeSetup, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
       // profile で出ない問いでも、回によって同意になるゲートは条件を添える（その回は出てユーザーに上がる）
       const ids = (filter: (ask: ResolvedAsk) => boolean): string =>
         asks
@@ -144,6 +152,8 @@ register({
         `事後同意: ${deferredLine}`,
         `子に許可するツール: ${allowedTools.join(" ")}`,
         `子のモデル: ${CONDUCTOR_PHASES.map((phase) => `${phase}=${models[phase] ?? "既定"}`).join(" / ")}`,
+        `ビルドの並列数: ${parallel.maxParallel}（${describeParallelSource(config)}）`,
+        `子の作業場所: 作業単位ごとの worktree（.claude/worktrees/）。作った直後の準備: ${worktreeSetup ?? "なし"}`,
         `フェーズの PR のレビュアー: ${review.phaseReviewers.length === 0 ? "なし" : review.phaseReviewers.join(", ")}（待つ上限 ${review.timeoutMinutes} 分、承認${review.requireApproval ? "必須" : "不問"}）`,
         `最後の PR のレビュアー: ${review.finalReviewers.length === 0 || review.skipped.includes("conductor") ? "なし" : review.finalReviewers.join(", ")}`,
         `設定のダイジェスト: ${digest}`,
@@ -201,8 +211,8 @@ register({
     "                     それ以外は拒みます。拒まれたら --escalate でユーザーに上げます",
     "  --notice           答えではない知らせ（中断からの再開、書き直しの依頼、ブランチを取り込んだ知らせ）",
     "",
-    "--from を添えたときは、子のコマンドの前に答えの環境変数（HIKYAKU_ANSWER_FROM・_ITEMS・_ASK・_CHOICE・",
-    "_RISK・_TOKEN・_DEFER）を置きます。子の中の ledger decide / object は、この値で書ける決定を縛られ、監督の答えの",
+    "--from を添えたときは、子の --settings の env に答えの環境変数（HIKYAKU_ANSWER_FROM・_ITEMS・_ASK・_CHOICE・",
+    "_RISK・_TOKEN・_DEFER）を入れます。子の中の ledger decide / object は、この値で書ける決定を縛られ、監督の答えの",
     "問い・値・申告を決定に必ず残します。JSON の answerToken は、conductor parse --expect-answer に渡します。",
     "",
     "--escalate はユーザーに上げる問いを、子に記録させる固定文（ledger open --type question --who user",
@@ -228,24 +238,35 @@ register({
     "  --allowedTools                既定に [conductor] allowed_tools を足したもの。既定の node は",
     "                                Hikyaku CLI の実行だけで、node -e などは許可しない。git・gh は",
     "                                判定を通すために既定では許可しない",
-    "  --output-format json          結果を --out のファイルに書く（conductor parse の入力）",
+    "  --settings '{\"env\":…}'       子の環境変数（HIKYAKU_CONDUCTOR_CHILD=1・CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1・",
+    "                                答えの環境変数）。コマンドの前に VAR=… を置くと、監督の許可ルール",
+    "                                Bash(claude -p:*) に当たらなくなるため",
+    "  --output-format json          結果を標準出力に JSON で書く（conductor parse の入力）",
     "  < /dev/null                   バックグラウンド起動で stdin を待たないため",
     "",
     "[conductor] budget_per_run が 0 より大きければ --max-budget-usd も入ります。",
     "[conductor.models] のそのフェーズ、無ければ [conductor] model が指定されていれば",
     "--model も入ります。どちらも無ければ Claude Code の既定のモデルで動きます。",
-    "--out を省くと、一時ディレクトリに session-id 入りの名前で書きます。",
+    "結果はファイルへリダイレクトしません。監督は Bash の run_in_background で実行し、その出力ファイル（完了の",
+    "通知にあるパス）を conductor parse に渡します。シェルのリダイレクトはファイルの書き込みとして許可の確認に",
+    "かかり、Bash(claude -p:*) の許可だけでは起動できないためです。--out を渡したときだけ > <file> を足します。",
+    "",
+    "子は常に作業単位の worktree（conductor worktree add が作る。architect・指摘からの追加設計は architect、",
+    "builder と差し戻しの再設計は build-NN、close-cycle は close）で起動します。作業ディレクトリ（--cwd）が",
+    "その worktree でなければエラーにします。command は cd <worktree> && claude -p … の形で、バックグラウンドで",
+    "実行すれば監督の Bash の作業ディレクトリは動きません。JSON の worktree にそのパスが入ります。",
     "",
     "--expect-digest には、監督が起動時にユーザーと合意したときの conductor asks の digest を",
     "渡します。設定が変わっていればエラーで止まります。子は .hikyaku.config を書き換えられる",
     "ので、書き換えた権限や振り分けが次の起動で黙って効くのを防ぐためです。",
   ].join("\n"),
-  run: ({ args, operands }) => {
+  run: async ({ args, operands }) => {
     const phase = requireConductorPhase(operands[0]);
     const { config, context } = openCycle(args, operands[1]);
     requireDigest(args, config);
     const prompt = buildPrompt(phase, context, operands[2]);
     const adding = phase === "architect" && operands[2] === "add";
+    const worktree = await requireUnitWorktree(config, context, launchUnit(phase, operands[2]));
 
     const resume = flagString(args, "resume");
     const messageFile = flagString(args, "message");
@@ -375,7 +396,9 @@ register({
     }
 
     const sessionId = resume ?? randomUUID();
-    const out = flagString(args, "out") ?? join(tmpdir(), `hikyaku-conductor-${sessionId}-${Date.now()}.json`);
+    // 既定では結果をファイルへリダイレクトしない。監督は Bash の run_in_background の出力ファイルを parse に渡す。
+    // シェルのリダイレクトはファイルの書き込みとして許可の確認にかかり、Bash(claude -p:*) の許可だけでは起動できない
+    const out = flagString(args, "out");
     // 非対話規約は、この起動で起こりうる場面の節だけを渡す（子の system prompt に毎回足されるため）
     const protocol = writeProtocol(join(pluginRoot(), "skills", "conductor", "references", "headless-protocol.md"), {
       builder: phase === "builder",
@@ -403,13 +426,17 @@ register({
       ...allowedTools,
       ...(config.conductor.budgetPerRun > 0 ? ["--max-budget-usd", String(config.conductor.budgetPerRun)] : []),
       ...(model === undefined ? [] : ["--model", model]),
+      // 子の環境変数は --settings の env で渡す。コマンドの前に VAR=… を置くと、監督の許可ルール
+      // Bash(claude -p:*) に当たらなくなる。子ではバックグラウンドの実行を無効にする（非対話の子はターンを終えると
+      // 完了の通知を待てず、サブエージェント（doc-reviewer・test-spec）やレビューの結果を受け取れずに止まるため）
+      "--settings",
+      JSON.stringify({ env: Object.fromEntries([["HIKYAKU_CONDUCTOR_CHILD", "1"], ...CHILD_ENV, ...answerEnv]) }),
       "--output-format",
       "json",
     ];
-    // 子ではバックグラウンドの実行を無効にする。非対話の子はターンを終えると完了の通知を待てず、
-    // サブエージェント（doc-reviewer・test-spec）やレビューの結果を受け取れずに止まるため
-    const envPrefix = [["HIKYAKU_CONDUCTOR_CHILD", "1"], ...CHILD_ENV, ...answerEnv].map(([key, value]) => `${key}=${shellQuote(value as string)}`).join(" ");
-    const command = `${envPrefix} ${argv.map(shellQuote).join(" ")} < /dev/null > ${shellQuote(out)}`;
+    // 子はその作業単位の worktree で起動する。cd と claude -p だけを && でつなぐ（サブシェルや VAR=… の前置きは
+    // 実行前に確かめられないとして許可の確認にかかる）。バックグラウンドの実行の cd は監督の作業ディレクトリを動かさない
+    const command = `cd ${shellQuote(worktree)} && ${argv.map(shellQuote).join(" ")} < /dev/null${out === undefined ? "" : ` > ${shellQuote(out)}`}`;
 
     emit(
       {
@@ -421,18 +448,20 @@ register({
         answerEnv: Object.fromEntries(answerEnv),
         answerToken,
         resumed: resume !== undefined,
-        resultFile: out,
+        resultFile: out ?? null,
         budgetPerRun: config.conductor.budgetPerRun,
         model: model ?? null,
         allowedTools,
         argv,
+        worktree,
         command,
       },
       () =>
         [
           `${resume === undefined ? "起動" : "再開"}: ${prompt}`,
           `session-id: ${sessionId}`,
-          `結果: ${out}`,
+          `worktree: ${worktree}`,
+          `結果: ${out ?? "バックグラウンドの実行の出力ファイル（完了の通知にあるパス）"}`,
           "",
           command,
         ].join("\n"),
@@ -445,7 +474,8 @@ register({
   summary: "子セッションの結果から gate / done / blocked を取り出し、問いの振り分けを返す",
   usage: "hikyaku conductor parse <result.json> [<cycle>] --expect-digest <digest> [--expect-answer <token>] [--root <path>] [--json]",
   details: [
-    "conductor launch が組み立てたコマンドの結果ファイルを読みます。",
+    "conductor launch が組み立てたコマンドの結果（バックグラウンドの実行の出力ファイル）を読みます。",
+    "前後に標準エラーの行が混ざっていれば、結果の JSON の行を探して読みます。",
     "",
     "  gate       問いで止まった。id と、監督・ユーザーのどちらが答えるか（ask）を返す",
     "  done       フェーズを終えた。next に子が案内した次のコマンド",
@@ -477,7 +507,7 @@ register({
     "その token を持つ監督の決定が作業ツリーの記録に無ければ、stepProblems に入れます。",
   ].join("\n"),
   run: ({ args, operands }) => {
-    const file = operands[0];
+    const file = operands[0] === undefined ? undefined : fromInvocation(operands[0]);
     if (file === undefined) throw new HikyakuError("結果ファイルを指定してください");
     if (!existsSync(file)) throw new HikyakuError(`結果ファイルがありません: ${file}`);
 
@@ -591,6 +621,23 @@ interface ChildStep {
  * 子のブロックと手順の位置が食い違っていれば problems に入れる。監督は子の報告をそのまま
  * 信じず、done は手順を終えたこと、ゲートの gate はそのゲートで止まっていることを確かめる
  */
+/** 作業ディレクトリ以外の worktree のうち、子のセッションの手順の記録があるもの */
+function worktreeWithSession(config: ResolvedConfig, context: CycleContext, sessionId: string): string | undefined {
+  const listed = gitSync(config.repoRoot, ["worktree", "list", "--porcelain"]);
+  if (listed === undefined) return undefined;
+  const hikyaku = relative(config.repoRoot, config.hikyakuRoot);
+  const here = realpathSync(config.repoRoot);
+  for (const { path } of parseWorktreeList(listed)) {
+    if (!existsSync(path) || realpathSync(path) === here) continue;
+    try {
+      if (locateSession(join(path, hikyaku), { records: [context.record], explicit: true }, sessionId) !== undefined) return path;
+    } catch {
+      // 読めない worktree は示さない（もとの問題をそのまま返す）
+    }
+  }
+  return undefined;
+}
+
 /** 子の起動に添える環境変数（監督の答えとは別に、常に添える） */
 export const CHILD_ENV: [string, string][] = [["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"]];
 
@@ -606,6 +653,11 @@ function childStep(
   // 終えたサイクルも見る（close-cycle は cycle close のあとに pr を行う）
   const located = locateSession(config.hikyakuRoot, { records: [context.record], explicit: true }, parsed.sessionId);
   if (located === undefined) {
+    // 子は作業単位の worktree で動く。監督が --cwd を付け忘れたなら、記録のある worktree を示す
+    const elsewhere = worktreeWithSession(config, context, parsed.sessionId);
+    if (elsewhere !== undefined) {
+      return { position: null, problems: [`子のセッションの記録は ${elsewhere} の worktree にあります。--cwd ${elsewhere} を付けて読み直してください`] };
+    }
     const problems: string[] = [];
     if (parsed.outcome === "done") {
       problems.push("子は done を出しましたが、このサイクルに子のセッションの手順の記録がありません（hikyaku step where で確かめてください）");
@@ -811,7 +863,7 @@ async function fetchPrView(cwd: string, pr: string, botReviewers: string[]): Pro
 
 register({
   name: "conductor check-pr",
-  summary: "フェーズの PR を conductor ブランチに取り込んでよいか（マージ先・レビュー・CI）を検証する",
+  summary: "フェーズの PR を conductor ブランチに取り込んでよいか（マージ先・衝突・レビュー・CI）を検証する",
   usage:
     "hikyaku conductor check-pr <pr> [<cycle>] [--wait [--timeout <minutes>] [--interval <seconds>]] " +
     "[--root <path>] [--json]",
@@ -820,6 +872,7 @@ register({
     "",
     "  マージ先     PR の base が、このサイクルの conductor ブランチであること",
     "  状態         PR が開いていること（マージ済み・クローズ済みでないこと）",
+    "  衝突         conductor ブランチとそのままマージできること（GitHub の mergeable。計算中なら待つ）",
     "  Draft        Draft でなく、Ready for Review になっていること",
     "  レビュー依頼 まだレビューしていないレビュアー（人・チーム・Copilot などの Bot）への依頼が残っていないこと",
     "               Bot への依頼は gh pr view にも REST にも現れないので、GraphQL から取得する",
@@ -851,7 +904,7 @@ register({
     "",
     "--wait を付けると、待てば解消しうる問題（CI の実行中、レビューの依頼が残っている）だけで",
     "止まっているあいだ、--interval 秒（既定 30。1 以上）ごとに確かめ直します。Draft・未解決の指摘・",
-    "CI の失敗・マージ先の食い違いは待っても解消しないので、見つけた時点で返します。",
+    "CI の失敗・マージ先の食い違い・衝突は待っても解消しないので、見つけた時点で返します。",
     "上限は --timeout 分（既定は [conductor] review_timeout。0 なら待たない）で、超えたら",
     "timedOut: true で返します。最大で数十分かかるので、バックグラウンドで実行してください。",
     "",
@@ -998,16 +1051,46 @@ register({
   },
 });
 
+/** 子が動く作業単位（差し戻しの再設計はビルドの worktree、指摘からの追加設計は architect の worktree） */
+function launchUnit(phase: ConductorPhase, operand: string | undefined): WorktreeUnit {
+  if (phase === "close-cycle") return "close";
+  if (phase === "architect" && (operand === undefined || operand === "add")) return "architect";
+  return parseWorktreeUnit(operand as string);
+}
+
+/**
+ * conductor の子は、常にその作業単位の worktree で起動する。作業ディレクトリ（--cwd）がその worktree でなければ止める。
+ * 監督が --cwd を付け忘れると、子は監督の作業ツリー（conductor ブランチ）で動き、ブランチの問いで止まるか、
+ * 別の作業単位の記録を読む。起動する前にここで食い違いを見つける
+ */
+async function requireUnitWorktree(config: ResolvedConfig, context: CycleContext, unit: WorktreeUnit): Promise<string> {
+  const main = (await mainWorktreeRoot(config.repoRoot)) ?? config.repoRoot;
+  const expected = worktreePathFor(main, context.name, unit);
+  if (!existsSync(expected) || realpathSync(expected) !== realpathSync(config.repoRoot)) {
+    throw new HikyakuError(
+      `conductor の子は ${unit} の worktree で起動します（期待: ${expected} / 作業ディレクトリ: ${config.repoRoot}）`,
+      existsSync(expected)
+        ? `--cwd ${expected} を付けて組み立て直してください。`
+        : `hikyaku conductor worktree add ${unit} ${context.name} で用意してから、--cwd ${expected} を付けて組み立ててください。`,
+    );
+  }
+  return expected;
+}
+
 function allowedToolsOf(config: ResolvedConfig): string[] {
   return [...defaultAllowedTools(pluginRoot()), ...config.conductor.allowedTools];
 }
 
-function digestOf(config: ResolvedConfig): string {
-  const files = config.sources.map((path) => `${path}\n${readFileSync(path, "utf8")}`);
+function digestOf(config: ResolvedConfig, files: string[] = configFilesOf(config)): string {
   return settingsDigest(config.profile, config, config.conductor, files);
 }
 
-function requireDigest(args: ParsedArgs, config: ResolvedConfig): void {
+function configFilesOf(config: ResolvedConfig): string[] {
+  // パスはリポジトリからの相対にする。並列実行のビルドは worktree で読むので、絶対パスでは同じ設定でも値が変わる
+  return config.sources.map((path) => `${relative(config.repoRoot, path).split("\\").join("/")}\n${readFileSync(path, "utf8")}`);
+}
+
+export function requireDigest(args: ParsedArgs, config: ResolvedConfig): void {
   const expected = flagString(args, "expect-digest");
   if (expected === undefined) {
     throw new HikyakuError(
@@ -1017,6 +1100,19 @@ function requireDigest(args: ParsedArgs, config: ResolvedConfig): void {
   }
   const actual = digestOf(config);
   if (expected !== actual) {
+    const parallel = parallelAtAgreement(config, expected);
+    if (parallel !== undefined) {
+      const { maxParallel, maxParallelSource } = config.conductor;
+      throw new HikyakuError(
+        `ビルドの並列数が、合意したときから変わっています（合意時: ${parallel.maxParallel}・${PARALLEL_SOURCE_LABELS[parallel.maxParallelSource]} / ` +
+          `現在: ${maxParallel}・${PARALLEL_SOURCE_LABELS[maxParallelSource]}）`,
+        [
+          `設定ファイルは変わっていません。監督のシェルの環境変数 ${MAX_PARALLEL_ENV} が、合意したときと違います`,
+          "（新しいシェルで起動し直したときなど）。合意したときと同じ値を設定してから、もう一度実行してください。",
+          "並列数を変えるなら、conductor asks を実行し直して、ユーザーに委任の範囲を確認し直してください。",
+        ].join("\n"),
+      );
+    }
     throw new HikyakuError(
       `委任の範囲を決める設定が、合意したときから変わっています（合意時: ${expected} / 現在: ${actual}）`,
       [
@@ -1026,6 +1122,27 @@ function requireDigest(args: ParsedArgs, config: ResolvedConfig): void {
       ].join("\n"),
     );
   }
+}
+
+const PARALLEL_SOURCE_LABELS: Record<ResolvedConfig["conductor"]["maxParallelSource"], string> = {
+  default: "既定",
+  config: "設定ファイル",
+  env: `環境変数 ${MAX_PARALLEL_ENV}`,
+};
+
+/** 並列数（とその出どころ）だけを変えれば合意時のダイジェストになるなら、そのときの並列数 */
+function parallelAtAgreement(
+  config: ResolvedConfig,
+  expected: string,
+): Pick<ResolvedConfig["conductor"], "maxParallel" | "maxParallelSource"> | undefined {
+  const files = configFilesOf(config);
+  for (const maxParallelSource of ["default", "config", "env"] as const) {
+    for (let maxParallel = 1; maxParallel <= 64; maxParallel += 1) {
+      const variant = { ...config, conductor: { ...config.conductor, maxParallel, maxParallelSource } };
+      if (digestOf(variant, files) === expected) return { maxParallel, maxParallelSource };
+    }
+  }
+  return undefined;
 }
 
 function requireConductorPhase(raw: string | undefined): ConductorPhase {

@@ -482,6 +482,8 @@ async function afterApproval(
   const files: AfterApproval[] = [];
   for (const name of ["test-spec.md", "plan.md"]) {
     const path = `${buildRelative}/${name}`;
+    // implement の手順は plan.md の実装ステップのチェックボックスを付けさせる。印だけの変更は合意の書き換えではない
+    if (await onlyCheckboxesChanged(repoRoot, recorded, path)) continue;
     const commits = await commitsTouchingSince(repoRoot, path, recorded);
     if (commits === undefined) notices.push(`${path} の履歴を読めません`);
     const uncommitted = await hasUncommittedChange(repoRoot, path);
@@ -489,6 +491,24 @@ async function afterApproval(
     if ((commits?.length ?? 0) > 0 || uncommitted === true) files.push({ path, commits: commits ?? [], uncommitted: uncommitted === true });
   }
   return { approvedAt, files };
+}
+
+/** チェックボックスの印（[ ] / [x] / [X]）をそろえた本文 */
+function withoutCheckMarks(text: string): string {
+  return text.replace(/^(\s*[-*+]\s+)\[[ xX]\]/gm, "$1[ ]");
+}
+
+/**
+ * 承認の記録を含んだコミットの時点から、作業ツリーの内容がチェックボックスの印しか変わっていないか。
+ * 読めなければ false（書き換えとして並べる側に倒す）
+ */
+async function onlyCheckboxesChanged(repoRoot: string, recorded: string, path: string): Promise<boolean> {
+  const before = await readFileAtRef(repoRoot, recorded, path);
+  if (before.state !== "found" || before.content === undefined) return false;
+  const current = join(repoRoot, path);
+  if (!existsSync(current)) return false;
+  const now = readFileSync(current, "utf8");
+  return now !== before.content && withoutCheckMarks(now) === withoutCheckMarks(before.content);
 }
 
 function lastG8Approval(buildDirectory: string, notices: string[]): string | undefined {

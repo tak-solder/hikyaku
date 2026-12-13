@@ -19,6 +19,7 @@ import { emit, table } from "../lib/output.mts";
 import { pluginRoot, pluginVersion } from "../lib/paths.mts";
 import {
   appendProgress,
+  FEEDBACK_STEP,
   RESTART,
   RESTART_STEP,
   STEP_RESULTS,
@@ -128,11 +129,13 @@ register({
     "            現在地は動かず、新しいセッションが同じステップから続ける。Stop フックはこのセッションを引き止めない",
     "",
     "--peak は見積もり直した予測ピークです（380000・380k。分割の検討の判定に使う）。plan の done では必須、",
-    "plan-review では任意です。見積もりの上限（[context] limit × estimate_ratio）を超えると、builder は分割の検討（split）を返します。",
+    "plan-review では任意です。上限（[context] limit）を超えると、builder は分割の検討に進むかを尋ねるステップ（split）を返します",
+    "（上限超えに合意した予測ピーク以下では返しません）。",
     "--findings と --adopted は、中間レビュー（planner の review・architecture-review・tasklist-review・",
     "plan-review・test-spec-review）の done で必須です。指摘の件数と、そのうち成果物に反映した件数で、",
     "反映しなかった指摘（主観的として無視したものも）は件数にだけ入ります。集計は review findings で見ます。",
-    "--pr は作った PR の URL か番号です。PR を作るステップ（pr）の done では必須です。",
+    "--pr は作った PR の URL か番号です。PR を作ってから完了を記録するステップ（init・create-cycle・patch・token-guide の pr）の",
+    "done では必須です。planner・architect・builder・close-cycle の pr は PR を作る前に完了を記録するので、添えません。",
     "--harm と --paths は、architect の options の done に添える申告です（G3 に提示する案のうち最も重い害と、",
     "全案が触れるパスの glob。--paths は波括弧の外のカンマで区切る）。欠けていても受け付けますが、",
     "[app] を宣言したワークスペースでは G3 が同意になります。",
@@ -141,7 +144,8 @@ register({
     "risk の事項（who=user・when=merge@architect）を decisions.jsonl に積みます（--dry-run では書きません）。",
     "planner の G1 の承認では、サイクル設定の [consent] deferred の値を設定から読んで記録に残します。",
     "記録には、報告した時点のコンテキスト・セッション ID・Hikyaku の版が入ります（#68）。",
-    "progress.jsonl は成果物と一緒にコミットしてください。",
+    "progress.jsonl は成果物と一緒にコミットしてください。PR を作ったあとの公開（publish）の報告だけは、コミットしない",
+    "同じディレクトリの progress.local.jsonl に書きます（.git/info/exclude に入れます）。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const opened = open(args, operands[0], operands[2]);
@@ -166,7 +170,10 @@ register({
       emit({ dryRun: true, event, ...(deferred === undefined ? {} : { deferredRisk: deferred.record }) }, () => [...lines, ...notes].join("\n"));
       return;
     }
-    appendProgress(opened.ctx.unitDirectory, event);
+    appendProgress(opened.ctx.unitDirectory, event, { local: evaluated.definition.localRecord === true });
+    if (evaluated.definition.localRecord === true) {
+      notes.push("この記録はコミットしません（progress.local.jsonl。git の除外に入れてあります）。記録だけのコミットと push は要りません");
+    }
     if (deferred !== undefined) {
       // 進捗を書いたあとに積む（事項の at が done より後になり、G3・G4 の consent がこの回の事項として数える）
       const record = { ...deferred.record, at: new Date().toISOString() };
@@ -594,6 +601,52 @@ const STATUS_LABELS: Record<EvaluatedStep["status"], string> = {
 };
 
 register({
+  name: "step feedback",
+  summary: "PR を作ったあとに、レビューの指摘などで直したことを記録する",
+  usage: "hikyaku step feedback <phase> [<cycle>] --summary <指摘と直したこと> [--source <URL>,...] [--dry-run] [--json]",
+  options: ["summary", "source"],
+  maxOperands: 2,
+  writes: true,
+  details: [
+    "progress.jsonl に pr-feedback の記録を1行追記します。手順のステップではないので、現在地は変わりません。",
+    "記録は修正と同じコミットに入れ、修正ごとに1回だけ push します（記録だけのコミットや push はしません）。",
+    "PR を出したあと（そのフェーズの pr の done のあと）にだけ記録できます。",
+    "",
+    "  --summary   拾った指摘と、どう直したか（1〜2文）",
+    "  --source    指摘の出どころ（レビューコメントの URL など。カンマ区切り）",
+  ].join("\n"),
+  run: ({ args, operands }) => {
+    const opened = open(args, operands[0], operands[1]);
+    if (opened.skill.internal === true) throw new HikyakuError("step feedback には --skill を付けません（フェーズのスキルの記録に入ります）");
+    const summary = flagString(args, "summary");
+    if (summary === undefined || summary.trim() === "") throw new HikyakuError("--summary に、拾った指摘とどう直したかを書いてください");
+    const prDone = opened.ctx.events.some((event) => event.skill === opened.skill.skill && event.step === "pr" && event.result === "done");
+    if (!prDone) {
+      throw new HikyakuError(
+        `${opened.phase} はまだ PR を出していません（pr の done がありません）`,
+        "PR を出す前の修正は、手順のステップ（implement・review など）の中で行います。",
+      );
+    }
+    const event: ProgressEvent = { at: new Date().toISOString(), skill: opened.skill.skill, step: FEEDBACK_STEP, result: "done", reason: summary.trim() };
+    const sources = splitList(flagString(args, "source") ?? "");
+    if (sources.length > 0) event.sources = sources;
+    const measured = measureCurrent(process.env);
+    if (measured.tokens !== undefined) event.context = measured.tokens;
+    if (measured.sessionId !== undefined) event.session = measured.sessionId;
+    event.hikyaku = pluginVersion();
+    const count = opened.ctx.events.filter((e) => e.skill === opened.skill.skill && e.step === FEEDBACK_STEP).length + 1;
+    if (flagBoolean(args, "dry-run")) {
+      emit({ dryRun: true, event, count }, () => `（dry-run）次の1行を追記します:\n${JSON.stringify(event)}`);
+      return;
+    }
+    appendProgress(opened.ctx.unitDirectory, event);
+    emit({ dryRun: false, event, count }, () =>
+      [`記録しました: PR を出したあとの修正（${count} 回目）`, "修正と同じコミットに入れて、1回だけ push してください"].join("\n"),
+    );
+  },
+});
+
+register({
   name: "step status",
   summary: "フェーズの手順の一覧と、それぞれの状態を表示する",
   usage: "hikyaku step status <phase> [<cycle>] [--skill <内部スキル>] [--json]",
@@ -616,8 +669,10 @@ register({
           note: step.note ?? null,
         })),
         checkpoints,
+        feedback: feedbackOf(opened),
       },
       () => {
+        const feedback = feedbackOf(opened);
         const lines = [
           `${opened.skill.skill} ${opened.phase}${opened.ctx.cycle === undefined ? "" : `（${opened.ctx.cycle.name}）`}`,
           "",
@@ -632,6 +687,10 @@ register({
             ["", "ステップ", "状態", "内容", "補足"],
           ),
         ];
+        if (feedback.length > 0) {
+          lines.push("", `PR を出したあとの修正（${feedback.length} 回）:`);
+          for (const entry of feedback) lines.push(`  ${entry.at}  ${entry.summary}${entry.sources.length > 0 ? `（${entry.sources.join(", ")}）` : ""}`);
+        }
         if (checkpoints.length > 0) {
           lines.push(
             "",
@@ -778,4 +837,11 @@ async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
   return Buffer.concat(chunks).toString("utf8");
+}
+
+/** PR を出したあとの修正の記録（step feedback） */
+function feedbackOf(opened: Opened): { at: string; summary: string; sources: string[] }[] {
+  return opened.ctx.events
+    .filter((event) => event.skill === opened.skill.skill && event.step === FEEDBACK_STEP)
+    .map((event) => ({ at: event.at, summary: event.reason ?? "", sources: event.sources ?? [] }));
 }

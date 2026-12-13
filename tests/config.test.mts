@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { cli, snapshot, succeeds, workspace, write } from "./helpers.mts";
@@ -317,3 +318,101 @@ test("設定: サイクル設定に [app]・[boundaries] があるとエラー",
     assert.ok(result.stderr.includes(cycleConfig), result.stderr);
   }
 });
+
+test("設定: ルート直下・[branch]・[pr] などの知らないキーは、近いキーを添えて止める", (t) => {
+  const directory = workspace(t);
+  const cases: [string, RegExp, RegExp | undefined][] = [
+    ['hikyaku_root = "docs/hikyaku"\nprofil = "express"\n', /トップレベルに指定できないキーです: profil/, /もしかして: profile/],
+    ['hikyaku_root = "docs/hikyaku"\n[branch]\npreffix = "x"\n', /\[branch\] に指定できないキーです: preffix/, /もしかして: prefix/],
+    ['hikyaku_root = "docs/hikyaku"\n[pr]\nreviewer = ["alice"]\n', /\[pr\] に指定できないキーです: reviewer/, /もしかして: reviewers/],
+    ['hikyaku_root = "docs/hikyaku"\n[pr]\nauto-ready = false\n', /指定できないキーです: auto-ready/, /もしかして: auto_ready/],
+    ['hikyaku_root = "docs/hikyaku"\n[session]\nname = "x"\n', /\[session\] に指定できないキーです: name/, undefined],
+    ['hikyaku_root = "docs/hikyaku"\n[contxt]\nlimit = 1\n', /トップレベルに指定できないキーです: contxt/, /もしかして: context/],
+    ['hikyaku_root = "docs/hikyaku"\n[diff]\nexcludes = ["a"]\n', /\[diff\] に指定できないキーです: excludes/, /もしかして: exclude/],
+    ['hikyaku_root = "docs/hikyaku"\nplan_gate = "on"\n', /plan_gate は true \/ false/, undefined],
+    ['hikyaku_root = "docs/hikyaku"\n[branch]\nprefix = 1\n', /\[branch\]\.prefix は文字列で指定してください/, undefined],
+  ];
+  for (const [content, message, hint] of cases) {
+    write(directory, ".hikyaku.config", content);
+    const result = cli(directory, "config", "--json");
+    assert.equal(result.status, 1, content);
+    assert.match(result.stderr, message);
+    assert.match(result.stderr, /\.hikyaku\.config: /, "どの設定ファイルかを示す");
+    if (hint !== undefined) assert.match(result.stderr, hint);
+    assert.match(result.stderr, /hikyaku config validate/);
+  }
+});
+
+test("設定: サイクル設定の知らないキーは、進行中なら止め、閉じたサイクルなら読み飛ばす", (t) => {
+  const directory = workspace(t, true);
+  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", '[pr]\ntitel = "x"\n');
+  const active = cli(directory, "config", "001", "--json");
+  assert.equal(active.status, 1);
+  assert.match(active.stderr, /001-test\/\.hikyaku\.config: \[pr\] に指定できないキーです: titel/);
+  assert.match(active.stderr, /もしかして: title/);
+
+  closeCycle(directory);
+  const listed = cli(directory, "cycle", "list", "--json");
+  assert.equal(listed.status, 0, listed.stderr);
+});
+
+test("config validate: ルートとサイクルの設定の問題をまとめて示し、閉じたサイクルは警告にとどめる", (t) => {
+  const directory = workspace(t, true);
+  assert.match(succeeds(directory, "config", "validate"), /問題はありません/);
+
+  write(
+    directory,
+    ".hikyaku.config",
+    'hikyaku_root = "docs/hikyaku"\nprofil = "express"\nbp_max = 8\n[pr]\nreviewer = ["alice"]\nauto_ready = "yes"\n[consent]\ndeferred = true\n',
+  );
+  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", 'profile = "express"\n[review]\nrounds = 2\n');
+  const result = cli(directory, "config", "validate", "--json");
+  assert.equal(result.status, 2, result.stderr);
+  const report = JSON.parse(result.stdout);
+  const [root, cycle] = report.files;
+  assert.equal(root.scope, "root");
+  assert.deepEqual(
+    root.problems.map((problem: { kind: string }) => problem.kind).sort(),
+    ["invalid", "placement", "retired", "unknown", "unknown"],
+  );
+  assert.ok(root.problems.some((problem: { hint?: string }) => problem.hint?.includes("もしかして: reviewers")));
+  assert.ok(root.problems.every((problem: { message: string }) => !problem.message.includes(".hikyaku.config:")), "パスはファイルごとに示す");
+  assert.equal(cycle.cycle, "001-test");
+  assert.deepEqual(cycle.problems.map((problem: { kind: string; severity: string }) => [problem.kind, problem.severity]), [
+    ["placement", "error"],
+    ["unknown", "error"],
+  ]);
+  assert.equal(report.errors, 7);
+
+  // 閉じたサイクルでも、書けない場所のキーは読み込みを止めるのでエラー
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n');
+  closeCycle(directory);
+  const placement = cli(directory, "config", "validate");
+  assert.equal(placement.status, 2, placement.stderr);
+  assert.match(placement.stdout, /エラー 1 件・警告 1 件/);
+  assert.equal(cli(directory, "cycle", "list", "--json").status, 1, "書けない場所のキーは cycle list も止める");
+
+  // 知らないキーと廃止キーだけなら警告にとどめ、終了コードは 0（読み込みもそれらを読み飛ばす）
+  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", "bp_max = 8\n[review]\nrounds = 2\n");
+  const closed = cli(directory, "config", "validate");
+  assert.equal(closed.status, 0, closed.stderr);
+  assert.match(closed.stdout, /! .*001-test.*closed/);
+  assert.match(closed.stdout, /警告にとどめます/);
+  assert.match(closed.stdout, /エラー 0 件・警告 2 件/);
+  assert.equal(cli(directory, "cycle", "list", "--json").status, 0);
+});
+
+test("config validate: キー同士の関係の問題は、読み込んで確かめる", (t) => {
+  const directory = workspace(t, true);
+  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", '[context]\nmerge_ratio = "95%"\n');
+  const result = cli(directory, "config", "validate", "--json");
+  assert.equal(result.status, 2);
+  const [, cycle] = JSON.parse(result.stdout).files;
+  assert.deepEqual(cycle.problems.map((problem: { kind: string }) => problem.kind), ["load"]);
+  assert.match(cycle.problems[0].message, /merge_ratio/);
+});
+
+function closeCycle(directory: string): void {
+  const path = join(directory, "docs/hikyaku/cycles.md");
+  writeFileSync(path, readFileSync(path, "utf8").replace(/\| active \|/, "| closed |"));
+}
