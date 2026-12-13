@@ -16,6 +16,7 @@ import { RETURN_FILE } from "../lib/phase.mts";
 import { register } from "../lib/registry.mts";
 import { buildDirName, isComplete, loadTasklist, normalizeBuildId, orderForStart, readyBuilds } from "../lib/tasklist.mts";
 import { resolveViews } from "../lib/views.mts";
+import { pendingCycleDependencies } from "../lib/cycle-deps.mts";
 import { deriveWaiting } from "../lib/waiting.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
 
@@ -77,6 +78,11 @@ register({
     "  - 事後同意が有効なら、ほかの子と並べると起動しないビルドが残らないもの（最後のビルドになりうるもの）は",
     "    起動しません。最後の2つを並べると、どちらも最後のビルドにならず、同意ゲートが手順から消えるためです",
     "",
+    "サイクルに依存（cycles.md の依存列）があり、依存先の全ビルドの完了の記録が conductor ブランチ（HEAD）に",
+    "無ければ、どのビルドも起動せず held に理由を添えます。JSON の cycleDependencies に依存先ごとの理由と、",
+    "依存先がデフォルトブランチ（origin/{base}）では満たされているか（onBase）を返します。onBase がすべて true なら、",
+    "監督はデフォルトブランチを conductor ブランチへ取り込めます（#161）。",
+    "",
     "idle は、走っているビルドも今起動するビルドも無いことです。監督はこのときに、待っている問いをまとめて尋ねます。",
     "stale は、完了したビルドのブランチのまま残っている worktree です（取り込んだあとに消し損ねたもの）。",
     "",
@@ -114,6 +120,16 @@ register({
     const unknown = answered.filter((id) => !builds.some((build) => build.id === id));
     if (unknown.length > 0) throw new HikyakuError(`--answered に tasklist に無いビルドがあります: ${unknown.join(", ")}`);
     const deferred = deferredConsent(config, context.directory).effective;
+    // サイクルの依存（#161）。conductor ブランチ（HEAD）に依存先の成果が無ければ起動しない。
+    // デフォルトブランチで満たされていれば、監督が取り込める（onBase）
+    const cycleWaits = await pendingCycleDependencies(config, context.record);
+    const onBase = cycleWaits.length === 0 ? [] : await pendingCycleDependencies(config, context.record, "base");
+    const cycleDependencies = cycleWaits.map((wait) => ({
+      cycle: wait.id,
+      name: wait.name ?? null,
+      reason: wait.reason ?? null,
+      onBase: !onBase.some((pending) => pending.id === wait.id),
+    }));
 
     const plan = planSlots({
       maxParallel: config.conductor.maxParallel,
@@ -124,6 +140,7 @@ register({
       waiting: waiting.builds.map((build) => build.id),
       answered,
       returned: returned === undefined ? undefined : buildDirName(returned.id),
+      cycleWait: cycleWaits.length === 0 ? undefined : cycleWaits.map((wait) => wait.name ?? wait.id).join(", "),
       deferredConsent: deferred,
     });
     const launch = plan.launch.map((id) => ({ id, branch: branchOf(id), path: worktreePathFor(mainRoot, context.name, buildDirName(id) as WorktreeUnit) }));
@@ -139,6 +156,9 @@ register({
         inFlight,
         launch,
         held: plan.held,
+        cycleDependencies,
+        // 依存先を取り込むときのデフォルトブランチ（cycleDependencies があるときだけ）
+        baseBranch: cycleDependencies.length === 0 ? null : (config.baseBranch ?? defaultBranch(config.repoRoot) ?? null),
         waiting: waiting.builds.map((build) => build.id),
         waitingItems: waiting.items.map((item) => item.id),
         stale,
@@ -159,6 +179,13 @@ register({
         ];
         if (plan.held.length > 0) {
           lines.push("", "起動しないビルド:", table(plan.held.map((entry) => [buildDirName(entry.id), entry.reason])));
+        }
+        if (cycleDependencies.length > 0) {
+          lines.push("", "依存しているサイクル:");
+          for (const dependency of cycleDependencies) {
+            const base = dependency.onBase ? "デフォルトブランチでは満たされています（取り込めます）" : "デフォルトブランチでもまだ満たされていません";
+            lines.push(`  ${dependency.reason ?? dependency.cycle}。${base}`);
+          }
         }
         if (waiting.builds.length > 0) {
           lines.push("", `答えを待っているビルド: ${waiting.builds.map((build) => buildDirName(build.id)).join(", ")}`);

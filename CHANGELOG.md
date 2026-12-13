@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.3.0]
+
+### Added
+
+- **サイクルをまたぐ依存で、依存先の成果がこのツリーに入るまでビルドを待たせる**: cycles.md の「依存」列を、表示だけでなく着手の判定に使うようにした。依存先の全ビルドの完了の記録が HEAD に無いあいだ、`next` はどのビルドも着手可能として返さず（JSON の `cycleDependencies` に依存先と理由）、`start build-NN` は止まり、`conductor slots` はビルドを起動しない（`held` に理由）。依存先が closed になるのは待たない（ビルド単位の依存と同じく「成果が履歴に在るか」で判定する）。依存先が中止（abandoned）されたときも待たせ、依存を外すかをユーザーが決める（[#161](https://github.com/tak-solder/hikyaku/issues/161)）
+  - `hikyaku cycle depends <cycle> --on <依存先> | --remove <依存先>` を足した。自分自身・存在しないサイクル・循環になる依存は拒む
+  - architect の cycle-scan で、並行するサイクルに寄せる（相手のマージを前提に設計する）と決めたら、`cycle depends` で依存を記録する。issue.md に「着手の条件」を自由文で書かない。conductor の監督も、寄せる答えはこのサイクルを待たせる側なので答えてよい
+  - `conductor slots` の `cycleDependencies` に、依存先がデフォルトブランチでは満たされているか（`onBase`）と `baseBranch` を返す。監督はすべて満たされていれば、デフォルトブランチを conductor ブランチへ取り込み、テストを再実行してから push する（衝突・失敗はユーザーに上げる）
+
+### Migration
+
+- cycles.md の「依存」列に値のある進行中のサイクルは、依存先の全ビルドの完了の記録がこのツリーに入るまで、ビルドに着手できなくなる。これまでどおり進めたいなら `hikyaku cycle depends <cycle> --remove <依存先>` で外す
+
 ## [3.2.1]
 
 ### Changed

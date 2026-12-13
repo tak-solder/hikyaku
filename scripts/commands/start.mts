@@ -12,6 +12,7 @@ import { register } from "../lib/registry.mts";
 import { requirePhase, verifyBranch, type BranchCheck } from "../lib/stack.mts";
 import { buildDirName, isComplete, normalizeBuildId, readyBuilds, type BuildRecord } from "../lib/tasklist.mts";
 import { resolveViews } from "../lib/views.mts";
+import { pendingCycleDependencies, type CycleDependencyState } from "../lib/cycle-deps.mts";
 import { describeSource, openCycle } from "../lib/workspace.mts";
 
 /** ブランチの扱い。ask はユーザーに尋ねる（切る元ではない作業ブランチに居る）。skipped は止まるので作らなかった */
@@ -122,7 +123,9 @@ register({
     const views = await resolveViews(config, context, { remoteTips: remote.tips, fetch: !flagBoolean(args, "no-fetch") });
     const state = deriveState(context.directory, context.record, views.builds, views.mergedIds);
     const build = /^build-\d+$/.test(phase) ? findBuild(views.builds, phase) : undefined;
-    const outcome = outcomeFor(phase, state, cycle, views.builds, build);
+    // サイクルの依存（#161）。ビルドの着手のときだけ読む（git を読むため）
+    const cycleWaits = build !== undefined && state.phase === "building" ? await pendingCycleDependencies(config, context.record) : [];
+    const outcome = outcomeFor(phase, state, cycle, views.builds, build, cycleWaits);
     if (branch === "created" && outcome.kind === "stop") branch = "skipped";
     if (branch === "created" && !dryRun && gitSync(config.repoRoot, ["switch", "-c", check.expected]) === undefined) {
       throw new HikyakuError(
@@ -187,7 +190,14 @@ function findBuild(builds: BuildRecord[], phase: Phase): BuildRecord | undefined
   return builds.find((build) => build.id === id);
 }
 
-function outcomeFor(phase: Phase, state: CycleState, cycle: string, builds: BuildRecord[], build: BuildRecord | undefined): Outcome {
+function outcomeFor(
+  phase: Phase,
+  state: CycleState,
+  cycle: string,
+  builds: BuildRecord[],
+  build: BuildRecord | undefined,
+  cycleWaits: CycleDependencyState[] = [],
+): Outcome {
   if (state.phase === "closed" || state.phase === "abandoned") {
     return { kind: "stop", message: `このサイクルは ${state.phase} です` };
   }
@@ -219,6 +229,12 @@ function outcomeFor(phase: Phase, state: CycleState, cycle: string, builds: Buil
     return {
       kind: "stop",
       message: `${buildDirName(build.id)} は待機中です（未完了の依存: ${waiting.map(buildDirName).join(", ")}）。このブランチの履歴に依存の成果が無いので着手しない`,
+    };
+  }
+  if (cycleWaits.length > 0) {
+    return {
+      kind: "stop",
+      message: `${buildDirName(build.id)} は依存しているサイクルを待っています（${cycleWaits.map((wait) => wait.reason ?? wait.id).join(" / ")}）。依存先の成果がこのブランチの履歴に入るまで着手しない`,
     };
   }
   return { kind: "continue" };

@@ -107,6 +107,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 |---|---|
 | `cycle new <slug> --profile <name>` | サイクルを作るとき（通常は `create-cycle` が呼ぶ） |
 | `cycle use <cycle>` | このチェックアウトの作業サイクルを記録するとき |
+| `cycle depends <cycle> --on <依存先>` | 並行するサイクルに寄せると決め、サイクルの依存を記録するとき（通常は architect が呼ぶ）。`--remove` で外す |
 | `cycle close <cycle>` | サイクルを `closed` にするとき（通常は `close-cycle` が呼ぶ）。ユーザーが決める事項に決定の無いものがあると止まる |
 | `cycle link <cycle> --external <url>` | サイクルの GitHub issue の参照を手で記録するとき |
 
