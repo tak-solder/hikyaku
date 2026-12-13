@@ -1653,7 +1653,8 @@ export interface ConfigFileProblem {
    * parse = TOML として読めない / retired = 廃止したキー / placement = その設定ファイルには書けないキー /
    * unknown = 宣言に無いキー / invalid = 型の誤り・範囲外
    */
-  kind: "parse" | "retired" | "placement" | "unknown" | "invalid";
+  /** legacy は v1 で廃止したキー（読み込みは閉じたサイクルでも止まる）。retired は v3 で廃止したキー（閉じたサイクルでは読み飛ばす） */
+  kind: "parse" | "legacy" | "retired" | "placement" | "unknown" | "invalid";
   /** 設定ファイルのパスを除いた文言 */
   message: string;
   hint: string | undefined;
@@ -1681,7 +1682,7 @@ export function inspectConfigFile(path: string, scope: "root" | "cycle"): { tabl
     hint: error.hint,
   });
   const problems: ConfigFileProblem[] = [
-    ...legacyKeyErrors(table, path).map(of("retired")),
+    ...legacyKeyErrors(table, path).map(of("legacy")),
     ...retiredKeyErrors(table, path).map(of("retired")),
     ...(scope === "root" ? cycleOnlyErrors(table, path) : cycleOverrideErrors(table, path)).map(of("placement")),
   ];

@@ -718,7 +718,7 @@ register({
     "全ビルドが完了していない場合は警告しますが、中止（abandoned）にする場合も",
     "あるため実行は止めません。--status abandoned で中止として記録できます。",
     "",
-    "tasklist.md の PR 列も、各ビルドの完了の記録（build-NN/progress.jsonl の pr の done）から",
+    "tasklist.md の PR 列も、各ビルドの完了の記録（build-NN/progress.jsonl の pr の done）を取り込んだ履歴から",
     "まとめて埋めます。サイクルの途中は、並行するビルドの PR がコンフリクトしないよう PR 列を書きません。",
     "完了の記録は PR を作る前に書くので、PR は履歴から導きます。記録の行を入れたコミットを最初に取り込んだ",
     "マージのメッセージ（Merge pull request #N、conductor の取り込みの PR の URL）か、squash の件名の (#N) を読み、",
@@ -758,7 +758,7 @@ register({
       const lines = [`サイクル ${cycleDirName(record)} を ${status} にします`, `  完了日  ${updated.finished}`];
       if (updated.summary !== "") lines.push(`  要約    ${updated.summary}`);
       if (prColumn.length > 0) {
-        lines.push(`  PR 列   ${prColumn.map(buildDirName).join(", ")} を完了の記録から埋めます（tasklist.md）`);
+        lines.push(`  PR 列   ${prColumn.map(buildDirName).join(", ")} を完了の記録を取り込んだ履歴から埋めます（tasklist.md）`);
         for (const build of filled) lines.push(`    ${buildDirName(build.id)}  ${build.title}  ${build.pr}`);
       }
       if (incomplete.length > 0 && status === "closed") {

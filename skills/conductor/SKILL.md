@@ -162,7 +162,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor waiting {cycle} --jso
 - [ ] `items` の問いを、`AskUserQuestion` でまとめて尋ねる。各問いの本文・選択肢・推奨は、問いを出した
   子の記録先（builder なら `build-NN/questions.md`、architect なら `design/design-questions.md`。`source` の
   ブランチの上にある）から読み、要約せずに示す
-  - `ask` が `deferred-consent` の待ち（最後のビルドの同意ゲート）は、そのビルドの worktree で次の出力を要約せずに示し、
+  - `ask` が `deferred-consent` の待ち（最後のビルドの同意ゲート）は、先にそのビルドの worktree を Step 2 で用意し
+    （答えを待つ blocked で外しているため）、conductor ブランチを取り込んでから、その worktree で次の出力を要約せずに示し、
     **項目ごとに**ユーザーの決定（同意 / 退ける など）を受け取る。高として扱う異議には、ユーザーが受け入れると書いた言葉も受け取る
 
 ```bash
@@ -331,7 +332,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor check-pr {PR の番�
 
   - 確かめるのは、**マージ先が conductor ブランチであること**、PR が開いていること、**Draft でない
     （Ready for Review の）こと**、**レビューの依頼が残っていないこと**、**未解決のレビュースレッドが
-    無いこと**、**CI が失敗も待機もしていないこと**。`[conductor] require_approval = true` なら、1人以上の
+    無いこと**、**CI が失敗も待機もしていないこと**、**conductor ブランチと衝突していないこと**。`[conductor] require_approval = true` なら、1人以上の
     承認があり変更の要求が残っていないことも求める（既定では承認は不問）。満たしていなければ
     終了コード 2 になり、理由が `problems` に入る
   - 取り込みはローカルの `git merge` と push で行うので、GitHub のブランチ保護や必須チェックは働かない。
@@ -340,12 +341,12 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor check-pr {PR の番�
     アサインされている（設定が空なら何も依頼されない）
   - `--wait` は、待てば解消しうる問題（CI の実行中、レビューの依頼が残っている）だけで止まっているあいだ、
     確かめ直す。上限は `[conductor] review_timeout`（既定 15 分。0 なら待たない）。上限を超えると
-    `timedOut: true` で終了コード 2 になる。Draft・未解決の指摘・CI の失敗・マージ先の食い違いは、待っても
-    解消しないので、見つけた時点で返る
+    `timedOut: true` で終了コード 2 になる。Draft・未解決の指摘・CI の失敗・マージ先の食い違い・衝突は、待っても
+    解消しないので、見つけた時点で返る（GitHub が衝突の有無を計算しているあいだは待つ）
   - **未解決のレビュースレッド**（`threads.unresolved`）があれば、取り込まない。指摘の場所・投稿者・URL を
     ユーザーに示して上げる。**監督は指摘に自分で対応せず、子を再開して直させることもしない**。ユーザーが対応するか、
     同意して resolve したら、`check-pr` をやり直す
-  - Draft・承認の不足・CI の失敗・マージ先の食い違い・待機の上限超過も、取り込まずに `problems` を示して
+  - Draft・承認の不足・CI の失敗・マージ先の食い違い・衝突・待機の上限超過も、取り込まずに `problems` を示して
     ユーザーに上げる（`gh pr ready` で Draft を外したり、依頼を取り下げたりしない）。ユーザーが対応したら
     `check-pr` をやり直す
   - **終了コード 1**（`gh` の応答に必須のフィールドが無い、型が違う、取得できないなど、状態を判定できなかった）
@@ -395,8 +396,9 @@ git ls-remote --heads origin {フェーズのブランチ}
     （チェックの件数は PR から読めるので写さない）
   - 差し戻しの再設計（`architect {cycle} build-NN`）は PR を作らない。取り込まずに、同じビルドの worktree で
     builder を起動し直す（Step 3）
-  - close-cycle の PR はデフォルトブランチへ向く。取り込まずに `conductor worktree remove close {cycle}` で外す
-- → Step 1 へ（ビルドなら「ビルドを起動する」へ）
+  - close-cycle の PR はデフォルトブランチへ向く。取り込まずに Step 5 へ（close の PR はまだマージされていないので、
+    Step 1 のデフォルトブランチの `cycle status` は `completed` のままになり、close を起動し直してしまう）
+- → Step 1 へ（ビルドなら「ビルドを起動する」へ。close なら Step 5 へ）
 
 #### blocked
 
@@ -516,7 +518,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch architect {cyc
 
 ### Step 5: 完了
 
-close-cycle の子が done になったら、`cycle status` が `closed` であることを確認する。
+close-cycle の子が done になったら、close の worktree で `cycle status {cycle} --cwd {path} --json` が `closed` であることを
+確認し、`conductor worktree remove close {cycle}` で外す（外せなければユーザーに上げる）。
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready close {cycle} --pr {CLOSE の PR}

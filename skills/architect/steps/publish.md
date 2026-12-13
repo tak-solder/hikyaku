@@ -11,7 +11,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr create {phase} {cycle} --bas
 ```
 
 - [ ] 出力の `pr` が null なら、PR を Draft で作る。本文は pr のステップで書いた `.tmp/hikyaku-pr-{phase}.md`
-  （別のセッションで再開して下書きが無ければ、pr のステップの指示ファイルの「本文」の手順で書き直す）。
+  （別のセッションで再開して下書きが無ければ、pr のステップの指示ファイル（steps/pr.md）の「本文に貼る節を出す」「PR の本文の下書きを書く」の手順で書き直す）。
   タイトルは `pr create` が `pr title` と同じ規則で付け、作ったあとに下書きを消す。PR 作成前の承認は取らない
   （PR はレビューのための提案であって不可逆ではない）
 

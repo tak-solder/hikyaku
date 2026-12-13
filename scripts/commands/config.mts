@@ -31,7 +31,7 @@ register({
     "  1. リポジトリルート/.hikyaku.config（必須）",
     "  2. {HIKYAKU_ROOT}/cycles/{NNN}-{slug}/.hikyaku.config（任意）",
     "",
-    "サイクル側で上書きできないのは hikyaku_root・profile・data_integrity.release_branches・[app]・[boundaries] です",
+    "サイクル側で上書きできないのは hikyaku_root・profile・ask・data_integrity.release_branches・[app]・[boundaries] です",
     "（理由は docs/configuration/config-file.md の「サイクル側で上書きできないキー」）。",
     "",
     "サイクルを省略した場合は、現在のブランチ → .hikyaku.local の順で選択済みのサイクルを使い、",
@@ -226,10 +226,11 @@ interface InspectedFile {
   /** サイクルの設定ならそのサイクル（ディレクトリ名）と status */
   cycle?: string;
   status?: CycleStatus;
-  /** error = 作業が止まる / warning = 閉じたサイクルの設定なので知らせるだけ */
-  severity: "error" | "warning";
-  problems: (Omit<ConfigFileProblem, "kind"> & { kind: ConfigFileProblem["kind"] | "load" })[];
+  problems: InspectedProblem[];
 }
+
+/** error = 作業が止まる / warning = 閉じたサイクルの設定の知らないキー・廃止キーで、読み込みが読み飛ばすので知らせるだけ */
+type InspectedProblem = Omit<ConfigFileProblem, "kind"> & { kind: ConfigFileProblem["kind"] | "load"; severity: "error" | "warning" };
 
 register({
   name: "config validate",
@@ -251,9 +252,10 @@ register({
     "  - キー同士の関係（[context] の merge_ratio < estimate_ratio など）。ほかの問題が無いときだけ、",
     "    実際に読み込んで確かめる。サイクルの設定はルートの設定に重ねた結果で確かめる",
     "",
-    "ルートと進行中のサイクルの設定の問題はエラーで、終了コード 2 で終了します。閉じたサイクル（closed / abandoned）の",
-    "設定の問題は、前後の版の互換を壊さないよう警告にとどめます（終了コードは変えない）。閉じたサイクルの設定は、",
-    "読むだけの操作（cycle list など）でも知らないキーを読み飛ばします。",
+    "問題があれば終了コード 2 で終了します。閉じたサイクル（closed / abandoned）の設定の知らないキーと v3 で廃止したキーは、",
+    "前後の版の互換を壊さないよう警告にとどめます（終了コードは変えない）。読むだけの操作（cycle list・cycle status・",
+    "validate）も、閉じたサイクルの設定のそれらのキーは読み飛ばします。型や範囲の誤り・書けない場所のキー・",
+    "キー同士の関係の問題は、閉じたサイクルの設定でもそれらの操作を止めるので、エラーにします。",
   ].join("\n"),
   run: ({ args }) => {
     const rootFlag = flagString(args, "root");
@@ -264,7 +266,7 @@ register({
 
     const files: InspectedFile[] = [];
     const rootInspection = inspectConfigFile(repoConfigPath, "root");
-    const rootFile: InspectedFile = { path: repoConfigPath, scope: "root", severity: "error", problems: [...rootInspection.problems] };
+    const rootFile: InspectedFile = { path: repoConfigPath, scope: "root", problems: rootInspection.problems.map((problem) => ({ ...problem, severity: "error" })) };
     files.push(rootFile);
     if (rootFile.problems.length === 0) rootFile.problems.push(...loadProblems(() => loadConfig({ root: rootFlag, allowMissingRoot: true })));
 
@@ -283,29 +285,33 @@ register({
         scope: "cycle",
         cycle: cycleDirName(record),
         status: record.status,
-        severity: closed ? "warning" : "error",
-        problems: [...inspectConfigFile(path, "cycle").problems],
+        problems: inspectConfigFile(path, "cycle").problems.map((problem) => ({
+          ...problem,
+          // 閉じたサイクルの読み込みが読み飛ばすもの（知らないキーと v3 で廃止したキー）だけを警告にする
+          severity: closed && (problem.kind === "unknown" || problem.kind === "retired") ? "warning" : "error",
+        })),
       };
-      // ルートの設定に問題があると、重ねた結果の問題がどちらのものか分からないので確かめない
-      if (file.problems.length === 0 && rootFile.problems.length === 0) {
+      // ルートの設定に問題があると、重ねた結果の問題がどちらのものか分からないので確かめない。
+      // 閉じたサイクルの知らないキーは読み込みも読み飛ばすので、それだけなら確かめる
+      if (file.problems.every((problem) => problem.severity === "warning") && rootFile.problems.length === 0) {
         file.problems.push(...loadProblems(() => loadConfig({ root: rootFlag, cycleDir: directory, closedCycle: closed })));
       }
       files.push(file);
     }
 
-    const count = (severity: InspectedFile["severity"]): number =>
-      files.filter((file) => file.severity === severity).reduce((sum, file) => sum + file.problems.length, 0);
+    const count = (severity: InspectedProblem["severity"]): number =>
+      files.reduce((sum, file) => sum + file.problems.filter((problem) => problem.severity === severity).length, 0);
     const errors = count("error");
     const warnings = count("warning");
     emit({ ok: errors === 0, errors, warnings, files }, () => {
       const lines: string[] = [];
       for (const file of files) {
         const label = file.cycle === undefined ? file.path : `${file.path}（${file.cycle}・${file.status}）`;
-        const mark = file.problems.length === 0 ? "✓" : file.severity === "error" ? "✗" : "!";
+        const mark = file.problems.length === 0 ? "✓" : file.problems.some((problem) => problem.severity === "error") ? "✗" : "!";
         lines.push(`${mark} ${label}`);
-        if (file.severity === "warning" && file.problems.length > 0) lines.push("    閉じたサイクルの設定なので、警告にとどめます");
         for (const problem of file.problems) {
-          lines.push(`    - ${problem.message}`);
+          const note = problem.severity === "warning" ? "（閉じたサイクルの設定なので警告にとどめます）" : "";
+          lines.push(`    - ${problem.message}${note}`);
           for (const line of problem.hint?.split("\n") ?? []) lines.push(`      ${line}`);
         }
       }
@@ -315,9 +321,7 @@ register({
     });
     if (errors > 0) {
       throw new ValidationError(
-        files
-          .filter((file) => file.severity === "error")
-          .flatMap((file) => file.problems.map((problem) => `${file.path}: ${problem.message}`)),
+        files.flatMap((file) => file.problems.filter((problem) => problem.severity === "error").map((problem) => `${file.path}: ${problem.message}`)),
       );
     }
   },
@@ -330,7 +334,7 @@ function loadProblems(load: () => unknown): InspectedFile["problems"] {
     return [];
   } catch (error) {
     if (!(error instanceof HikyakuError)) throw error;
-    return [{ kind: "load", message: error.message, hint: error.hint }];
+    return [{ kind: "load", message: error.message, hint: error.hint, severity: "error" }];
   }
 }
 

@@ -130,7 +130,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `step next <phase> [<cycle>]` | フェーズの中の次の1手を知りたいとき（スキルの転送ループが呼ぶ） |
 | `step report <phase> <step> [<cycle>] --result <結果>` | 1手の結果を記録するとき。記録したあと次の1手を返す |
 | `step status <phase> [<cycle>]` | 手順の一覧と、それぞれが完了・スキップ・未完了・対象外のどれかを見たいとき |
-| `step feedback <phase> [<cycle>] --summary <指摘と直したこと> [--source <URL>,...]` | PR を出したあとに、レビューの指摘などで直したことを `progress.jsonl` に記録するとき。手順の現在地は変えない。修正と同じコミットに入れ、修正ごとに1回だけ push する。記録は `step status` に並ぶ |
+| `step feedback <phase> [<cycle>] --summary <指摘と直したこと> [--source <URL>,...]` | PR を出したあと（完了の記録である pr の `done` のあと）に、レビューの指摘などで直したことを `progress.jsonl` に記録するとき。手順の現在地は変えない。修正と同じコミットに入れ、修正ごとに1回だけ push する。記録は `step status` に並ぶ |
 | `step restart <phase> [<cycle>] [--round <回の種類>] --reason <理由>` | 同じ作業単位で手順を最初から回し直すとき（architect の再設計・追加設計、token-guide の新しい回、内部スキルの呼び直し） |
 | `step where [<cycle>]` | このチェックアウトで、どの作業単位の手順が途中かを知りたいとき（navigator が呼ぶ） |
 | `step hook stop` | Claude Code の Stop フックとして呼ばれる。手で実行するものではない |
@@ -144,7 +144,7 @@ build-manager や retrospective のような内部スキルは、`--skill` を�
 
 同じ作業単位で手順を回し直すときも `step restart` を使います。token-guide は何度も回すので、前の回の記録が残っていると `step next` は `done` を返します。新しい回は `step restart token-guide --reason <理由>` で始めます。前の回の記録はそのまま残り、区切りより後の記録だけが今回の回として数えられます。`--round` は回の種類で、スキルが受け付ける値だけを指定できます。architect では `return` が差し戻しからの再設計、`add` が指摘からの追加設計で、それぞれ返る手順が変わります。`--reason` は自由な理由として記録に残るだけです。
 
-`step report` が記録できるのは、現在地のステップと、完了したステップの報告し直しだけです。`step next` が `stop` を返す状態（差し戻し中など）では、前に受け取った報告のコマンドも受け付けません。成果物が要るステップは、成果物が無ければ `done` を受け付けません。`skipped` と `failed` には理由が、ゲートの `rejected` にはユーザーの答えが必須です。builder の `implement` だけは、区切りの推奨に従ってセッションを切り替えるときに `handover`（理由が必須）を報告できます。`implement` は完了にならず、新しいセッションが同じステップから続けます。builder の `plan` の `done` には見積もり直した予測ピーク（`--peak`）が、PR を作るステップの `done` には PR の URL か番号（`--pr`）が必須です。中間レビュー（planner の `review`・architect の `architecture-review`・build-manager の `tasklist-review`・builder の `plan-review` と `test-spec-review`）の `done` には、レビューが返した指摘の件数（`--findings`）と、そのうち反映した件数（`--adopted`）が必須です。採らなかった指摘は記録に残らないので、件数を添えさせないと、レビューが役に立っているかを後から数えられないためです。事後同意（`[consent] deferred`）が有効なサイクルで、architect の設計案の生成（`options`）や `design-delta` の `done` が上限を超えるリスクの受け入れになるときは、退けた安全側の案の利点（`--loses`）が必須で、`step report` がその受け入れを未決事項の記録に積みます（`--dry-run` では積みません）。planner の G1 の承認では、提示した事後同意の値を設定から読んで記録に残します。報告には、その時点のコンテキスト・セッション ID・Hikyaku の版も入ります。
+`step report` が記録できるのは、現在地のステップと、完了したステップの報告し直しだけです。`step next` が `stop` を返す状態（差し戻し中など）では、前に受け取った報告のコマンドも受け付けません。成果物が要るステップは、成果物が無ければ `done` を受け付けません。`skipped` と `failed` には理由が、ゲートの `rejected` にはユーザーの答えが必須です。builder の `implement` だけは、区切りの推奨に従ってセッションを切り替えるときに `handover`（理由が必須）を報告できます。`implement` は完了にならず、新しいセッションが同じステップから続けます。builder の `plan` の `done` には見積もり直した予測ピーク（`--peak`）が、PR を作ってから完了を記録するステップ（init・create-cycle・patch・token-guide の `pr`）の `done` には PR の URL か番号（`--pr`）が必須です。planner・architect・builder・close-cycle の `pr` は PR を作る前に完了を記録するので、`--pr` を添えません。PR はそのあとの `publish` で作り、その記録はコミットしない `progress.local.jsonl` に入ります。中間レビュー（planner の `review`・architect の `architecture-review`・build-manager の `tasklist-review`・builder の `plan-review` と `test-spec-review`）の `done` には、レビューが返した指摘の件数（`--findings`）と、そのうち反映した件数（`--adopted`）が必須です。採らなかった指摘は記録に残らないので、件数を添えさせないと、レビューが役に立っているかを後から数えられないためです。事後同意（`[consent] deferred`）が有効なサイクルで、architect の設計案の生成（`options`）や `design-delta` の `done` が上限を超えるリスクの受け入れになるときは、退けた安全側の案の利点（`--loses`）が必須で、`step report` がその受け入れを未決事項の記録に積みます（`--dry-run` では積みません）。planner の G1 の承認では、提示した事後同意の値を設定から読んで記録に残します。報告には、その時点のコンテキスト・セッション ID・Hikyaku の版も入ります。
 
 ゲートの承認は、差し戻すか、前のステップを報告し直すまで有効です。承認したあとに成果物を直しても、自動では無効になりません。変更は Git の履歴で追い、承認を取り直すかは変更の中身を見て決めます。取り直すときは、作り直したステップを `done` で報告し直すと、そこから後ろがやり直しになります。
 
@@ -214,7 +214,7 @@ build-manager や retrospective のような内部スキルは、`--skill` を�
 | `pr title <phase> [<cycle>]` | PR タイトルを生成するとき |
 | `pr base <phase> [<cycle>]` | PR のマージ先を決めるとき。PR を作る直前。`--ref` でローカルに解決できる ref（レビューの差分基準）を返す |
 | `session title <phase> [<cycle>]` | セッション名を生成するとき |
-| `pr body <phase> [<cycle>]` | PR を作る直前（通常は各スキルが呼ぶ）。本文にそのまま貼る節（差分の事実・宣言の変更・未決事項・サイクルの issue への参照）をまとめて出す。マージの前にユーザーが同意する項目に決定が足りなければ、本文を出さずに終了コード 2 で止まる |
+| `pr body <phase> [<cycle>]` | PR の本文の下書きを作るとき（通常は各スキルが完了を記録するステップで呼ぶ）。本文にそのまま貼る節（差分の事実・宣言の変更・未決事項・サイクルの issue への参照）をまとめて出す。マージの前にユーザーが同意する項目に決定が足りなければ、本文を出さずに終了コード 2 で止まる |
 | `pr create <phase> [<cycle>] --base <branch> --body-file <path>` | フェーズの Draft PR を作るとき（通常は各スキルが呼ぶ）。タイトルは `pr title` と同じ規則で付く。同じ向きで開いている PR があれば作らずに返す。Draft に対応していないリポジトリでは Draft を外して作る。REST だけを使うので、GraphQL が使えない環境でも動く。本文が各スキルの書く下書き（`.tmp/hikyaku-pr-<phase>.md`）なら、PR を作ったあとに消す（コミットしない下書きが次のビルドの差分の事実に並んだり、conductor の子の worktree を外せなくしたりしないように） |
 | `pr update-body --pr <PR> --body-file <path>` | PR の本文を丸ごと差し替えるとき（conductor の最後の PR の一覧への追記など）。REST だけを使う |
 | `pr update-body <phase> [<cycle>] --pr <PR> --facts` | PR を出したあとに直したとき、本文のうち `pr body` が出した事実の節（目印 `<!-- hikyaku:facts -->` の間）だけを、いまの差分で作り直すとき。人が書いた部分は残る。コミットも push もしない |

@@ -139,7 +139,7 @@ test("CLI: cycle close は完了の記録から PR 列をまとめて埋め、--
 
   const before = snapshot(directory);
   const dryRun = succeeds(directory, "cycle", "close", "001", "--dry-run");
-  assert.match(dryRun, /PR 列 {3}build-01, build-02 を完了の記録から埋めます/);
+  assert.match(dryRun, /PR 列 {3}build-01, build-02 を完了の記録を取り込んだ履歴から埋めます/);
   assert.deepEqual(snapshot(directory), before);
 
   const output = JSON.parse(succeeds(directory, "cycle", "close", "001", "--json"));
