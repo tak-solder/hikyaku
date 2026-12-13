@@ -23,14 +23,15 @@ import { docRef, loadGuide, type DocEntry } from "../lib/docs.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { emit, table } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
-import { buildDirName, normalizeBuildId, type BuildRecord } from "../lib/tasklist.mts";
+import { buildDirName, loadTasklist, normalizeBuildId, type BuildRecord } from "../lib/tasklist.mts";
+import { cycleDir, cycleDirName, loadCycles, type CycleRecord } from "../lib/cycles.mts";
 import { openCycle } from "../lib/workspace.mts";
 
 interface Suggestion {
   /** 論理名（永続ドキュメント）またはファイル名 */
   ref: string;
   /** どこから来た候補か */
-  origin: "doc" | "cycle" | "build" | "workflow";
+  origin: "doc" | "cycle" | "build" | "workflow" | "spike";
   /** リポジトリルートからの相対パス。節を指して登録した永続ドキュメントはアンカー付き（`docs/concepts.md#用語`） */
   path: string;
   /** document-guide の管理列。永続ドキュメント以外は undefined */
@@ -255,6 +256,11 @@ register({
       }
     }
 
+    // 依存しているスパイクのサイクルの結果（#151）。スパイクの結果を見てから設計を決めるので、architect に渡す
+    if (ctx !== undefined && (phase === "architect" || phase === "plan")) {
+      suggestions.push(...spikeResults(config, ctx.record));
+    }
+
     pushInstructions(config, suggestions);
 
     emit({ cycle: ctx?.name ?? null, phase, suggestions, missingDocs: missing, precedence: PRECEDENCE }, () =>
@@ -262,6 +268,33 @@ register({
     );
   },
 });
+
+/** 依存しているスパイクのサイクルの、各ビルドの results.md（作業ツリーにあるものだけ） */
+function spikeResults(config: ResolvedConfig, record: CycleRecord): Suggestion[] {
+  if (record.dependsOn.length === 0) return [];
+  const found: Suggestion[] = [];
+  for (const target of loadCycles(config.hikyakuRoot)) {
+    if (target.kind !== "spike" || !record.dependsOn.includes(target.id)) continue;
+    const directory = cycleDir(config.hikyakuRoot, target);
+    let builds: BuildRecord[];
+    try {
+      builds = loadTasklist(directory);
+    } catch {
+      continue;
+    }
+    for (const build of builds) {
+      const path = join(directory, buildDirName(build.id), "results.md");
+      if (!existsSync(path)) continue;
+      found.push({
+        ref: `${cycleDirName(target)}/${buildDirName(build.id)}/results.md`,
+        origin: "spike",
+        path: relative(config.repoRoot, path),
+        reason: `依存しているスパイクの結果（${build.title}）。設計の前提にする`,
+      });
+    }
+  }
+  return found;
+}
 
 function pushInstructions(config: ResolvedConfig, suggestions: Suggestion[]): void {
   const instructions = join(config.hikyakuRoot, "instructions.md");
@@ -330,6 +363,12 @@ function render(
   if (cycleRows.length > 0) {
     lines.push("サイクル・ビルド");
     lines.push(table(cycleRows.map((s) => [s.path, s.reason])), "");
+  }
+
+  const spikes = suggestions.filter((s) => s.origin === "spike");
+  if (spikes.length > 0) {
+    lines.push("依存しているスパイクの結果");
+    lines.push(table(spikes.map((s) => [s.path, s.reason])), "");
   }
 
   const workflow = suggestions.filter((s) => s.origin === "workflow");

@@ -78,7 +78,7 @@ test("next / start: 依存先の全ビルドの完了の記録が HEAD に入る
   assert.deepEqual(waiting["available"], []);
   assert.equal(waiting["recommended"], null);
   assert.deepEqual(waiting["cycleDependencies"], [
-    { cycle: "001", name: "001-test", reason: "001-test の build-01 の完了の記録がこのツリーにありません" },
+    { cycle: "001", name: "001-test", spike: false, reason: "001-test の build-01 の完了の記録がこのツリーにありません" },
   ]);
   assert.match(succeeds(directory, "next", "002", "--no-fetch"), /依存しているサイクルの成果がこのツリーにないため/);
 

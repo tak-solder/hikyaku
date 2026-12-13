@@ -18,6 +18,11 @@ import { acceptedPeakOf, ACCEPTANCE_LABELS } from "../peak-acceptance.mts";
 import { formatK } from "../tokens.mts";
 import { currentEvents, latestPeak, type SkillSteps, type StepContext } from "./engine.mts";
 
+/** スパイクのサイクルか（cycles.md の種類が spike。#151） */
+function isSpike(ctx: StepContext): boolean {
+  return ctx.cycle?.record.kind === "spike";
+}
+
 function testSpecSkipped(ctx: StepContext): boolean {
   const events = currentEvents(BUILDER_STEPS, ctx.events).filter((event) => event.skill === "builder" && event.step === "test-spec");
   return events[events.length - 1]?.result === "skipped";
@@ -160,7 +165,8 @@ export const BUILDER_STEPS: SkillSteps = {
       checkpoint: "review",
       args: (ctx) => ({ codeReview: ctx.config.reviews.code, securityReview: ctx.config.reviews.security }),
     },
-    { id: "handoff", kind: "run", title: "handoff.md の作成", produces: ["handoff.md"] },
+    // スパイクのサイクル（#151）では、結果の要約（results.md）も書く。実験のコードはマージしないので、結果はここにしか残らない
+    { id: "handoff", kind: "run", title: "handoff.md の作成", produces: ["handoff.md"], args: (ctx) => ({ spike: isSpike(ctx) }) },
     {
       id: "retrospective",
       kind: "call",
@@ -178,7 +184,8 @@ export const BUILDER_STEPS: SkillSteps = {
       recordsPr: "optional",
       prHint: "通常は添えない。PR はこのあとの publish で作る",
       accepts: consentProblem("builder"),
-      args: declarationArgs,
+      // スパイクのサイクルでは、完了の記録のあと spike record で実験のコードを外してから push する（#151）
+      args: (ctx) => ({ ...declarationArgs(ctx), spike: isSpike(ctx) }),
     },
     publicationStep("builder"),
   ],

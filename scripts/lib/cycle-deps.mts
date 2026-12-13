@@ -24,6 +24,8 @@ export interface CycleDependencyState {
   /** 依存先のディレクトリ名（{ID}-{slug}）。cycles.md に無ければ undefined */
   name: string | undefined;
   satisfied: boolean;
+  /** 依存先がスパイクのサイクルか（#151）。スパイクに依存するサイクルは設計もその完了を待つ */
+  spike: boolean;
   /** 満たしていない理由（1行） */
   reason: string | undefined;
 }
@@ -52,11 +54,12 @@ export async function cycleDependencyStates(
   for (const id of record.dependsOn) {
     const target = records.find((candidate) => candidate.id === id);
     if (target === undefined) {
-      states.push({ id, name: undefined, satisfied: false, reason: `依存先のサイクル ${id} が cycles.md にありません` });
+      states.push({ id, name: undefined, satisfied: false, spike: false, reason: `依存先のサイクル ${id} が cycles.md にありません` });
       continue;
     }
     const name = cycleDirName(target);
-    const unsatisfied = (reason: string): CycleDependencyState => ({ id, name, satisfied: false, reason });
+    const spike = target.kind === "spike";
+    const unsatisfied = (reason: string): CycleDependencyState => ({ id, name, satisfied: false, spike, reason });
     if (target.status === "abandoned") {
       states.push(unsatisfied(`依存先の ${name} は中止（abandoned）されました。依存を外すか（hikyaku cycle depends --remove）、設計を見直すかをユーザーが決めます`));
       continue;
@@ -87,7 +90,7 @@ export async function cycleDependencyStates(
       states.push(unsatisfied(`${name} の ${missing.map((build) => buildDirName(build.id)).join(", ")} の完了の記録が${where}にありません`));
       continue;
     }
-    states.push({ id, name, satisfied: true, reason: undefined });
+    states.push({ id, name, satisfied: true, spike, reason: undefined });
   }
   return states;
 }
@@ -103,5 +106,5 @@ export async function pendingCycleDependencies(
 
 /** JSON に載せる形 */
 export function dependencyJson(state: CycleDependencyState): Record<string, unknown> {
-  return { cycle: state.id, name: state.name ?? null, reason: state.reason ?? null };
+  return { cycle: state.id, name: state.name ?? null, spike: state.spike, reason: state.reason ?? null };
 }

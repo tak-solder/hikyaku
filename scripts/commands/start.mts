@@ -123,8 +123,9 @@ register({
     const views = await resolveViews(config, context, { remoteTips: remote.tips, fetch: !flagBoolean(args, "no-fetch") });
     const state = deriveState(context.directory, context.record, views.builds, views.mergedIds);
     const build = /^build-\d+$/.test(phase) ? findBuild(views.builds, phase) : undefined;
-    // サイクルの依存（#161）。ビルドの着手のときだけ読む（git を読むため）
-    const cycleWaits = build !== undefined && state.phase === "building" ? await pendingCycleDependencies(config, context.record) : [];
+    // サイクルの依存（#161）。ビルドの着手と、スパイクに依存する設計の着手（#151）のときだけ読む（git を読むため）
+    const readsDependencies = (build !== undefined && state.phase === "building") || (phase === "architect" && state.phase === "architecting");
+    const cycleWaits = readsDependencies ? await pendingCycleDependencies(config, context.record) : [];
     const outcome = outcomeFor(phase, state, cycle, views.builds, build, cycleWaits);
     if (branch === "created" && outcome.kind === "stop") branch = "skipped";
     if (branch === "created" && !dryRun && gitSync(config.repoRoot, ["switch", "-c", check.expected]) === undefined) {
@@ -208,6 +209,14 @@ function outcomeFor(
   }
   if (phase === "architect" && state.phase === "planning") {
     return { kind: "stop", message: `企画成果物（${state.resumeAt}）がありません。/hikyaku:planner ${cycle} を先に実行するよう案内して終了する` };
+  }
+  // スパイクの結果を見てから設計を決めるので、スパイクが終わるまで設計に着手しない（#151）
+  const spikeWaits = cycleWaits.filter((wait) => wait.spike);
+  if (phase === "architect" && spikeWaits.length > 0) {
+    return {
+      kind: "stop",
+      message: `スパイクのサイクルの完了を待っています（${spikeWaits.map((wait) => wait.reason ?? wait.id).join(" / ")}）。スパイクの結果がこのブランチの履歴に入るまで設計に着手しない`,
+    };
   }
   if (!/^build-\d+$/.test(phase)) return { kind: "continue" };
 

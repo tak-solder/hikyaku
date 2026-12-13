@@ -91,6 +91,7 @@ cycles/{NNN}-{slug}/
     ├── test-spec.md          # テスト対象があるビルドのみ
     ├── agreement.md          # 合意との突き合わせの結果（指摘が0件でも書く）
     ├── handoff.md
+    ├── results.md            # スパイクのサイクルのビルドだけ。結果の要約（依存するサイクルの設計が読む）
     ├── progress.jsonl        # 手順の進捗（hikyaku step report が追記する）
     └── retrospective.md
 ```

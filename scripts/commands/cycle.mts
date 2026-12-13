@@ -39,6 +39,7 @@ import { prOfRecord } from "../lib/pr-history.mts";
 import { readProgress } from "../lib/progress.mts";
 import { resolveViews, sectionNote } from "../lib/views.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
+import { dependencyJson, pendingCycleDependencies } from "../lib/cycle-deps.mts";
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
@@ -197,7 +198,7 @@ register({
   name: "cycle new",
   summary: "サイクルを採番してディレクトリを作り、cycles.md に追記する",
   usage:
-    "hikyaku cycle new <slug> --profile <name> [--ticket <ref>] [--depends 001,002]\n" +
+    "hikyaku cycle new <slug> --profile <name> [--ticket <ref>] [--depends 001,002] [--spike]\n" +
     "                           [--base-branch <name>] [--branch-prefix <text>] [--branch-separator <text>]\n" +
     "                           [--pr-title <template>] [--session-title <template>]\n" +
     `                           [--external <${EXTERNAL_TARGETS.join("|")}>] [--external-repo <owner/repo>] [--dry-run]`,
@@ -221,6 +222,10 @@ register({
     "",
     "--depends はサイクルレベルの依存です。ビルドレベルのクロスサイクル依存は",
     "依存グラフが2次元になって破綻するため、扱いません。",
+    "",
+    "--spike はスパイク（マージしない比較の実験）のサイクルにします（cycles.md の種類の列が spike）。",
+    "ビルドの実験のコードはデフォルトブランチに入れず、結果の文書と完了の記録だけを入れます（spike record）。",
+    "スパイクのサイクルに依存するサイクルは、ビルドだけでなく設計（start architect）もその完了を待ちます。",
   ].join("\n"),
   run: ({ args, operands }) => {
     // サイクルディレクトリはこのコマンドが作る。まだサイクル設定は存在しえないので
@@ -274,6 +279,7 @@ register({
       ticket: flagString(args, "ticket") ?? "",
       external: "",
       dependsOn,
+      kind: flagBoolean(args, "spike") ? "spike" : "normal",
       started: today(),
       finished: "",
       summary: flagString(args, "summary") ?? "",
@@ -556,6 +562,9 @@ register({
     "作業ツリーに差し戻しの記録（return.md）があれば、フェーズは building のまま",
     "「差し戻し中」と表示し、差し戻し元を指定した architect を案内します。",
     "記録は差し戻し元のビルドのブランチにしか無いので、他のブランチからは見えません。",
+    "",
+    "依存しているサイクル（cycles.md の依存列）のうち、全ビルドの完了の記録が HEAD に無いものを",
+    "JSON の cycleDependencies に返します（spike が true ならスパイクのサイクルで、設計もその完了を待ちます）。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const root = flagString(args, "root");
@@ -585,6 +594,9 @@ register({
     });
     const builds = views.builds;
     const state = deriveState(directory, record, builds, views.mergedIds);
+
+    // 依存しているサイクル（#161）。スパイクなら設計も待つ（#151）。閉じたサイクルでは読まない
+    const cycleWaits = record.status === "active" ? await pendingCycleDependencies(config, record) : [];
 
     const prefix = branchName(config.branch, "plan", name).replace(/plan$/, "");
     const inProgress = remote.names.filter((branchRef) => branchRef.startsWith(prefix));
@@ -617,6 +629,7 @@ register({
           ids: views.mergedIds === undefined ? null : [...views.mergedIds],
         },
         remoteUnavailable: remote.unavailable,
+        cycleDependencies: cycleWaits.map(dependencyJson),
         ledger: {
           due: ledger.due.map(itemJson),
           open: ledger.open.map(itemJson),
@@ -661,6 +674,11 @@ register({
               `    このツリーでは完了・マージ待ち: ${state.mergePending.map(buildDirName).join(", ")}`,
             );
           }
+        }
+
+        if (cycleWaits.length > 0) {
+          lines.push("", "  依存しているサイクルを待っています:");
+          for (const wait of cycleWaits) lines.push(`    ${wait.spike ? "（スパイク。設計も待つ）" : ""}${wait.reason ?? wait.id}`);
         }
 
         if (ledgerError !== null) {
