@@ -349,10 +349,13 @@ git merge --no-ff {headSha} -m "{フェーズ} を conductor に取り込む（{
 git push origin {conductor}
 git branch -d {フェーズのブランチ}
 git push origin --delete {フェーズのブランチ}
+git ls-remote --heads origin {フェーズのブランチ}
 ```
 
   - ブランチ名ではなく、`check-pr` が検証したコミット（`headSha`）を `--no-ff` で取り込む
   - 取り込んだブランチは消す。残すと、次のフェーズの PR の向き先（`pr base`）を導くときの候補に混ざる
+  - `ls-remote` の出力が空であることを確かめる。削除が何も消さずに終わる（Everything up-to-date）ことがあるので、
+    残っていれば次のフェーズへ進まず、ユーザーに上げる
   - push すると、GitHub はその PR をマージ済みとして扱う
   - 取り込んだ PR の `check-pr` の結果（CI の状態）は、Step 4 の最後の PR の本文に、PR へのリンクと1行で残す
     （チェックの件数は PR から読めるので写さない）
