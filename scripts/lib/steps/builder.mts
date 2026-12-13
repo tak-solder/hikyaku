@@ -92,6 +92,8 @@ export const BUILDER_STEPS: SkillSteps = {
       title: "分割の検討（build-manager）",
       call: "build-manager",
       when: needsSplit,
+      // 分割の検討に進むかは、上限を超えたことを伝えてユーザーが決める。見送ったら skipped
+      skippable: true,
       reason: (ctx) =>
         `見積もり直した予測ピークが ${formatK(reportedPeak(ctx))} で、見積もりの上限（${formatK(ctx.config.peakBands.estimateLimit)}）を超えています`,
     },

@@ -24,7 +24,14 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review resolve security build-{
 対応確認と再レビューの要否は `review action` で解決する。`base.ref` が差分の基準で、
 スタックしていればスタック元になる。**デフォルトブランチを決め打ちしない。**
 
-- [ ] `code` の `enabled` が true なら（全プロファイル）、code のレビューを行う
+- [ ] `code` の `enabled` が true なら（全プロファイル）、code のレビューを先に起動する（ラウンド n。初回は 1）
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run code build-{NN} {cycle} --round {n}
+```
+
+  - **Bash の `run_in_background` で起動し、結果を待たずに次へ進む**（数分かかることがある。`timeout` は最大値）。
+    security の起動をユーザーに尋ねるあいだも、code のレビューを進めておくため
 - [ ] `security` の `enabled` で、security のレビューを行うか判定する
 
 | 設定値 | 挙動 |
@@ -34,23 +41,25 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review resolve security build-{
 | `recommended`（express / economy / standard） | 判定基準に該当する場合のみ、起動するか確認する |
 
 `recommended` の場合、対象ビルドの `issue.md` と実際の diff が、`config --json` の
-`security.triggers` の基準に該当するか判定する。該当する場合は判定根拠を一行で示して確認する（ask: security-review）。
-外れることがあるので、ユーザーが上書きできる形にする。
+`security.triggers` の基準に該当するか判定する。該当する場合は、code のレビューを起動したあとで、
+判定根拠を一行で示して `AskUserQuestion` で確認する（ask: security-review）。選択肢は「起動する（推奨）」と
+「起動しない」にする。外れることがあるので、ユーザーが上書きできる形にする。
 
 ```
 このビルドは「認証・認可」に該当する変更を含みます（auth/session.ts の権限判定を変更）。
-security_review を起動しますか？ [Y/n]
+security_review を起動しますか？
 ```
 
-- [ ] レビューを実行する（ラウンド n。初回は 1）
+- [ ] security のレビューを起動するなら、同じラウンドで実行する
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run code build-{NN} {cycle} --round {n}
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run security build-{NN} {cycle} --round {n}
 ```
 
-  - 2つを **Bash の `run_in_background` で並列に実行する**（数分かかることがある。`timeout` は最大値）。
-    conductor の子ではバックグラウンドの実行が無効になっているので、1つずつ前景で実行する
+  - これも `run_in_background` で起動し、code のレビューと並列に動かす。両方の完了を待ってから指摘を統合する。
+    2ラウンド目以降は確認をやり直さず、`review action` が次のラウンドを返した種類を並列に起動する
+  - conductor の子ではバックグラウンドの実行が無効になっているので、code・security の順に1つずつ前景で実行する
+    （問いで止まるのは、code のレビューを終えたあと）
   - 生の出力は `.git` の中に保存され、パスと本文が返る。コミットはしない
   - **終了コード 1 は失敗であって、パス（指摘0件）ではない。** 空の結果やタイムアウトも失敗になる。
     メッセージをユーザーに報告して判断を仰ぐ

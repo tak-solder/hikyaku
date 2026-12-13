@@ -300,15 +300,20 @@ async function isUnmergedConductor(
  *
  * 追跡参照しか無いブランチ名をそのまま git merge-base に渡すと解決に失敗し、
  * コミット済み差分が空のまま扱われる（= 差分ゼロに見える）。
+ * ローカルのブランチが追跡参照より遅れているだけなら追跡参照を使う。古いローカルの main を基準にすると、
+ * fetch で取り込んだ他の PR の変更まで差分に混ざる。ローカルにしか無いコミットがあるときはローカルを使う
  */
 export async function resolvableRef(
   repoRoot: string,
   branch: string,
 ): Promise<string | undefined> {
-  if ((await localSha(repoRoot, branch)) !== undefined) return branch;
   const tracking = `origin/${branch}`;
-  if ((await localSha(repoRoot, tracking)) !== undefined) return tracking;
-  return undefined;
+  const [local, remote] = await Promise.all([localSha(repoRoot, branch), localSha(repoRoot, tracking)]);
+  if (local !== undefined) {
+    if (remote !== undefined && remote !== local && (await isAncestor(repoRoot, local, remote))) return tracking;
+    return branch;
+  }
+  return remote === undefined ? undefined : tracking;
 }
 
 /** ベースブランチ（base_branch か、デフォルトブランチ）。resolvePrBase の defaultBase */

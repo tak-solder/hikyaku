@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.2.0]
+
+### Changed
+
+- **builder はセキュリティレビューの起動を尋ねる前に、コードレビューを起動する**: `skills/builder/steps/review.md` の手順を、code のレビュー（`review run code`）をバックグラウンドで起動 → `security_review = "recommended"` で判定基準に該当すれば `AskUserQuestion` で起動を確認（ask: security-review）→ 起動するなら security のレビューを並列に起動、の順にした。これまでは確認の答えを待ってから2つを起動していたため、答えるまでコードレビューも始まらなかった。conductor の子では従来どおり1つずつ前景で実行し、問いで止まるのは code のレビューを終えたあと
+
+- **builder は予測ピークが見積もりの上限を超えたとき、分割の検討の前にユーザーに確かめる**: `split` ステップ（`skills/builder/steps/split.md`）は、上限を超えたことと見積もりの内訳を報告し、分割の検討に進むかを `AskUserQuestion` で尋ねる（ask: split-check）。進むなら従来どおり build-manager を呼び、分割せずに進めるなら `split` を `skipped` で報告して先へ進む（`split` を skippable にした）。conductor の子では監督が答え、安全側は「分割を検討する」だけ
+
+- **close の PR の「Hikyaku への報告」を、そのまま issue に貼れるコードブロックにした**: `skills/close-cycle/steps/pr.md` は、報告を `- [ ] {報告内容}` の1件1行で、プロジェクトの固有名を含めずに一般化してコードブロックに並べ、貼り先と「詳しく伝えたい項目は詳しいフィードバックで別に起票する」案内を添える。あわせて Hikyaku の issue テンプレートを、貼るだけの「簡易フィードバック」（`.github/ISSUE_TEMPLATE/feedback-quick.yml`）と、1件ずつ詳しく書く「詳しいフィードバック」（`feedback.yml` から `feedback-detail.yml` に改名）の2種類にした
+
+- **architect の手順に、#156 で挙がった抜けを足した**:
+  - 移行の段階の例を「… → 旧形式の削除 → 移行用の処理の削除」まで伸ばし、移行のために足す処理（二重書き込み・変換・互換の分岐・フラグ）を消す段まで書くようにした（`design-delta.md`・templates.md）
+  - G3 で、どの案を選んでも同じになる判断を trade-off表の前に一覧で示す。分岐の無い判断は ADR に残らないため
+  - 既存データの移行が要る判断では、移行せずに既存データを消して作り直す案も options に入れる
+  - 設計の質問は画面の言葉で書き、内部の名前は括弧で添える。複数の問いは本文に番号で並べ、`AskUserQuestion` には1度に1問だけ載せる
+  - 差し戻しの再設計で、差し戻しの問いが挙げていない範囲にも同じ前提に依る判断が無いかを確かめる
+  - survey で、調査結果が述べる経路のファイルが Key Files に入っているかを見て、確かめた経路だけを codebase-survey.md に書く
+  （[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+
+### Fixed
+
+- **差分の基準が古いローカルのブランチにならないようにした**: `scripts/lib/stack.mts` の `resolvableRef` は、ローカルのブランチが追跡参照（`origin/<branch>`）より遅れているだけなら追跡参照を返す。これまではローカルのブランチがあれば常にそれを使っていたため、fetch しても古いローカルの main を基準に merge-base を取り、`diff facts`・`review`・`pr body` などの差分に他の PR の変更が混ざった。ローカルにしか無いコミットがあるときは従来どおりローカルを使う（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+- planner の G1 で未決事項の答えを記録するコマンドに `--decision decided` を足した。`ledger decide` は `--decision` を必須にしているため、書かれていたとおりに打つと失敗していた（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+- **前のフェーズが記録した `phase:<フェーズ>` の未決事項を、そのフェーズの最初の手から示す**: `scripts/lib/ledger.mts` の期限の判定は、現在地のあるフェーズ（進行中のフェーズ）の `phase:` の事項を「来た」とする。これまでは記録のあとにそのフェーズの報告が1つあるまで「まだ」のままで、planner が `phase:architect` で残した事項が architect の回の始めの notices に出なかった。`ledger list` と `cycle status` の表示も同じ判定で変わる（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+- **`tasklist add / update / done` の出力の文言を直した**: 書き込んだときの見出しを「追加しました」「更新しました」にし、`--dry-run` の出力に「いまの tasklist.md にこの1件だけを反映したもので、同じ回のほかの操作は反映されず、add の ID は書き込む順で決まる」と添えた。build-manager の `dry-run.md` にも、複数の操作の `--dry-run` が積み重ならないことを書いた。add を続けて dry-run すると同じ ID が出て、新しいビルド同士の依存は自分自身への依存として拒まれていた（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+- conductor が取り込んだフェーズのブランチをリモートから消したあと、`git ls-remote --heads` で消えたことを確かめ、残っていればユーザーに上げるようにした。削除が何も消さずに終わることがあり、残ったブランチが次の `pr base` の候補に混ざっていた（[#142](https://github.com/tak-solder/hikyaku/issues/142)）
+
+### Migration
+
+- 対応は不要
+
 ## [3.1.1]
 
 ### Changed

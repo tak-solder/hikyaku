@@ -134,7 +134,7 @@ register({
 
     const next = [...ctx.builds, record];
     assertGraphOk(next);
-    finish(ctx, next, args, `${buildDirName(id)} を追加します（${describeInput(record)}）`, record);
+    finish(ctx, next, args, (written) => `${buildDirName(id)} を追加${written ? "しました" : "します"}（${describeInput(record)}）`, record);
   },
 });
 
@@ -179,7 +179,7 @@ register({
 
     const next = ctx.builds.map((build) => (build.id === id ? updated : build));
     assertGraphOk(next);
-    finish(ctx, next, args, `${buildDirName(id)} を更新します（${describeInput(updated)}）`, updated);
+    finish(ctx, next, args, (written) => `${buildDirName(id)} を更新${written ? "しました" : "します"}（${describeInput(updated)}）`, updated);
   },
 });
 
@@ -221,7 +221,7 @@ register({
         `PR を作ったら、先に step report ${buildDirName(id)} pr --result done --pr <PR の URL> で記録してください。`,
       );
     }
-    finish(ctx, ctx.builds, args, `${buildDirName(id)} の完了を依存グラフに描きます（PR: ${target.pr}）`, target);
+    finish(ctx, ctx.builds, args, (written) => `${buildDirName(id)} の完了を依存グラフに描き${written ? "ました" : "ます"}（PR: ${target.pr}）`, target);
   },
 });
 
@@ -229,13 +229,19 @@ function finish(
   ctx: CycleContext,
   builds: BuildRecord[],
   args: Parameters<typeof flagBoolean>[0],
-  headline: string,
+  headline: (written: boolean) => string,
   changed: BuildRecord,
 ): void {
   const dryRun = flagBoolean(args, "dry-run");
   emit({ cycle: ctx.name, changed, builds, dryRun, graph: renderGraph(builds) }, () => {
-    const lines = [`${ctx.name}: ${headline}`, "", summarize(builds), "", "依存グラフ:", renderGraph(builds)];
-    if (dryRun) lines.push("", "(--dry-run のため書き込んでいません)");
+    const lines = [`${ctx.name}: ${headline(!dryRun)}`, "", summarize(builds), "", "依存グラフ:", renderGraph(builds)];
+    if (dryRun) {
+      lines.push(
+        "",
+        "(--dry-run のため書き込んでいません。一覧と依存グラフは、いまの tasklist.md にこの1件だけを反映したものです。",
+        " 同じ回のほかの操作は反映されず、add の ID は書き込む順で決まります)",
+      );
+    }
     return lines.join("\n");
   });
   if (!dryRun) writeTasklist(ctx, builds);

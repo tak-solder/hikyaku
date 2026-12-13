@@ -19,8 +19,21 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr body close {cycle}
     必ず書く**。ユーザーが G10 のあとで削除を確かめ直せる場はこの PR になる
   - G10 を省いた回（write の `promotionGate` が `skipped`）は、確認の変更をユーザーが初めて見る場がこの PR になる。
     その旨を本文の先頭に書く
-  - 手を入れなかったが気づいた点（このサイクルの記録に根拠の無い、古そうな記述）と、
-    Hikyaku への報告（宛先 `upstream` の候補と、G10 で `workflow` から移したもの）と、G10 で示したリファクタの提案（宛先 `refactor`）があれば、本文に並べる
+  - 手を入れなかったが気づいた点（このサイクルの記録に根拠の無い、古そうな記述）と、G10 で示したリファクタの提案
+    （宛先 `refactor`）があれば、本文に並べる
+  - Hikyaku への報告（宛先 `upstream` の候補と、G10 で `workflow` から移したもの）があれば、「Hikyaku への報告」の節に
+    次のコードブロックで並べる。ユーザーがそのままコピーして Hikyaku の issue（簡易フィードバック）に貼れるようにする
+    - 1件1行の `- [ ] {報告内容}` にする。報告内容は、どのスキル・手順で何が起きたかを1文で書く
+    - プロジェクトの名前・機能名・ファイル名・コードを含めず、一般化して書く（Hikyaku のリポジトリは公開されている）
+    - コードブロックの直後に、貼り先（`https://github.com/tak-solder/hikyaku/issues/new?template=feedback-quick.yml`）と
+      「詳しく伝えたい項目は、詳しいフィードバックの issue を別に立ててください」を1行ずつ添える
+
+````markdown
+```
+- [ ] tasklist add --dry-run を続けて実行すると、新しいビルド同士の依存を評価できない
+- [ ] G3 で、どの案でも同じになる判断が示されず、選ばずに決まったことに気づけない
+```
+````
   - `pr body` の出力を本文の末尾にそのまま貼る（手で書き直さない）。末尾の `Closes #12` で、サイクルの issue はこの PR のマージで閉じる
   - 本文を `.tmp/hikyaku-pr-close.md` に書き（コミットしない）、`pr create` で作る。`--base` は `pr base close {cycle}` の値。
     同じ向きで開いている PR があれば作らずにそれを返す（`created: false`）。Draft に対応していないリポジトリでは

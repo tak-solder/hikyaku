@@ -235,6 +235,8 @@ test("timingOf: phase の来た・過ぎた", () => {
   assert.equal(timing("phase:architect", timeline({ "build-02": [ev("11:00", "builder", "plan")] })), "pending");
   // 記録した時点でフェーズが終わっていたら過ぎた
   assert.equal(timing("phase:plan", timeline({ plan: [ev("09:00", "planner", "pr")] }, { current: { plan: null } })), "overdue");
+  // 進行中のフェーズは、記録の後の報告を待たずに来た（plan で記録した phase:architect を architect の最初の手で示す）
+  assert.equal(timing("phase:architect", timeline({ architect: [] }, { current: { architect: "survey" } })), "due");
 });
 
 test("timingOf: 記録した時点でもう過ぎていたゲートは過ぎた", () => {
