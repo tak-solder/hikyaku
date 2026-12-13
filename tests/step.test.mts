@@ -740,7 +740,10 @@ test("engine: step restart --round の回の種類は、そのスキルが定義
   const directory = built(t);
   const unknown = cli(directory, "step", "restart", "build-01", "001", "--round", "add", "--reason", "x");
   assert.equal(unknown.status, 1);
-  assert.match(unknown.stderr, /回の種類がありません/);
+  assert.match(unknown.stderr, /使える値: integrate/, "builder が定義した値だけを示す");
+  const token = cli(directory, "step", "restart", "plan", "001", "--round", "add", "--reason", "x");
+  assert.equal(token.status, 1);
+  assert.match(token.stderr, /回の種類がありません/);
   const skill: SkillSteps = { skill: "helper", rounds: ["add"], steps: [] };
   const at = "2026-10-24T00:00:00Z";
   const events: ProgressEvent[] = [
@@ -791,4 +794,40 @@ test("step: implement の手前でセッションを切り替えると、impleme
   assert.equal(after.step, "implement");
   assert.match(after.note ?? "", /セッションを切り替えました/);
   assert.equal(events(directory).at(-1)?.["result"], "handover");
+});
+
+test("step restart builder --round integrate: 取り込みと衝突の解消・検証・突き合わせ・レビュー・PR だけを回す（#163）", (t) => {
+  const directory = built(t);
+  configure(directory, 'retrospective = "auto"');
+  upToG8(directory);
+  report(directory, "G8", "--result", "approved");
+  report(directory, "implement", "--result", "done");
+  report(directory, "verify", "--result", "done");
+  write(directory, `${BUILD}/agreement.md`);
+  report(directory, "agreement-review", "--result", "done");
+  report(directory, "review", "--result", "done");
+  write(directory, `${BUILD}/handoff.md`);
+  assert.equal(report(directory, "handoff", "--result", "done").step, "retrospective");
+  report(directory, "peak-actual", "--skill", "retrospective", "--result", "done");
+  report(directory, "analyze", "--skill", "retrospective", "--result", "done");
+  write(directory, `${BUILD}/retrospective.md`, "# 振り返り\n");
+  report(directory, "write", "--skill", "retrospective", "--result", "done");
+  report(directory, "retrospective", "--result", "done");
+  report(directory, "pr", "--result", "done");
+  assert.equal(report(directory, "publish", "--result", "done", "--pr", "1").kind, "done");
+
+  const refused = cli(directory, "step", "restart", "build-01", "001", "--round", "return", "--reason", "x");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /使える値: integrate/);
+
+  const first = JSON.parse(succeeds(directory, "step", "restart", "build-01", "001", "--round", "integrate", "--reason", "conductor ブランチへの取り込みで衝突", "--json")).directive as Directive;
+  assert.equal(first.step, "integrate");
+  assert.ok(first.read?.endsWith("skills/builder/steps/integrate.md"), String(first.read));
+  assert.ok(first.report?.["failed"] !== undefined, "合意を変えないと解けなければ行き詰まりで報告できる");
+  assert.equal(report(directory, "integrate", "--result", "done").step, "verify");
+  assert.equal(report(directory, "verify", "--result", "done").step, "agreement-review");
+  assert.equal(report(directory, "agreement-review", "--result", "done").step, "review");
+  assert.equal(report(directory, "review", "--result", "done").step, "pr", "handoff と振り返りは回さない");
+  assert.equal(report(directory, "pr", "--result", "done").step, "publish");
+  assert.equal(report(directory, "publish", "--result", "done", "--pr", "1").kind, "done");
 });

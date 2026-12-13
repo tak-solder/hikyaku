@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.3.0]
+
+### Added
+
+- **conductor の取り込みで衝突したら、後のビルドの子に統合させる**: 並列に走らせたビルドの PR を conductor ブランチへ取り込もうとして衝突したとき（`check-pr` の衝突、取り込みのマージの衝突）と、取り込んだあとのテストが落ちたときに、監督はユーザーに上げる前に、そのビルドの子を「統合の回」で起動する。子はスタック元を自分のブランチに取り込み、衝突とテストの失敗を解いて、ローカル検証・合意との突き合わせ・コードレビューを経て PR を更新する。監督は `check-pr` からやり直して取り込む。統合の回は1ビルドにつき1回までで、そのあともう一度衝突・失敗したとき、子が合意を変えないと解けないと報告したときはユーザーに上げる（[#163](https://github.com/tak-solder/hikyaku/issues/163)）
+  - builder に回の種類 `integrate` を足した（`step restart build-NN <cycle> --round integrate`）。この回では integrate（スタック元の取り込みと衝突の解消。`skills/builder/steps/integrate.md`）→ verify → agreement-review → review → pr → publish だけが返り、plan・test-spec・G7・G8・実装・handoff・振り返りは回さない。合意（issue.md・plan.md・test-spec.md）を変えないと解けないなら、行き詰まりとして報告する
+  - `conductor launch builder <cycle> <build> --integrate` を足した。統合の回を始める固定文（子が `step restart --round integrate` を記録してから `step next` で進める）で子を起動する。`--message`・`--from`・`--notice`・`--escalate` とは並べられない
+  - builder の publish は、PR が既に開いていれば（統合の回など）`pr update-body --facts` で本文の事実の節を作り直す
+
 ## [3.2.1]
 
 ### Changed
