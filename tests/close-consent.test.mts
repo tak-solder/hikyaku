@@ -304,3 +304,56 @@ test("followups: --pr 無しでも done を受け付ける", (t) => {
   assert.equal(followups.args?.["g10Input"], "", "G10 を省いた回は空");
   assert.equal(report(directory, "followups", "--result", "done").kind, "done");
 });
+
+// ---------------------------------------------------------------------------
+// ユーザーが決める未決の事項（#162）
+
+/** 作業単位 unit に事項を記録して ID を返す */
+function openItem(directory: string, unit: string, who: string, when: string, summary: string): string {
+  const args = ["ledger", "open", unit, "001", "--type", "provisional", "--who", who, "--when", when, "--summary", summary, "--json"];
+  return (JSON.parse(succeeds(directory, ...args)) as { record: { id: string } }).record.id;
+}
+
+test("G10: ユーザーが決める未決の事項があれば、express でも同意として返り、事項を args に並べる", (t) => {
+  const directory = closeWorkspace(t, "express");
+  const id = openItem(directory, "build-01", "user", "close", "そのまま進めたコードレビューの指摘");
+  openItem(directory, "build-01", "ai:build-01", "close", "AI が決める事項は数えない");
+  const gate = report(directory, "collect", "--result", "done");
+  assert.deepEqual([gate.step, gate.approval], ["G10", "consent"]);
+  const items = gate.args?.["userItems"] as string[];
+  assert.equal(items.length, 1);
+  assert.match(items[0] ?? "", new RegExp(`^${id}（いつ: close・記録: build-01）: そのまま進めたコードレビューの指摘$`));
+  assert.match(succeeds(directory, "step", "next", "close", "001"), /そのまま進めたコードレビューの指摘/, "テキストの directive でも読める");
+
+  // 決定を記録すれば、確認に戻る（express では省かれる）
+  succeeds(directory, "ledger", "decide", "close", id, "001", "--decision", "decided", "--by", "user", "--input", "次のサイクルへ持ち越す");
+  assert.equal(next(directory).step, "write");
+});
+
+test("G10: 確認として承認したあとにユーザーが決める事項が記録されたら、承認を同意として取り直す", (t) => {
+  const directory = closeWorkspace(t);
+  report(directory, "collect", "--result", "done");
+  assert.equal(report(directory, "G10", "--result", "approved", "--input", "OK").step, "write");
+  openItem(directory, "close", "user", "now", "書き込みの途中で出た問い");
+  const reopened = next(directory);
+  assert.deepEqual([reopened.step, reopened.approval], ["G10", "consent"]);
+  assert.match(reopened.note ?? "", /ユーザーが決める未決の事項が残っています/);
+});
+
+test("cycle close: ユーザーが決める事項に決定が無ければ止め、決定を記録すれば通る。merge@close と abandoned は止めない", (t) => {
+  const directory = closeWorkspace(t, "express");
+  const id = openItem(directory, "build-01", "user", "phase:architect", "確度: 要確認の懸念");
+  openItem(directory, "close", "user", "merge@close", "close の PR の前に決める事項");
+
+  for (const extra of [[], ["--dry-run"]]) {
+    const refused = cli(directory, "cycle", "close", "001", "--summary", "テスト", ...extra);
+    assert.equal(refused.status, 1, extra.join(" "));
+    assert.match(refused.stderr, new RegExp(id));
+    assert.doesNotMatch(refused.stderr, /close の PR の前に決める事項/, "merge@close は数えない");
+    assert.match(refused.stderr, /ledger decide close/);
+  }
+  succeeds(directory, "cycle", "close", "001", "--status", "abandoned", "--dry-run");
+
+  succeeds(directory, "ledger", "decide", "close", id, "001", "--decision", "decided", "--by", "user", "--input", "問題ないと確かめた");
+  succeeds(directory, "cycle", "close", "001", "--summary", "テスト");
+});

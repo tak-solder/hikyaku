@@ -88,7 +88,7 @@ export interface Gates {
   plan: boolean;
   /**
    * G10 close-cycle: 永続ドキュメントへの昇格の承認のうち、確認の回（同意が要る変更が無い回）。
-   * express だけ off。decisions・constraints の変更を含む回は同意で、ここに関わらず手順に残る
+   * express だけ off。decisions・constraints の変更か、ユーザーが決める未決の事項がある回は同意で、ここに関わらず手順に残る
    */
   promotion: boolean;
 }

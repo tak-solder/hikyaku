@@ -87,6 +87,13 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor asks {cycle} --json
 
 出力の `digest` を控える（以後のすべての `launch` / `parse` に渡す）。
 
+- [ ] このリポジトリの指示を読む。`context` が返す「ワークフロー」の instructions.md（あれば）を読み、AGENTS.md・
+  CLAUDE.md とあわせて、人に選ばせると定めている判断を控える（「問いへの答え方」で使う。指示はスキルより優先する）
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context architect {cycle}
+```
+
 - [ ] 子がテストを実行できるかを確認する
   - テストのコマンドを AGENTS.md / README / package.json などから引く
   - `asks` の `allowedTools` で許可されているかを照合する
@@ -532,6 +539,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready close {cycle} --pr {CL
 
 監督が答えてよいのは、**issue と承認済みの成果物から導ける回答**と、**挙動を狭める回答**だけ。
 スコープを広げる回答、issue や user-stories と矛盾する回答が必要なら、どの種別でもユーザーに上げる。
+Step 0 で控えたリポジトリの指示が人に選ばせると定めている判断（広く影響する技術選定など）は、
+委任された種別でも答えずにユーザーに上げる。
 `（--choice …）` は launch に渡す値。監督が選べる値は `conductor parse` の `ask.safe.safe` が正で、それ以外は launch が拒む。
 
 | id | 答え方 |

@@ -141,6 +141,17 @@ test("context build-NN: contracts.md は在るときだけ、design-delta.md の
   assert.deepEqual(cycleRefs(), ["design/design-delta.md", "design/contracts.md", "build-01/issue.md"]);
 });
 
+test("context: どのフェーズでも指示の優先順を添える（#51）", (t) => {
+  const directory = workspace(t, true);
+  succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
+  write(directory, `${CYCLE}/build-01/issue.md`);
+  for (const phase of ["plan", "architect", "build-01", "close"]) {
+    const json = JSON.parse(succeeds(directory, "context", phase, "001", "--json")) as { precedence: string };
+    assert.match(json.precedence, /^指示の優先順: リポジトリ全体の指示（AGENTS\.md・CLAUDE\.md など）→ instructions\.md → スキルの指示/, phase);
+    assert.match(succeeds(directory, "context", phase, "001"), /指示の優先順: .*上位と食い違えば上位に従う。/, phase);
+  }
+});
+
 // ---------------------------------------------------------------------------
 // 「なくす」と基準の理由（build-10）
 

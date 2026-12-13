@@ -42,6 +42,13 @@ interface Suggestion {
 }
 
 /**
+ * 指示の優先順。全フェーズが回の始めに context を呼ぶので、ここで届ける（#51）。
+ * SKILL.md ごとに書くと、書いていないフェーズで、リポジトリの規約より手順を優先してしまう
+ */
+export const PRECEDENCE =
+  "指示の優先順: リポジトリ全体の指示（AGENTS.md・CLAUDE.md など）→ instructions.md → スキルの指示（SKILL.md と step が返す指示ファイル）。上位と食い違えば上位に従う";
+
+/**
  * フェーズごとに読む永続ドキュメントの論理名と、その理由。
  *
  * planner に overview を入れていないのは、企画が「何を作るか」の合意であって
@@ -177,6 +184,9 @@ register({
     "担当です。ただし未作成の永続ドキュメントは末尾に1行だけ添えます",
     "（overview が無いことは architect の調査方針を変えるため）。",
     "",
+    "指示の優先順（リポジトリ全体の指示 → instructions.md → スキルの指示）も添えます（JSON は precedence）。",
+    "全フェーズが回の始めにこのコマンドを呼ぶので、ここで届けます。",
+    "",
     "永続ドキュメントの所在は document-guide.md が正です。管理が「対象外」の",
     "ものは候補にも未作成にも出しません（意図的に持たないため）。",
     "",
@@ -247,7 +257,7 @@ register({
 
     pushInstructions(config, suggestions);
 
-    emit({ cycle: ctx?.name ?? null, phase, suggestions, missingDocs: missing }, () =>
+    emit({ cycle: ctx?.name ?? null, phase, suggestions, missingDocs: missing, precedence: PRECEDENCE }, () =>
       render(ctx?.name ?? "（サイクルに属さない）", phase, suggestions, missing),
     );
   },
@@ -331,6 +341,8 @@ function render(
   if (missing.length > 0) {
     lines.push(`未作成: ${missing.join(", ")}`, "");
   }
+
+  lines.push(`${PRECEDENCE}。`, "");
 
   lines.push(
     phase.startsWith("build-")

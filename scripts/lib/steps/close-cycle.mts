@@ -24,6 +24,7 @@
 
 import { publicationStep } from "./publication.mts";
 import { consentProblem } from "./consent.mts";
+import { closingUserItems, readLedger, type LedgerItem } from "../ledger.mts";
 import { declarationArgs } from "../premises.mts";
 import type { ProgressEvent } from "../progress.mts";
 import { collectPromotions, promotionConsent, type PromotionConsent } from "../promotions.mts";
@@ -69,6 +70,39 @@ function consentState(ctx: StepContext): PromotionConsent {
   return state;
 }
 
+/** ユーザーが決める、決定の無い事項（ledger.mts の closingUserItems）。読めなければ problem（同意の側に倒す） */
+interface UserItemsState {
+  items: LedgerItem[];
+  problem?: string;
+}
+
+const userItemsCache = new WeakMap<object, UserItemsState>();
+
+/**
+ * close で決める、ユーザーが決める未決の事項（#162）。express では G10 が省かれ、決める場が無いまま閉じていたため、
+ * あれば G10 を同意にする。cycle close のあと（閉じたサイクル）は数えない。cycle close が未決の事項で止まるので
+ * 閉じた時点では残っておらず、閉じたあとに pr などで記録した事項で、終えた G10 と write をやり直しにしないため。
+ * 位置だけを読む経路でも同じ評価にする（ずれると Stop フックや監督が子の位置を読み違える）
+ */
+function userItemsState(ctx: StepContext): UserItemsState {
+  if (ctx.cycle === undefined || cycleClosed(ctx)) return { items: [] };
+  const cached = userItemsCache.get(ctx.events);
+  if (cached !== undefined) return cached;
+  let state: UserItemsState;
+  try {
+    state = { items: closingUserItems(readLedger(ctx.cycle.directory)) };
+  } catch (error) {
+    state = { items: [], problem: error instanceof Error ? error.message : String(error) };
+  }
+  userItemsCache.set(ctx.events, state);
+  return state;
+}
+
+/** directive の args に載せる行（テキストの directive でも読めるよう、1事項1行の文字列にする） */
+function userItemLines(state: UserItemsState): string[] {
+  return state.items.map((item) => `${item.open.id}（いつ: ${item.open.when}・記録: ${item.open.unit}）: ${item.open.summary}`);
+}
+
 /**
  * 今回の回の G10 の最後の承認。差し戻しのあと・collect をやり直したあとは無い
  * （collect をやり直すと G10 もやり直しになるので、それより前の承認は数えない）
@@ -93,11 +127,15 @@ export const CLOSE_CYCLE_STEPS: SkillSteps = {
       id: "G10",
       kind: "gate",
       title: "候補の整理と、昇格の承認",
-      // decisions・constraints の変更（候補か作業ツリーの差分）があれば同意。無ければ確認で promotion_gate に従う
+      // decisions・constraints の変更（候補か作業ツリーの差分）か、ユーザーが決める未決の事項があれば同意。
+      // 無ければ確認で promotion_gate に従う
       consent: (ctx) => {
         const state = consentState(ctx);
         if (state.problem !== undefined) return { timing: "now", reason: `decisions・constraints の変更を確かめられません（${state.problem}）` };
         if (state.changes.length > 0) return { timing: "now", reason: "decisions・constraints の変更を含む昇格" };
+        const user = userItemsState(ctx);
+        if (user.problem !== undefined) return { timing: "now", reason: `ユーザーが決める未決の事項を確かめられません（${user.problem}）` };
+        if (user.items.length > 0) return { timing: "now", reason: "ユーザーが決める未決の事項がある" };
         return false;
       },
       enabled: (ctx) => ctx.config.gates.promotion,
@@ -106,8 +144,12 @@ export const CLOSE_CYCLE_STEPS: SkillSteps = {
       reopens: (ctx, approval) => {
         if (approval.approval !== "confirm") return undefined;
         const state = consentState(ctx);
-        return state.changes.length > 0 || state.problem !== undefined
-          ? "確認として承認したあとに、decisions・constraints の変更（同意が要る変更）が出ました。同意として提示し直してください"
+        if (state.changes.length > 0 || state.problem !== undefined) {
+          return "確認として承認したあとに、decisions・constraints の変更（同意が要る変更）が出ました。同意として提示し直してください";
+        }
+        const user = userItemsState(ctx);
+        return user.items.length > 0 || user.problem !== undefined
+          ? "確認として承認したあとに、ユーザーが決める未決の事項が残っています。同意として提示し直し、事項ごとにユーザーの決定を記録してください"
           : undefined;
       },
       ask: "G10",
@@ -118,6 +160,9 @@ export const CLOSE_CYCLE_STEPS: SkillSteps = {
           consentProblem: state.problem ?? false,
           // 書き込みが始まってから戻った回（作業ツリーに同意が要る差分がある）
           returned: state.changes.some((change) => change.source === "diff"),
+          // ユーザーが決める未決の事項（1事項1行）。事項ごとにユーザーの決定を記録する
+          userItems: userItemLines(userItemsState(ctx)),
+          userItemsProblem: userItemsState(ctx).problem ?? false,
         };
       },
     },

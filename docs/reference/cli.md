@@ -83,7 +83,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `docs scaffold` | ガイドの雛形が欲しいとき（通常は `init` が呼ぶ） |
 | `context <phase> [<cycle>]` | そのフェーズで読むべきドキュメントの候補を知りたいとき |
 
-`context` はフェーズ→論理名の対応の唯一の正です。各 SKILL.md に「何を読むか」を書くと4箇所に同じ表が載って必ず食い違うため、ここに集約しています。返すのは候補と理由までで、絞り込みはしません。どれが今回のスコープに関係するかは概要欄を読んで判断することで、それはスキル（LLM）の仕事です。
+`context` はフェーズ→論理名の対応の唯一の正です。各 SKILL.md に「何を読むか」を書くと4箇所に同じ表が載って必ず食い違うため、ここに集約しています。返すのは候補と理由までで、絞り込みはしません。どれが今回のスコープに関係するかは概要欄を読んで判断することで、それはスキル（LLM）の仕事です。出力には指示の優先順（リポジトリ全体の指示 → `instructions.md` → スキルの指示）も添えます。どのフェーズも回の始めに `context` を呼ぶので、優先順をスキルごとに書かずにここで届けます。
 
 `build-NN` では `overview` / `decisions` / `constraints` を候補に出しません。そのビルドに効く節は、全文を読んで設計した architect が `issue.md` の「参照する設計ドキュメント」で指すためです。`conventions` は、AGENTS.md や CLAUDE.md 以外のファイルに登録されているときだけ候補に出します。自動では読み込まれないためです。`tasklist.md` の依存グラフから先行ビルドの `handoff.md` は辿ります（手で辿ると漏れるため）。
 
@@ -107,7 +107,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 |---|---|
 | `cycle new <slug> --profile <name>` | サイクルを作るとき（通常は `create-cycle` が呼ぶ） |
 | `cycle use <cycle>` | このチェックアウトの作業サイクルを記録するとき |
-| `cycle close <cycle>` | サイクルを `closed` にするとき（通常は `close-cycle` が呼ぶ） |
+| `cycle close <cycle>` | サイクルを `closed` にするとき（通常は `close-cycle` が呼ぶ）。ユーザーが決める事項に決定の無いものがあると止まる |
 | `cycle link <cycle> --external <url>` | サイクルの GitHub issue の参照を手で記録するとき |
 
 ## ビルド

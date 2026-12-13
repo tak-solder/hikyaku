@@ -6,6 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.2.1]
+
+### Changed
+
+- **close-cycle の G10 は、ユーザーが決める未決の事項があれば同意になる**: 決める人がユーザー（`who: user`）で決定の無い事項（いつ が `merge@close` のものを除く）が残っていると、G10 は decisions・constraints の変更があるときと同じく同意になり、express（`promotion_gate` が off）でも conductor のもとでも省かれない。directive の `args.userItems` に事項を1行ずつ並べ、G10 で事項ごとにユーザーの決定を記録する。これまでは express で G10 が手順から外れ、事項が決まらないままサイクルが閉じていた（[#162](https://github.com/tak-solder/hikyaku/issues/162)）
+  - 確認として承認したあとにユーザーが決める事項が記録されたら、承認を同意として取り直す
+  - `conductor asks` の `consentWhen`・`hikyaku config` のゲートの説明行も同じ条件にした
+- **`hikyaku context` の出力に、指示の優先順を添える**: リポジトリ全体の指示（AGENTS.md・CLAUDE.md など）→ `instructions.md` → スキルの指示の順で、上位と食い違えば上位に従う（JSON は `precedence`）。これまで優先順を書いていたのは planner の SKILL.md だけで、ほかのフェーズには届いていなかった。planner の SKILL.md の優先順はこの出力を指す形にした（[#51](https://github.com/tak-solder/hikyaku/issues/51)）
+- **conductor の監督は、リポジトリの指示が人に選ばせると定めている判断を、委任された問いでもユーザーに上げる**: Step 0 で `context` が返す instructions.md と AGENTS.md・CLAUDE.md を読み、「問いへの答え方」でその判断を答えずにユーザーに上げる（[#51](https://github.com/tak-solder/hikyaku/issues/51)）
+- **build-manager の scope は、依存し合わないビルドが同じ箇所を変えるとき、受け持ちを issue.md に書く**: 両方の issue.md の「やること」に、どちらが何を受け持つかと、その箇所の途中の形をテストで完全一致で確かめないことを書く。conductor でビルドを並列に走らせると、後に取り込むビルドで衝突しても解く子がいなかったため（[#163](https://github.com/tak-solder/hikyaku/issues/163) の一部）
+
+### Fixed
+
+- **`cycle close` は、ユーザーが決める事項に決定が無ければ closed にしない**: `--dry-run` も止まり、事項の一覧と `ledger decide` の案内を示す。次のサイクルへ持ち越すなら、そう決めたことをユーザーの決定として記録すれば通る。いつ が `merge@close` の事項は close の PR の前に確かめるので数えない。`--status abandoned` では止めない（[#162](https://github.com/tak-solder/hikyaku/issues/162)）
+
+### Migration
+
+- 進行中のサイクルで、ユーザーが決める事項に決定の無いものがあると、close-cycle の G10 が express でも現れ、`cycle close` が止まるようになった。事項をユーザーが決めて `hikyaku ledger decide close <ID> <cycle> --decision <decided|consented|rejected> --by user --input "<答え>"` で記録する。`hikyaku ledger list <cycle>` で残っている事項を確かめられる
+- 更新の前に起動していた conductor の監督は、`conductor asks` の説明が変わるだけで設定のダイジェストは変わらないので、起動し直さなくてよい
+
 ## [3.2.0]
 
 ### Added
