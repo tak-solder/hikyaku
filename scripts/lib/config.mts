@@ -38,6 +38,8 @@ import {
   checkConductorAsks,
   CONDUCTOR_PHASES,
   DEFAULT_CONDUCTOR,
+  MAX_PARALLEL_ENV,
+  MAX_PARALLEL_LIMIT,
   type ConductorConfig,
   type ConductorPhase,
 } from "./conductor.mts";
@@ -588,6 +590,7 @@ const CONDUCTOR_KEYS = [
   "review_timeout",
   "model",
   "models",
+  "max_parallel",
 ];
 
 /**
@@ -608,7 +611,7 @@ export function retiredConductorKeys(table: TomlTable): string[] {
  * [conductor] を読む。配列はキー単位のマージなので、サイクル設定に書くと
  * ルート設定の配列を置き換える（足し合わせない）
  */
-function readConductor(table: TomlTable | undefined): ConductorConfig {
+function readConductor(table: TomlTable | undefined, env: NodeJS.ProcessEnv = process.env): ConductorConfig {
   const where = "[conductor]";
   assertKnownKeys(table, CONDUCTOR_KEYS, where);
   const budget = readNumber(table, "budget_per_run", where) ?? DEFAULT_CONDUCTOR.budgetPerRun;
@@ -625,9 +628,36 @@ function readConductor(table: TomlTable | undefined): ConductorConfig {
     reviewTimeoutMinutes: readTimeout(table, where),
     model: readModel(table, "model", where),
     models: readConductorModels(readConductorModelsTable(table, where)),
+    ...readMaxParallel(table, where, env),
   };
   checkConductorAsks(conductor, where);
   return conductor;
+}
+
+/**
+ * 同時に走らせるビルドの子の数。環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が設定ファイルより優先する。
+ * 範囲外や整数でない値を黙って丸めると、設定したつもりの並列数で動かないので、どちらもエラーにする
+ */
+function readMaxParallel(
+  table: TomlTable | undefined,
+  where: string,
+  env: NodeJS.ProcessEnv,
+): Pick<ConductorConfig, "maxParallel" | "maxParallelSource"> {
+  const range = `1 以上 ${MAX_PARALLEL_LIMIT} 以下の整数`;
+  const raw = env[MAX_PARALLEL_ENV]?.trim();
+  if (raw !== undefined && raw !== "") {
+    const value = Number(raw);
+    if (!/^\d+$/.test(raw) || value < 1 || value > MAX_PARALLEL_LIMIT) {
+      throw new HikyakuError(`環境変数 ${MAX_PARALLEL_ENV} の値が不正です: ${raw}`, `${range}で指定してください（1 は逐次）。`);
+    }
+    return { maxParallel: value, maxParallelSource: "env" };
+  }
+  const value = readInteger(table, "max_parallel", where);
+  if (value === undefined) return { maxParallel: DEFAULT_CONDUCTOR.maxParallel, maxParallelSource: "default" };
+  if (value < 1 || value > MAX_PARALLEL_LIMIT) {
+    throw new HikyakuError(`${where}.max_parallel は${range}で指定してください（1 は逐次）`);
+  }
+  return { maxParallel: value, maxParallelSource: "config" };
 }
 
 /**

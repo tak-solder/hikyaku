@@ -12,7 +12,8 @@
  *   node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" <command>
  */
 
-import { flagBoolean, parseArgs } from "./lib/args.mts";
+import { existsSync, statSync } from "node:fs";
+import { flagBoolean, flagString, parseArgs } from "./lib/args.mts";
 import { EXIT_ERROR, EXIT_OK, EXIT_VALIDATION, HikyakuError, ValidationError } from "./lib/errors.mts";
 import { isJsonMode, setJsonMode } from "./lib/output.mts";
 import { pluginVersion } from "./lib/paths.mts";
@@ -38,6 +39,7 @@ import "./commands/naming.mts";
 import "./commands/start.mts";
 import "./commands/tokens.mts";
 import "./commands/conductor.mts";
+import "./commands/conductor-parallel.mts";
 import "./commands/reviewers.mts";
 import "./commands/pr-ready.mts";
 import "./commands/pr-body.mts";
@@ -52,6 +54,14 @@ import "./commands/gate.mts";
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   setJsonMode(flagBoolean(args, "json"));
+
+  // そのディレクトリで実行したものとして扱う。conductor の監督が、自分の作業ディレクトリを動かさずに
+  // ビルドの worktree を読むため（リポジトリ・ブランチ・サイクルはすべて作業ディレクトリから導く）
+  const cwd = flagString(args, "cwd");
+  if (cwd !== undefined) {
+    if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new HikyakuError(`--cwd のディレクトリがありません: ${cwd}`);
+    process.chdir(cwd);
+  }
 
   if (flagBoolean(args, "version")) {
     process.stdout.write(`${pluginVersion()}\n`);

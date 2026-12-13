@@ -1,9 +1,9 @@
 /** conductor asks / launch / parse — 監督が子セッションを動かすための組み立てと解析 */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { flagBoolean, flagList, flagString, type ParsedArgs } from "../lib/args.mts";
 import {
   ANSWER_ENV,
@@ -36,10 +36,12 @@ import {
   type ResolvedAsk,
 } from "../lib/conductor.mts";
 import { branchName } from "../lib/branch.mts";
+import { mainWorktreeRoot } from "../lib/git.mts";
 import { fetchPrGraphql, fetchPrViewRest, isGraphqlUnavailable, parsePrView, PR_VIEW_FIELDS, run } from "../lib/github.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit, table } from "../lib/output.mts";
 import { writeProtocol } from "../lib/headless.mts";
+import { describeParallelSource } from "../lib/parallel.mts";
 import { pluginRoot } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
 import type { Directive } from "../lib/steps/directive.mts";
@@ -99,6 +101,9 @@ register({
     "JSON の queueing には問いを積む方針（ユーザーに上げる問いは記録に積み、依存しないビルドを先に進める）が入ります。",
     "JSON の deferredConsent（{ requested, effective, reason }）は、事後同意（[consent] deferred）を選んだか・有効か・その理由です。",
     "有効なら、上限を超える受け入れは最後のビルドの同意ゲートで一覧にしてユーザーに尋ねます。",
+    "JSON の parallel（{ maxParallel, source }）は、同時に走らせるビルドの子の数と、その出どころ（default | config | env）です。",
+    "環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が [conductor] max_parallel より優先します。2 なら、ビルドはそれぞれの worktree で",
+    "走らせます（hikyaku conductor slots / worktree）。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const { config, context } = openCycle(args, operands[0]);
@@ -124,7 +129,8 @@ register({
       : judged.effective
         ? "有効（上限を超える受け入れは、最後のビルドの同意ゲートで一覧にしてユーザーに尋ねる）"
         : `無効（${judged.reason}）`;
-    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, models, review, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
+    const parallel = { maxParallel: config.conductor.maxParallel, source: config.conductor.maxParallelSource };
+    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, models, review, parallel, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
       // profile で出ない問いでも、回によって同意になるゲートは条件を添える（その回は出てユーザーに上がる）
       const ids = (filter: (ask: ResolvedAsk) => boolean): string =>
         asks
@@ -144,6 +150,7 @@ register({
         `事後同意: ${deferredLine}`,
         `子に許可するツール: ${allowedTools.join(" ")}`,
         `子のモデル: ${CONDUCTOR_PHASES.map((phase) => `${phase}=${models[phase] ?? "既定"}`).join(" / ")}`,
+        `ビルドの並列数: ${parallel.maxParallel}（${describeParallelSource(config)}）${parallel.maxParallel > 1 ? "。ビルドはそれぞれの worktree で走らせる" : "。逐次"}`,
         `フェーズの PR のレビュアー: ${review.phaseReviewers.length === 0 ? "なし" : review.phaseReviewers.join(", ")}（待つ上限 ${review.timeoutMinutes} 分、承認${review.requireApproval ? "必須" : "不問"}）`,
         `最後の PR のレビュアー: ${review.finalReviewers.length === 0 || review.skipped.includes("conductor") ? "なし" : review.finalReviewers.join(", ")}`,
         `設定のダイジェスト: ${digest}`,
@@ -236,11 +243,15 @@ register({
     "--model も入ります。どちらも無ければ Claude Code の既定のモデルで動きます。",
     "--out を省くと、一時ディレクトリに session-id 入りの名前で書きます。",
     "",
+    "作業ディレクトリがビルドの worktree（並列実行。--cwd <worktree> で組み立てる）なら、command は",
+    "( cd <worktree> && … ) のサブシェルで子を起動します。監督の Bash の作業ディレクトリは動きません。",
+    "JSON の worktree にそのパスが入ります（メインの作業ツリーなら null）。",
+    "",
     "--expect-digest には、監督が起動時にユーザーと合意したときの conductor asks の digest を",
     "渡します。設定が変わっていればエラーで止まります。子は .hikyaku.config を書き換えられる",
     "ので、書き換えた権限や振り分けが次の起動で黙って効くのを防ぐためです。",
   ].join("\n"),
-  run: ({ args, operands }) => {
+  run: async ({ args, operands }) => {
     const phase = requireConductorPhase(operands[0]);
     const { config, context } = openCycle(args, operands[1]);
     requireDigest(args, config);
@@ -409,7 +420,13 @@ register({
     // 子ではバックグラウンドの実行を無効にする。非対話の子はターンを終えると完了の通知を待てず、
     // サブエージェント（doc-reviewer・test-spec）やレビューの結果を受け取れずに止まるため
     const envPrefix = [["HIKYAKU_CONDUCTOR_CHILD", "1"], ...CHILD_ENV, ...answerEnv].map(([key, value]) => `${key}=${shellQuote(value as string)}`).join(" ");
-    const command = `${envPrefix} ${argv.map(shellQuote).join(" ")} < /dev/null > ${shellQuote(out)}`;
+    // ビルドの worktree（並列実行）で組み立てたなら、子をその worktree で起動する。サブシェルで cd するのは、
+    // 監督の Bash の作業ディレクトリを動かさないため（取り込みの git はメインの作業ツリーで行う）
+    const worktree = await linkedWorktreeRoot(config.repoRoot);
+    const child = `${envPrefix} ${argv.map(shellQuote).join(" ")}`;
+    const command = worktree === undefined
+      ? `${child} < /dev/null > ${shellQuote(out)}`
+      : `(cd ${shellQuote(worktree)} && ${child}) < /dev/null > ${shellQuote(out)}`;
 
     emit(
       {
@@ -426,12 +443,14 @@ register({
         model: model ?? null,
         allowedTools,
         argv,
+        worktree: worktree ?? null,
         command,
       },
       () =>
         [
           `${resume === undefined ? "起動" : "再開"}: ${prompt}`,
           `session-id: ${sessionId}`,
+          ...(worktree === undefined ? [] : [`worktree: ${worktree}`]),
           `結果: ${out}`,
           "",
           command,
@@ -998,12 +1017,23 @@ register({
   },
 });
 
+/**
+ * 作業ディレクトリが、メインでない worktree（並列実行のビルド）ならそのルート。メインの作業ツリーなら undefined。
+ * 監督は worktree のビルドの launch を --cwd <worktree> で組み立てる
+ */
+async function linkedWorktreeRoot(root: string): Promise<string | undefined> {
+  const main = await mainWorktreeRoot(root);
+  if (main === undefined) return undefined;
+  return realpathSync(main) === realpathSync(root) ? undefined : root;
+}
+
 function allowedToolsOf(config: ResolvedConfig): string[] {
   return [...defaultAllowedTools(pluginRoot()), ...config.conductor.allowedTools];
 }
 
 function digestOf(config: ResolvedConfig): string {
-  const files = config.sources.map((path) => `${path}\n${readFileSync(path, "utf8")}`);
+  // パスはリポジトリからの相対にする。並列実行のビルドは worktree で読むので、絶対パスでは同じ設定でも値が変わる
+  const files = config.sources.map((path) => `${relative(config.repoRoot, path).split("\\").join("/")}\n${readFileSync(path, "utf8")}`);
   return settingsDigest(config.profile, config, config.conductor, files);
 }
 

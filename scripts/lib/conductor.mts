@@ -174,7 +174,23 @@ export interface ConductorConfig {
   model: string | undefined;
   /** フェーズごとのモデル。model より優先する */
   models: Partial<Record<ConductorPhase, string>>;
+  /** 同時に走らせるビルドの子の数（1 は逐次）。上限は MAX_PARALLEL_LIMIT */
+  maxParallel: number;
+  /** maxParallel がどこから来たか。env は環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL */
+  maxParallelSource: "default" | "config" | "env";
 }
+
+/**
+ * 同時に走らせるビルドの子の上限。監督は子の結果を1件ずつ読んで判断するので、並べるほど
+ * 監督のセッションのコンテキストと、ユーザーに上げる問いの待ちが増える
+ */
+export const MAX_PARALLEL_LIMIT = 2;
+
+/**
+ * [conductor] max_parallel を上書きする環境変数。クラウドのセッションのように、マシンの資源や
+ * 利用上限がリポジトリの設定と合わない場所で、設定ファイルを変えずに並列数を決めるため
+ */
+export const MAX_PARALLEL_ENV = "HIKYAKU_CONDUCTOR_MAX_PARALLEL";
 
 export const DEFAULT_CONDUCTOR: ConductorConfig = {
   escalate: [],
@@ -186,6 +202,8 @@ export const DEFAULT_CONDUCTOR: ConductorConfig = {
   reviewTimeoutMinutes: 15,
   model: undefined,
   models: {},
+  maxParallel: 1,
+  maxParallelSource: "default",
 };
 
 /** そのフェーズの子に渡すモデル。undefined なら --model を渡さない */

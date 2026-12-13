@@ -36,7 +36,9 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
 - **子の自由文から問いを推測しない。** 判断の起点は常に `conductor parse` の結果
 - **子の手順の位置は `conductor parse` の `step` で読む。** 子が最後に進めた作業単位の次の1手
   （`step next` と同じ判定）が入る。progress.jsonl を自分で読んで位置を判断しない
-- **逐次実行。** `next` が複数のビルドを返しても1件ずつ進める
+- **ビルドの並列数は `conductor asks` の `parallel` に従う。** 1 なら `next` が複数のビルドを返しても1件ずつ進める。
+  2 なら「並列実行」の節に従い、ビルドをそれぞれの worktree で走らせる。何を今起動するかは `conductor slots` が
+  決め、監督は選ばない。architect・close-cycle は常に1つずつ
 - **走りきる。** ユーザーに上げる問いは、その場で尋ねずに子に記録させ（`--escalate`）、それに依存しない
   ビルドを先に進める。待っている問いは、着手できるビルドが無くなったときにまとめて尋ねる。待ちは
   `conductor waiting` が記録から導く（保存しない）。障害（error）・2回目の violation・stepProblems・
@@ -92,6 +94,7 @@ planning/user-stories.md を承認済みの要件として扱います。
 監督が判断する問い: {asks の出力}
 ユーザーに上げる問い: {asks の出力（同意ゲートを含む）}、回によって同意になるゲート（consentWhen）、およびスコープを広げる回答が要る問い
 子のモデル: {asks の出力の models。null は「既定」と書く}
+ビルドの並列数: {asks の出力の parallel。2 なら「ビルドはそれぞれの worktree（.claude/worktrees/）で走らせる」と添える}
 フェーズの PR のレビュアーと、待つ上限: {asks の出力の review}
 最後の PR のレビュアー: {asks の出力の review.finalReviewers}
 問いの扱い: {asks の出力の queueing}
@@ -115,7 +118,7 @@ PR を作って止まります。
 |---|---|
 | `architecting` | Step 2 → Step 3（`architect`） |
 | `building` かつ `returned` あり | 差し戻されたビルドのブランチのまま Step 3（`architect {cycle} build-NN`） |
-| `building` | 下記で着手するビルドを決めて Step 2 → Step 3（`builder {cycle} {NN}`） |
+| `building` | 並列数が 2 なら「並列実行」へ。1 なら下記で着手するビルドを決めて Step 2 → Step 3（`builder {cycle} {NN}`） |
 | `completed` | `conductor waiting` に `close` の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2 → Step 3（`close-cycle`） |
 | `closed` | Step 5 へ |
 
@@ -166,7 +169,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle
   [--resume {sessionId}] --message {回答ファイル} --from user --closes {ID,...} --expect-digest {digest} --json
 ```
 
-  - 1件ずつ再開し、結果を Step 3 の解析から処理する（逐次実行は保つ）。`--closes` に渡せるのは、作業ツリーの
+  - 1件ずつ再開し、結果を Step 3 の解析から処理する（並列数が 2 のビルドの再開は「待っている問いを尋ねる（並列実行）」）。`--closes` に渡せるのは、作業ツリーの
     記録にある未決の待ちの事項と、再開する子の同意ゲートの項目だけ（取り込み前のブランチで再開すると拒まれる）
   - `deferred-consent` の待ちは、`--closes` に待ちの ID と同意の項目の ID をすべて渡す。回答ファイルには項目ごとの
     ユーザーの決定を、ID を添えて書く（子が項目ごとに `ledger decide --by user` で記録する）
@@ -393,6 +396,76 @@ git ls-remote --heads origin {フェーズのブランチ}
 再開するなら、**同じ session-id で** `--resume` と `--notice` を付け、「中断したところから続けてください」とだけ伝える。
 子は止まる直前の文脈を持っているので、新しい session で起動し直すより確実に続きから進む。
 `--resume` 自体が失敗したときだけ、新しい session で起動し直す（子は `step next` で progress.jsonl から続きを導く）。
+
+### 並列実行（ビルドの並列数が 2 のとき）
+
+`building` の間は、Step 1〜3 のビルドの扱いをこの節で読み替える（architect・close-cycle・Step 4 は従来どおり）。
+各ビルドの子はそのビルドの worktree で走る。**監督の Bash の作業ディレクトリは、メインの作業ツリー
+（conductor ブランチ）から動かさない。** 取り込みの git をメインの作業ツリーで行うため。
+
+- worktree の中を読む Hikyaku CLI には `--cwd {path}` を付ける（`conductor launch` / `parse`・`cycle status`・
+  `branch verify`・`ledger consent-list` など、子の成果物と記録を読むもの）
+- worktree の中の git は `git -C {path} …`、テストはサブシェル `(cd {path} && {テストのコマンド})` で実行する
+- 子の成果物は `{path}` の下で読む。`launch` の `command` は、自分でサブシェルで worktree に入る
+
+#### 起動するビルドを決める
+
+Step 2 の前半どおり conductor ブランチを用意し、メインの作業ツリーをその上に置いて最新にしてから実行する。
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor slots {cycle} --json
+```
+
+- `stale`（取り込んだあとに外し損ねた worktree）があれば、`conductor worktree remove {build} {cycle}` で外す
+- `inFlight` のうち、この会話で子が走っていないもの（監督が落ちて起動し直したとき）は、その worktree で
+  新しい session で起動する（下の launch。`worktree add` は要らない）。子は `step next` で続きから進む
+- `launch` のビルドごとに worktree を用意して起動する
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor worktree add {build} {cycle} --json
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" branch verify build-NN {cycle} --cwd {path} --json
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch builder {cycle} {build} --cwd {path} \
+  --expect-digest {digest} --json
+```
+
+  `branch verify` は `ok: true` と、`prBase` が conductor ブランチであることを確かめる。返った `command` を
+  Bash の `run_in_background` で実行する（Step 3 と同じ）
+- `idle` が true なら、`waitingItems` があれば下の「待っている問いを尋ねる（並列実行）」へ。無ければ、
+  `tasklist read {cycle}` で全ビルドが完了なら Step 4、それ以外は slots の出力（`held`）を示してユーザーに上げる
+- それ以外は、走っている子の完了の通知を待つ（ポーリングしない）
+
+#### 子の結果を処理する
+
+完了の通知が来た子ごとに、Step 3 の解析と分岐を行う。処理は1件ずつで、その間に届いた通知はあとで処理する。
+次を読み替え、処理を終えたら「起動するビルドを決める」へ戻る。
+
+- **gate**: 再開の `launch` にも `--cwd {path}` を付ける
+- **done**: 検証の義務のテストは worktree で再実行する。取り込みは Step 3 の手順をメインの作業ツリーで行い、
+  次を足す
+  - `git merge` の前に `git merge-base --is-ancestor {conductor} {headSha}` を確かめる。偽なら（そのビルドを
+    切ったあとに、ほかのビルドを取り込んだ）、マージしたあと push の前に conductor ブランチでテストを再実行する。
+    並べたビルド同士の組み合わせは、どちらの PR の CI も確かめていない。失敗したら push せずにユーザーに上げる
+  - `git branch -d` の前に `conductor worktree remove {build} {cycle}` で worktree を外す（checkout された
+    ブランチは消せない）
+- **blocked**
+  - `waiting`: `conductor worktree remove {build} {cycle}` で外して枠を空ける（ブランチと記録は push 済み）。
+    外せなければユーザーに上げる
+  - `returned`: 同じ worktree で `conductor launch architect {cycle} build-NN --cwd {path}` を起動する。
+    再設計の間、`slots` は新しいビルドを起動しない
+  - `handover`: 同じ worktree で、新しい session で起動し直す
+- 障害・2回目の violation・stepProblems・`check-pr` の不合格をその場で尋ねている間も、ほかの子は走り続ける。
+  答えを受け取ったら、届いていた通知を順に処理する
+
+#### 待っている問いを尋ねる（並列実行）
+
+`idle` のときにだけ尋ねる。走っている子がいる間に `AskUserQuestion` で止まると、その子の完了を処理できない。
+尋ね方は「待っている問いを尋ねる」と同じ。答えを受け取ったら、ビルドの再開は次のように読み替える
+（architect・close の待ちは従来どおり）。
+
+- 答えを渡すビルドを `conductor slots {cycle} --answered {build,...} --json` に渡し、`launch` に返ったビルドだけを
+  再開する（並列数と事後同意の制限は再開にも効く）。残りの答えは会話に控え、次に `launch` に返ったときに渡す
+- 再開するビルドごとに `conductor worktree add`（残っているブランチから作り直す）を実行し、`git -C {path} merge {conductor}`
+  と push で conductor ブランチを取り込んでから、`--cwd {path}` を付けた `--from user --closes …` の launch で起動する
 
 ### Step 4: デフォルトブランチへの PR を作って止まる
 
