@@ -78,6 +78,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next close {cycle}
   再現できるので、`collect` を報告し直す必要はない
 - 報告したら、成果物（永続ドキュメント・rule・スキルの変更）とサイクルのディレクトリ直下の
   `cycles/{cycle}/progress.jsonl` をコミット & push する。pr の指示にコミットの時機の定めがあれば、そちらに従う
+- publish（PR の作成と公開）の記録はコミットしないローカルの記録に入る。publish では何もコミット・push しない
 - 迷ったら `step next` を呼び直す。同じ状態なら同じ1手が返る
 
 ### 完了の案内

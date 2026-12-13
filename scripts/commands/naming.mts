@@ -10,7 +10,7 @@ import { requirePhase, resolvePrBase, scopeFor, verifyBranch } from "../lib/stac
 
 /** デフォルトブランチ（PR のマージ先の基準）を決められないときの案内 */
 const BASE_UNRESOLVED =
-  "デフォルトブランチを決められないので、PR のマージ先（prBase）が分かりません。[branch] base_branch を設定するか、" +
+  "デフォルトブランチを決められないので、PR のマージ先（prBase）が分かりません。.hikyaku.config に base_branch を設定するか、" +
   "git remote set-head origin --auto で origin/HEAD を設定してください（origin に届けば自動で問い合わせます）";
 
 register({
@@ -134,9 +134,10 @@ register({
           : `現在のブランチは ${parsed.cycle ?? "-"} の ${parsed.phase} を指しています。`,
         "",
         "hikyaku の規則に従ったブランチで作業してください",
-        // patch は切る元が決まっている（統合ブランチかデフォルトブランチ）。いまの HEAD から切らない
+        // patch は切る元が決まっている（統合ブランチかデフォルトブランチ）。いまの HEAD から切らない。
+        // 切る元は origin/<base> になりうるので、上流が切る元にならないよう --no-track を付ける
         isPatchPhase(phase) && start.ref !== undefined
-          ? `git switch ${expected} || git switch -c ${expected} ${start.ref}`
+          ? `git switch ${expected} || git switch --no-track -c ${expected} ${start.ref}`
           : `git switch ${expected} || git switch -c ${expected}`,
       );
 

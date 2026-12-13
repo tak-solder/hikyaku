@@ -52,7 +52,15 @@ export const PLANNER_STEPS: SkillSteps = {
       reason: () => "企画フェーズの最後の振り返り",
     },
     // merge@plan の who=user の事項が決定なしで PR になるのを防ぐ（同意ゲートは置かない）
-    { id: "pr", kind: "run", title: "サイクルの issue と PR の作成", recordsPr: true, accepts: consentProblem("planner"), args: declarationArgs },
+    {
+      id: "pr",
+      kind: "run",
+      title: "サイクルの issue と完了の記録（PR は publish で作る）",
+      recordsPr: "optional",
+      prHint: "通常は添えない。PR はこのあとの publish で作る",
+      accepts: consentProblem("planner"),
+      args: declarationArgs,
+    },
     publicationStep("planner"),
   ],
 };

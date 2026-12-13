@@ -99,5 +99,6 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step restart {phase} {cycle} --
   （先にマージされると、危険が残る順序を保証できない）
 
 ### 完了済みビルドの扱い
-- 完了判定は `PR` 列が非空かどうかの一点
+- 完了判定は、builder の pr の `done`（`build-NN/progress.jsonl` の完了の記録）か `PR` 列のどちらかがあるか。
+  `tasklist read` の状態が「完了」のビルド。`PR` 列はサイクルの途中は空のままなので、列だけを見て未完了と判断しない
 - 完了済みビルドのスコープ・依存関係は変更しない（依存グラフの整合性が崩れるため）

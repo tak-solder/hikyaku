@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fillPrColumn, parseTasklist, recordedPr, renderTasklistFile, withRecordedPrs } from "../scripts/lib/tasklist.mts";
+import { fillPrColumn, parseTasklist, RECORDED_WITHOUT_PR, recordedPr, renderTasklistFile, withRecordedPrs } from "../scripts/lib/tasklist.mts";
 import type { ProgressEvent } from "../scripts/lib/progress.mts";
 import { build, cli, recordBuildPr, snapshot, succeeds, testEnvironment, workspace } from "./helpers.mts";
 
@@ -37,9 +37,11 @@ function tableRow(directory: string, id: number): string {
   return line;
 }
 
-test("recordedPr: builder の pr の done のうち --pr を添えた最後のものを、step restart の前も含めて読む", () => {
+test("recordedPr: builder の pr の done で完了とし、PR は記録か publish の最後のもの（step restart の前も含めて読む）", () => {
   assert.equal(recordedPr([]), undefined);
-  assert.equal(recordedPr([event({ pr: undefined })]), undefined, "--pr の無い done は完了にしない");
+  assert.equal(recordedPr([event({ pr: undefined })]), RECORDED_WITHOUT_PR, "PR を作る前の完了の記録も完了");
+  assert.equal(recordedPr([event({ step: "publish", pr: PR(3) })]), undefined, "pr の done が無ければ、publish の PR だけでは完了にしない");
+  assert.equal(recordedPr([event({ pr: undefined }), event({ step: "publish", pr: PR(3) })]), `[#3](${PR(3)})`, "このマシンの publish の PR を使う");
   assert.equal(recordedPr([event({ skill: "architect", pr: PR(1) })]), undefined, "builder の記録だけを読む");
   assert.equal(recordedPr([event({ result: "failed", pr: PR(1) })]), undefined);
   assert.equal(
@@ -82,7 +84,7 @@ test("CLI: tasklist done は --pr を拒み、完了の記録が無ければ書�
   assert.match(legacy.stderr, /--pr は廃止/);
   const missing = cli(directory, "tasklist", "done", "001", "--id", "1");
   assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /step report build-01 pr --result done --pr/);
+  assert.match(missing.stderr, /step report build-01 pr --result done で完了を記録/);
   assert.deepEqual(snapshot(directory), before);
 
   recordBuildPr(directory, 1, PR(42));
@@ -137,7 +139,7 @@ test("CLI: cycle close は完了の記録から PR 列をまとめて埋め、--
 
   const before = snapshot(directory);
   const dryRun = succeeds(directory, "cycle", "close", "001", "--dry-run");
-  assert.match(dryRun, /PR 列 {3}build-01, build-02 を完了の記録から埋めます/);
+  assert.match(dryRun, /PR 列 {3}build-01, build-02 を完了の記録を取り込んだ履歴から埋めます/);
   assert.deepEqual(snapshot(directory), before);
 
   const output = JSON.parse(succeeds(directory, "cycle", "close", "001", "--json"));

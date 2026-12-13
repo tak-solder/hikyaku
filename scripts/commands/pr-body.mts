@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { flagBoolean } from "../lib/args.mts";
+import { flagBoolean, type ParsedArgs } from "../lib/args.mts";
 import { isPatchPhase } from "../lib/branch.mts";
 import { AGREEMENT_FILE, collectDiffFacts, renderFactsPr } from "../lib/diff-facts.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
@@ -17,6 +17,10 @@ import { resolvePrBase, scopeFor } from "../lib/stack.mts";
 import { buildDirName, normalizeBuildId } from "../lib/tasklist.mts";
 import { prSection } from "./ledger.mts";
 
+/** PR の本文のうち、hikyaku が作る事実の節の目印。pr update-body --facts がこの間を差し替える */
+export const FACTS_BEGIN = "<!-- hikyaku:facts -->";
+export const FACTS_END = "<!-- /hikyaku:facts -->";
+
 register({
   name: "pr body",
   summary: "PR 本文に貼る事実の節（差分の事実・宣言の変更・未決事項・issue への参照）をまとめて出す",
@@ -24,7 +28,7 @@ register({
   options: ["no-fetch"],
   maxOperands: 2,
   details: [
-    "各フェーズの PR を作る手順（planner・architect・builder・close-cycle の pr、patch の publish）が、本文にそのまま貼る",
+    "各フェーズの PR の本文を組み立てる手順（planner・architect・builder・close-cycle の pr、patch の publish）が、本文にそのまま貼る",
     "部分を1回で出します。中身は次のコマンドの出力と同じで、中身の無い節は出しません。",
     "",
     "  差分の事実       diff facts <build-NN> --format pr（ビルドだけ）",
@@ -33,39 +37,63 @@ register({
     "  issue への参照   external ref <phase>（本文の末尾。patch には付けない）",
     "",
     "**マージの前にユーザーが同意する項目に決定が足りなければ、本文を出さずに終了コード 2 で止まります。**",
-    "判定は PR を作るステップ（pr。patch は publish）が done を受け付けるかと同じで、直し方も同じ文面で返します。",
+    "判定は完了を記録するステップ（pr。patch は publish）が done を受け付けるかと同じで、直し方も同じ文面で返します。",
     "PR を作ってから決定の不足に気づかないよう、本文を作る前に確かめるためです。",
+    "",
+    `出力は目印（${FACTS_BEGIN} と ${FACTS_END}）で囲みます。PR を作ったあとにレビューの指摘で直したら、`,
+    "pr update-body <phase> [<cycle>] --pr <PR> --facts が、本文のうちこの目印の間だけを今の差分で作り直します。",
     "",
     "書き込みはしません。",
   ].join("\n"),
   run: async ({ args, operands }) => {
-    const { phase, skill, ctx } = open(args, operands[0], operands[1]);
-    const gate = skill.steps.find((step) => (step.id === "pr" || step.id === "publish") && step.accepts !== undefined);
-    if (gate === undefined) throw new HikyakuError(`${phase} には PR を作る手順がありません`);
-
-    const problem = gate.accepts?.(ctx);
-    if (problem !== undefined) {
-      emit({ phase, ok: false, problem }, () => problem);
+    const composed = await composePrBody(args, operands[0], operands[1]);
+    if (!composed.ok) {
+      emit({ phase: composed.phase, ok: false, problem: composed.problem }, () => composed.problem);
       throw new ValidationError(["マージの前にユーザーが同意する項目の決定が足りないので、本文を出しません"]);
     }
-
-    const sections: { name: string; markdown: string }[] = [];
-    if (/^build-\d+$/.test(phase)) sections.push({ name: "facts", markdown: await factsSection(args, phase, operands[1]) });
-    if (declarationArgs(ctx)["declarationChanged"] !== false) {
-      sections.push({ name: "premises", markdown: premisesPrSection(premisesReview(ctx.config)) });
-    }
-    if (ctx.cycle !== undefined) {
-      const ledger = readLedger(ctx.cycle.directory);
-      const section = prSection(ledger, cycleTimeline(ctx.config, ctx.cycle), phase, consentTargets(ledger, skill.skill, ctx), false);
-      sections.push({ name: "ledger", markdown: section.markdown });
-      // patch はサイクルの issue を参照しない（サイクルの PR の流れの外で作るため）
-      if (!isPatchPhase(phase)) sections.push({ name: "ref", markdown: cycleRefLine(ctx.config.external.target, ctx.cycle.record.external, phase) });
-    }
-    const filled = sections.filter((section) => section.markdown.trim() !== "");
-    const body = filled.map((section) => section.markdown.trim()).join("\n\n");
-    emit({ phase, ok: true, sections: filled, body }, () => body);
+    emit({ phase: composed.phase, ok: true, sections: composed.sections, body: composed.body }, () => composed.body);
   },
 });
+
+export type ComposedBody =
+  | { phase: string; ok: true; sections: { name: string; markdown: string }[]; body: string }
+  | { phase: string; ok: false; problem: string };
+
+/** 本文に貼る事実の節を、目印で囲んで組み立てる。同意の決定が足りなければ ok: false */
+export async function composePrBody(args: ParsedArgs, phaseOperand: string | undefined, cycleOperand: string | undefined): Promise<ComposedBody> {
+  const { phase, skill, ctx } = open(args, phaseOperand, cycleOperand);
+  const gate = skill.steps.find((step) => (step.id === "pr" || step.id === "publish") && step.accepts !== undefined);
+  if (gate === undefined) throw new HikyakuError(`${phase} には PR を作る手順がありません`);
+
+  const problem = gate.accepts?.(ctx);
+  if (problem !== undefined) return { phase, ok: false, problem };
+
+  const sections: { name: string; markdown: string }[] = [];
+  if (/^build-\d+$/.test(phase)) sections.push({ name: "facts", markdown: await factsSection(args, phase, cycleOperand) });
+  if (declarationArgs(ctx)["declarationChanged"] !== false) {
+    sections.push({ name: "premises", markdown: premisesPrSection(premisesReview(ctx.config)) });
+  }
+  if (ctx.cycle !== undefined) {
+    const ledger = readLedger(ctx.cycle.directory);
+    const section = prSection(ledger, cycleTimeline(ctx.config, ctx.cycle), phase, consentTargets(ledger, skill.skill, ctx), false);
+    sections.push({ name: "ledger", markdown: section.markdown });
+    // patch はサイクルの issue を参照しない（サイクルの PR の流れの外で作るため）
+    if (!isPatchPhase(phase)) sections.push({ name: "ref", markdown: cycleRefLine(ctx.config.external.target, ctx.cycle.record.external, phase) });
+  }
+  const filled = sections.filter((section) => section.markdown.trim() !== "");
+  const inner = filled.map((section) => section.markdown.trim()).join("\n\n");
+  // 中身が無くても目印は出す（あとで差し替えるとき、置き場所が分かるように）
+  const body = inner === "" ? `${FACTS_BEGIN}\n${FACTS_END}` : `${FACTS_BEGIN}\n${inner}\n${FACTS_END}`;
+  return { phase, ok: true, sections: filled, body };
+}
+
+/** 本文の目印の間を差し替える。目印が無ければ末尾に足す */
+export function replaceFacts(current: string, facts: string): string {
+  const begin = current.indexOf(FACTS_BEGIN);
+  const end = current.indexOf(FACTS_END, begin === -1 ? 0 : begin);
+  if (begin === -1 || end === -1) return `${current.trimEnd()}${current.trim() === "" ? "" : "\n\n"}${facts}\n`;
+  return `${current.slice(0, begin)}${facts}${current.slice(end + FACTS_END.length)}`;
+}
 
 async function factsSection(args: Parameters<typeof scopeFor>[0], phase: string, cycle: string | undefined): Promise<string> {
   const scope = scopeFor(args, phase as Parameters<typeof scopeFor>[1], cycle);

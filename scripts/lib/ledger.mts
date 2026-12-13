@@ -886,12 +886,19 @@ function phaseTiming(phase: string, item: OpenRecord, timeline: CycleTimeline): 
   if (phase === "architect" && later((unit) => unit.startsWith("build-"))) return "overdue";
   if (phase.startsWith("build-") && timeline.merged?.has(phase) === true) return "overdue";
   if (eventsAfter(phase, item.at, timeline).length > 0) return "due";
-  return timeline.current.get(phase) === null ? "overdue" : "pending";
+  // 進行中のフェーズ（step next の評価で現在地がある）は、そのフェーズの最初の手から来たとする。
+  // 記録の後の報告を待つと、前のフェーズが記録した事項が回の始めに示されない
+  const current = timeline.current.get(phase);
+  if (current === null) return "overdue";
+  return current === undefined ? "pending" : "due";
 }
 
 function closeTiming(at: string, timeline: CycleTimeline): Timing {
   if (!timeline.active) return "overdue";
-  return eventsAfter("close", at, timeline).some((event) => event.skill === "close-cycle") ? "due" : "pending";
+  if (eventsAfter("close", at, timeline).some((event) => event.skill === "close-cycle")) return "due";
+  // phase: と同じく、進行中の close（step next の評価で現在地がある）は最初の手（collect）から来たとする
+  const current = timeline.current.get("close");
+  return current === undefined || current === null ? "pending" : "due";
 }
 
 function gateTiming(gate: string, unit: string, at: string, timeline: CycleTimeline): Timing {

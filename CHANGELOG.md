@@ -6,6 +6,74 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.2.0]
+
+### Added
+
+- **conductor の子を、常に作業単位ごとの git worktree で動かすようにした**: architect・ビルド・close の子は、メインの作業ツリーの `.claude/worktrees/hikyaku-<cycle>-<作業単位>` で動く。監督の作業ツリーは conductor ブランチに置いたまま、取り込みと次の着手判定に使う。並列数に関わらず手順を1本にするため（`skills/conductor/SKILL.md` の Step 1〜3 と Step 5 を書き直した）
+  - `conductor worktree <add|setup|remove> <architect|build-NN|close>` を足した。add は作業単位のブランチ（ローカル → origin → architect / build は conductor ブランチ、close はベースブランチから作る、の順）を worktree に checkout し、`.git/info/exclude` に `/.claude/worktrees/` を足す。remove はブランチを消さずに外し、未コミットの変更や未追跡のファイルがあれば止まる。監督は、取り込み・close の完了・答えを待つ blocked のあとで worktree を外す
+  - `[conductor] worktree_setup` を足した。add が worktree を作った直後に、その中で実行するコマンド（依存関係のインストールなど。新しい worktree には gitignore されたファイルが無いため）。失敗するか 30 分を超えたら worktree を残して止まり、`setup` でやり直す。add と setup は `--expect-digest` が要る
+  - `conductor launch` は、子の作業単位の worktree の中（`--cwd`）でしか組み立てず、`cd <worktree> && claude -p …` の形で子を起動するコマンドを返す（JSON の `worktree`）。`conductor asks` に `worktreeSetup` を足した
+  - `conductor parse` は、子の手順の記録が作業ディレクトリに無く別の worktree にあれば、`--cwd` を案内する
+  - init が生成する `.hikyaku.config` の雛形に、コメントアウトした `[conductor]` の節（`worktree_setup`・`max_parallel`）を足した。init の cleanup の手順（`skills/init/steps/cleanup.md`）は、AGENTS.md・README・CI の手順か、ロックファイル（`package-lock.json` → `npm ci` など）からインストールのコマンドの候補を決め、`worktree_setup` に入れるかをユーザーに尋ねる
+  - グローバルオプション `--cwd <path>` を足した。監督が自分の作業ディレクトリを動かさずに、worktree の中で CLI を実行するため。ファイルを指す引数（`--message`・`--out`・`--body-file`・`--transcript`、`conductor parse` の結果ファイル）は、移る前の場所から解決する
+- **conductor がビルドを並列に走らせられるようにした**: `[conductor] max_parallel`（1 以上の整数、既定 `1`、上限なし）を足した。2 以上にすると、監督は依存し合わないビルドの子をその数まで同時に走らせる。ARCHITECT と CLOSE は従来どおり1つずつ
+  - 環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL`（1 以上の整数）が `max_parallel` より優先する。クラウドのセッションなど、リポジトリの設定を変えずに並列数を決めるため。出どころは `conductor asks` の `parallel` に出る。並列数とその出どころは設定のダイジェストに入り、食い違いがこの環境変数の違いだけによるときは、そう示す
+  - `conductor slots` を足した。今起動するビルド（`launch`）と、走っているビルド（このサイクルのビルドのブランチを持つ worktree から導く `inFlight`）、取り込んだあとに残った worktree（`stale`）を返す。答えを待つビルドは選ばず（`--answered` で答えを受け取ったビルドを先に選ぶ）、差し戻しの再設計の間は新しく起動しない。origin にブランチがあるのに worktree の無いビルドは起動せず、理由を添えて `held` に返す。事後同意が有効なら、最後のビルドになりうるビルドをほかの子と並べない（並べるとどちらも最後のビルドにならず、同意ゲートが手順から消えるため）。conductor ブランチの上でしか実行できない
+  - `conductor check-pr` は、conductor ブランチと衝突している PR を不合格にする（GitHub の `mergeable`。計算中なら待つ）。並列のビルドを先に取り込むと、後のビルドの PR は衝突しうるため
+  - 監督は、ほかのビルドを先に取り込んだあとで取り込むビルドについて、マージ後 push の前に conductor ブランチでテストを再実行する。取り込みが衝突したとき・テストが落ちたときは、取り込まずにユーザーに上げる
+- **`hikyaku config validate` を足した**: リポジトリルートと、`cycles.md` にある各サイクルの `.hikyaku.config` を1つずつ読み、存在しないキー（綴りの近いキーがあれば「もしかして」で候補を添える）・型の誤りと範囲外の値・廃止キー・その設定ファイルには書けないキーを、設定ファイルごとにまとめて示す。ほかに問題が無ければ実際に読み込んで、キー同士の関係（`[context]` の `merge_ratio` < `estimate_ratio` など）も確かめる。読み取り専用で、問題があれば終了コード 2。閉じたサイクルの設定の知らないキーと v3 で廃止したキーだけは、読むだけの操作もそれらを読み飛ばすので警告にとどめる（[#147](https://github.com/tak-solder/hikyaku/issues/147)）
+- **PR を出したあとの修正を、本文の事実と記録に残すようにした**
+  - `pr body` の出力を目印（`<!-- hikyaku:facts -->` と `<!-- /hikyaku:facts -->`）で囲む。`pr update-body <phase> [<cycle>] --pr <PR> --facts` を足し、いまの PR の本文のうち目印の間だけを、いまの差分で作り直す（人が書いた部分は残す。目印の無い以前の PR では末尾に足す）。レビュー対応でテストを消したり期待値を緩めたりしても、差分の事実が PR を作ったときのまま残っていたため。GitHub の API で本文を変えるだけで、コミットも push もしない
+  - `step feedback <phase> [<cycle>] --summary <指摘と直したこと> [--source <URL>,...]` を足した。完了の記録（pr の done）のあとの修正を `progress.jsonl` に `pr-feedback` として記録し、`step status` に並べる。手順の現在地は変えない
+  - builder の `references/pr-feedback.md` と patch の「PR レビュー指摘への対応」を、修正・ドキュメント・振り返りの追記・修正の記録（と同意の決定）を1つのコミットにして修正ごとに1回だけ push し、そのあと `pr update-body --facts` で本文の事実の節を作り直す手順にした
+
+### Changed
+
+- **完了の記録を PR を作る前に書き、フェーズの終盤の push を1回にした**: planner・architect・builder・close-cycle の `pr` は、PR の本文の下書き（`.tmp/hikyaku-pr-<phase>.md`）を作って完了を記録（`--pr` は添えない）し、ここまでを1回だけ push するステップになった。PR はこのあとの `publish` で作り（`pr create`）、Ready にしてレビュアーを依頼する。`publish` の記録は、コミットしないローカルの記録 `progress.local.jsonl`（作業単位のディレクトリ。`.git/info/exclude` に入れる）に書くので、PR を作ったあとに記録だけのコミットと push は無い（PR の CI が記録のためだけに走らない）。例外は close-cycle の `publish` の後ろの「別の PR にするもの」（followups）で、その記録は close の PR にコミットして push する。`publish` の操作はどれも何度実行しても同じ結果になるので、別のマシンで再開したらやり直すだけ。patch は実装の前に PR を作るので `pr` は従来どおりで、最後の `publish` の記録だけをローカルにした
+  - 完了の記録は PR の URL を持たない。`cycle close` は、記録の行を取り込んだマージのメッセージ（`Merge pull request #N`・squash の件名の `(#N)`・conductor の取り込みの PR の URL）から PR を導き、読めなければ gh でコミットに紐づく PR を引いて、tasklist.md の PR 列を埋め、出力（JSON の `prs`）にもビルドごとの PR を並べる。導けなかったビルドは「（完了の記録）」になる。conductor のサイクルで最後の PR をマージコミットでマージしたときは、最後の PR ではなくフェーズの PR が並ぶ
+  - サイクルの途中の `tasklist read` などは、このマシンの `publish` に記録した PR があればそれを、無ければ「（完了の記録）」を表示する
+- **builder は予測ピークが上限を超えたとき、分割の検討の前にユーザーに確かめる**
+  - `split` ステップ（`skills/builder/steps/split.md`）は、上限を超えたことと見積もりの内訳を報告し、分割の検討に進むかを `AskUserQuestion` で尋ねる（ask: split-check）。進むなら従来どおり build-manager を呼び、分割せずに進めるなら `split` を `skipped` で報告して先へ進む（`split` を skippable にした）。conductor の子では監督が答え、安全側は「分割を検討する」だけ
+  - 尋ねる基準を、見積もりの上限（limit × estimate_ratio、既定 540k）から上限（`[context] limit`、既定 600k）にした。builder の段階では plan.md まで具体化しており、G8 と実装開始前の区切りが実測のコンテキストに誤差を足して `limit` と比べ直すので、バッファを重ねない。doc-reviewer の plan のレビューが分割の検討を推奨する基準も `limit` にした。architect のビルド分割（build-manager）の基準と `tokens estimate` の判定は変わらない
+  - 上限超えに一度合意したら、同じ予測ピークで尋ね直さない。`split` を見送ったときの予測ピーク、またはビルド分割の承認（G6。architect のものか、builder から呼んだ build-manager のもの）でユーザー自身が承認した予測ピーク（tasklist.md の値が `limit` を超えるとき）を、記録から「合意したピーク」として導く（`scripts/lib/peak-acceptance.mts`）。合意したピーク以下なら、G8 の差し戻しで plan をやり直しても `split` は返らず、区切りの推奨が「分割」でも directive に `合意済み` の行（JSON の `context.peakAccepted`）を添えて、分割の検討も確認もさせない。合意より大きく見積もり直したときだけ、合意した値を理由に添えて尋ね直す。G6 は、最後の承認が監督の答え（`ledger conductor-answer` の記録）なら数えない
+- **builder はセキュリティレビューの起動を尋ねる前に、コードレビューを起動する**: `skills/builder/steps/review.md` の手順を、code のレビュー（`review run code`）をバックグラウンドで起動 → `security_review = "recommended"` で判定基準に該当すれば `AskUserQuestion` で起動を確認（ask: security-review）→ 起動するなら security のレビューを並列に起動、の順にした。これまでは確認の答えを待ってから2つを起動していたため、答えるまでコードレビューも始まらなかった。conductor の子では従来どおり1つずつ前景で実行し、問いで止まるのは code のレビューを終えたあと
+- **設定のキー・型・値の範囲を `scripts/lib/config.mts` の1か所の宣言にまとめ、すべてのテーブルで知らないキーをエラーにした**: これまで未知のキーを検査していたのは `[review]`・`[conductor]`・`[app]`・`[boundaries]`・`[consent]` などの一部のテーブルだけで、トップレベル・`[branch]`・`[pr]`・`[session]`・`[external]`・`[diff]`・`[context]`・`[data_integrity]`・`[rules]`・`[areas]`・`[metrics]` のタイプミスは黙って無視されていた。読み込みはルートとサイクルの設定をそれぞれこの宣言で検査し、エラーにはどの設定ファイルかと近いキーの候補、`config validate` の案内を添える。閉じたサイクルの設定は、`cycle list`・`cycle status`・`validate` では知らないキーで止めずに読み飛ばす（そのサイクルを開く `config <cycle>` などは止まる）（[#147](https://github.com/tak-solder/hikyaku/issues/147)）
+- `conductor asks` / `launch` / `parse` の設定のダイジェストに含める設定ファイルのパスを、リポジトリからの相対パスにした。worktree で読んでも同じ設定なら同じ値になるようにするため。値が変わるので、更新の前に合意した監督のセッションは起動し直す
+- **close の PR の「Hikyaku への報告」を、そのまま issue に貼れるコードブロックにした**: `skills/close-cycle/steps/pr.md` は、報告を `- [ ] {報告内容}` の1件1行で、プロジェクトの固有名を含めずに一般化してコードブロックに並べ、貼り先と「詳しく伝えたい項目は詳しいフィードバックで別に起票する」案内を添える。あわせて Hikyaku の issue テンプレートを、貼るだけの「簡易フィードバック」（`.github/ISSUE_TEMPLATE/feedback-quick.yml`）と、1件ずつ詳しく書く「詳しいフィードバック」（`feedback.yml` から `feedback-detail.yml` に改名）の2種類にした
+- **architect の手順に、#156 で挙がった抜けを足した**:
+  - 移行の段階の例を「… → 旧形式の削除 → 移行用の処理の削除」まで伸ばし、移行のために足す処理（二重書き込み・変換・互換の分岐・フラグ）を消す段まで書くようにした（`design-delta.md`・templates.md）
+  - G3 で、どの案を選んでも同じになる判断を trade-off表の前に一覧で示す。分岐の無い判断は ADR に残らないため
+  - 既存データの移行が要る判断では、移行せずに既存データを消して作り直す案も options に入れる
+  - 設計の質問は画面の言葉で書き、内部の名前は括弧で添える。複数の問いは本文に番号で並べ、`AskUserQuestion` には1度に1問だけ載せる
+  - 差し戻しの再設計で、差し戻しの問いが挙げていない範囲にも同じ前提に依る判断が無いかを確かめる
+  - survey で、調査結果が述べる経路のファイルが Key Files に入っているかを見て、確かめた経路だけを codebase-survey.md に書く
+  （[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+
+### Fixed
+
+- **`conductor launch` のコマンドが、ドキュメントの案内どおりの許可（`Bash(claude -p:*)`）だけでは起動できなかったのを直した**: 子の環境変数をコマンドの前の `VAR=…` で渡していたこと、結果を一時ディレクトリへ `> <file>` でリダイレクトしていたことが、どちらも許可の確認にかかっていた（実際の `claude -p` で確かめた）。環境変数は子の `--settings` の `env` で渡し、結果はリダイレクトせずにバックグラウンドの実行の出力ファイルを `conductor parse` に渡す（`--out` を渡したときだけリダイレクトする）。`conductor parse` は、出力の前後に混ざった標準エラーの行を読み飛ばす
+- **差分の基準が古いローカルのブランチにならないようにした**: `scripts/lib/stack.mts` の `resolvableRef` は、ローカルのブランチが追跡参照（`origin/<branch>`）より遅れているだけなら追跡参照を返す。これまではローカルのブランチがあれば常にそれを使っていたため、fetch しても古いローカルの main を基準に merge-base を取り、`diff facts`・`review`・`pr body` などの差分に他の PR の変更が混ざった。ローカルにしか無いコミットがあるときは従来どおりローカルを使う。patch のブランチを切る案内（`branch verify` の出力・patch の SKILL.md）は `git switch --no-track -c` にし、切る元が `origin/<base>` になっても上流がベースブランチに設定されないようにした（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+- **前のフェーズが記録した `phase:<フェーズ>` と `when: close` の未決事項を、そのフェーズの最初の手から示す**: `scripts/lib/ledger.mts` の期限の判定は、現在地のあるフェーズ（進行中のフェーズ）の `phase:` の事項を「来た」とし、`when: close`（と `phase:close`）の事項は close の最初の手（collect）から「来た」とする。これまでは記録のあとにそのフェーズの報告が1つあるまで「まだ」のままで、planner が `phase:architect` で残した事項が architect の回の始めの notices に出なかった。`ledger list` と `cycle status` の表示も、そのフェーズの記録が1件でもあれば同じ判定になる（最初の手を報告する前は従来どおり「まだ」）（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+- **`pr create` が、PR を作ったあとに手順の下書き（`.tmp/hikyaku-pr-<phase>.md`）を消す**: コミットしない下書きが残り、次のビルドの `diff facts` に「追加・実装・未追跡」として並んでいた。conductor の子の worktree でも未追跡のファイルになり、取り込みのあとの `conductor worktree remove` が止まる。`.tmp/` のほかのファイルは消さない
+- `diff facts` は、承認のあとに plan.md・test-spec.md のチェックボックスの印（`[ ]` / `[x]`）だけを変えた変更を「合意の文書の書き換え」に並べない（implement の手順どおりに plan.md の実装ステップに印を付けると、毎回 PR の本文に出ていた）
+- planner の G1 で未決事項の答えを記録するコマンドに `--decision decided` を足した。`ledger decide` は `--decision` を必須にしているため、書かれていたとおりに打つと失敗していた（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+- **`tasklist add / update / done` の出力の文言を直した**: 書き込んだときの見出しを「追加しました」「更新しました」にし、`--dry-run` の出力に「いまの tasklist.md にこの1件だけを反映したもので、同じ回のほかの操作は反映されず、add の ID は書き込む順で決まる」と添えた。build-manager の `dry-run.md` にも、複数の操作の `--dry-run` が積み重ならないことを書いた。add を続けて dry-run すると同じ ID が出て、新しいビルド同士の依存は自分自身への依存として拒まれていた（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
+- conductor が取り込んだフェーズのブランチをリモートから消したあと、`git ls-remote --heads` で消えたことを確かめ、残っていればユーザーに上げるようにした。削除が何も消さずに終わることがあり、残ったブランチが次の `pr base` の候補に混ざっていた（[#142](https://github.com/tak-solder/hikyaku/issues/142)）
+- `step next` の報告の行で、`approved` / `rejected` とコマンドが空白なしで連結して表示されていたのを直した
+- PR のマージ先を決められないときの案内が、存在しないキー `[branch] base_branch` を設定するよう示していたのを、トップレベルの `base_branch` に直した（v3.2 からは書くと知らないキーとして止まるため）
+- builder の G8 の手順に、承認を報告したらコミット & push することを足した。agreement-review の `diff facts` が承認の記録のコミットを基準にするため、コミットしないと取り直しになっていた
+- build-manager の SKILL.md・scope のステップと doc-reviewer が「完了判定は PR 列が非空」と書いていたのを、完了の記録から導く v3 の判定に合わせた
+
+### Migration
+
+- conductor の子は worktree で動くようになったので、テストに依存関係のインストールが要るリポジトリでは `[conductor] worktree_setup`（`"npm ci"` など）を書いてコミットする。書かないと、子は依存関係の無い worktree でテストを実行することになる。初期化済みのリポジトリの `.hikyaku.config` には、雛形の `[conductor]` の節は足されないので、手で書く
+- `max_parallel` の既定は `1` で、従来どおり1件ずつ進む
+- 更新の前に起動していた conductor の監督は、設定のダイジェストの値が変わるので起動し直す。監督の作業ツリーに残ったフェーズのブランチは、worktree に checkout できるよう、先に conductor ブランチへ切り替えておく。architect と close は新しい監督が worktree を作って続きから進める。途中のビルドは、ブランチが origin にあると `conductor slots` が起動しない（`held`）ので、`hikyaku conductor worktree add build-NN <cycle> --expect-digest <digest>` で worktree を作ると、走っているビルドとして監督が続きから起動する
+- ルートか進行中のサイクルの `.hikyaku.config` に、Hikyaku が知らないキー（タイプミスや、どの版にも無いキー）があると、設定を読むコマンドが止まるようになった。`hikyaku config validate` で問題を確かめ、キーを直すか消す。閉じたサイクルの設定の知らないキーは直さなくてよい（型や範囲の誤りは、これまでどおり `cycle list` などを止める）
+- builder は、見積もり直した予測ピークが `[context] limit`（既定 600k）以下なら分割を尋ねなくなった。540k〜600k のビルドもそのまま進む。従来の基準で止めたいなら、`[context] limit` を下げる（architect の分割の基準も一緒に下がる）
+- フェーズの終盤の手順が変わった（完了の記録 → push 1回 → `publish` で PR を作成）。`pr` の `done` に `--pr` を添えた以前の記録もそのまま完了として読むので、進行中のサイクルに移行は要らない。旧版で PR を作ったあと `pr` を報告していない作業単位は、新しい `pr` で完了を記録すれば、`publish` の `pr create` が開いている PR をそのまま返す（作り直さない）
+
 ## [3.1.1]
 
 ### Changed

@@ -327,6 +327,13 @@ function renderRepoConfig(hikyakuRoot: string): string {
     '# estimate_ratio = "90%"',
     '# merge_ratio = "66.7%"  # 既定は 2/3',
     "",
+    "# /hikyaku:conductor の子は、作業単位ごとの git worktree で動きます。新しい worktree には",
+    "# gitignore されたファイル（node_modules・仮想環境など）が無いので、テストに依存関係の",
+    "# インストールが要るなら worktree_setup に書きます（worktree を作った直後に、その中で実行する）。",
+    "[conductor]",
+    '# worktree_setup = "npm ci"',
+    "# max_parallel = 1       # 同時に走らせるビルドの子の数（環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が優先）",
+    "",
   ].join("\n");
 }
 

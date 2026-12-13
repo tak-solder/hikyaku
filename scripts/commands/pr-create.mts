@@ -1,14 +1,16 @@
 /** pr create / pr update-body — フェーズの PR を REST で作る・本文を差し替える */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
 import { branchName, defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
-import { HikyakuError } from "../lib/errors.mts";
+import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { currentBranch } from "../lib/git.mts";
 import { ghRest, prRef } from "../lib/github.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { requirePhase, scopeFor } from "../lib/stack.mts";
+import { composePrBody, FACTS_BEGIN, FACTS_END, replaceFacts } from "./pr-body.mts";
 
 /** gh の失敗の stderr（gh api は API のエラーの本文を stderr に出す） */
 function errorText(error: unknown): string {
@@ -20,6 +22,22 @@ function readBody(path: string | undefined): string {
   if (path === undefined) throw new HikyakuError("--body-file に PR の本文のファイルを指定してください");
   if (!existsSync(path)) throw new HikyakuError(`--body-file のファイルがありません: ${path}`);
   return readFileSync(path, "utf8");
+}
+
+/**
+ * 各フェーズの手順が PR の本文を書かせる下書き（.tmp/hikyaku-pr-<phase>.md）を、PR を作ったあとに消す。
+ * コミットしない・gitignore もされないので、残ると次のビルドの diff facts に「追加・未追跡」として並び、
+ * conductor の子の worktree も未追跡のファイルで外せなくなる。手順の下書き以外のファイルは消さない
+ */
+function removeDraft(path: string | undefined, repoRoot: string): boolean {
+  if (path === undefined) return false;
+  const absolute = resolve(path);
+  const directory = dirname(absolute);
+  if (directory !== resolve(repoRoot, ".tmp") || !/^hikyaku-pr-.+\.md$/.test(basename(absolute)) || !existsSync(absolute)) return false;
+  rmSync(absolute);
+  // 空になった .tmp も残さない（ほかのファイルがあれば残す）
+  if (readdirSync(directory).length === 0) rmdirSync(directory);
+  return true;
 }
 
 register({
@@ -42,6 +60,10 @@ register({
     "--dry-run は、作る PR（タイトル・base・head）と、開いている PR があればそれを返し、作りません。",
     "--dry-run では --body-file を省けます（作る前に、開いている PR があるかだけを確かめるとき）。",
     "作成に失敗したら終了コード 1 で止まります。",
+    "",
+    "--body-file がリポジトリの .tmp/hikyaku-pr-<phase>.md（各フェーズの手順が書かせる下書き）なら、PR を作ったあと",
+    "（開いている PR を返したときも）そのファイルを消します（draftRemoved: true）。コミットしない下書きが残ると、",
+    "次のビルドの diff facts に並び、conductor の子の worktree を外せなくなるためです。PR を作れなかったときは残します。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
@@ -79,7 +101,8 @@ register({
     }
     const existing = (Array.isArray(open) ? open : []).find((pull) => pull?.head?.ref === head);
     if (existing !== undefined) {
-      const found = { pr: existing.number, url: existing.html_url, base, head, title: existing.title, draft: existing.draft === true, created: false, dryRun };
+      const draftRemoved = dryRun ? false : removeDraft(bodyFile, cwd);
+      const found = { pr: existing.number, url: existing.html_url, base, head, title: existing.title, draft: existing.draft === true, created: false, dryRun, draftRemoved };
       emit(found, () => `同じ向きの PR が開いています（作りません）: ${found.url}`);
       return;
     }
@@ -111,7 +134,8 @@ register({
     if (!Number.isInteger(created?.number) || typeof created?.html_url !== "string") {
       throw new HikyakuError("PR の作成の応答を読めません", "GitHub の PR の一覧で、作られたかを確かめてください。");
     }
-    const result = { pr: created.number, url: created.html_url, base, head, title, draft, created: true, dryRun };
+    const draftRemoved = removeDraft(bodyFile, cwd);
+    const result = { pr: created.number, url: created.html_url, base, head, title, draft, created: true, dryRun, draftRemoved };
     emit(result, () =>
       [`PR を作りました: ${result.url}`, ...(draft ? [] : ["このリポジトリは Draft に対応していないので、通常の PR で作りました"])].join("\n"),
     );
@@ -120,21 +144,34 @@ register({
 
 register({
   name: "pr update-body",
-  summary: "PR の本文をファイルの内容に差し替える",
-  usage: "hikyaku pr update-body --pr <number|url> --body-file <path> [--dry-run] [--json]",
-  options: ["pr", "body-file"],
-  maxOperands: 0,
+  summary: "PR の本文をファイルの内容に差し替える（--facts は事実の節だけを今の差分で作り直す）",
+  usage:
+    "hikyaku pr update-body --pr <number|url> --body-file <path> [--dry-run] [--json]\n" +
+    "       hikyaku pr update-body <phase> [<cycle>] --pr <number|url> --facts [--no-fetch] [--dry-run] [--json]",
+  options: ["pr", "body-file", "facts", "no-fetch"],
+  maxOperands: 2,
   writes: true,
   details: [
     "GitHub の REST（gh api）で書くので、gh の GraphQL が使えない環境でも動きます。",
-    "本文は丸ごと差し替えます（追記ではありません）。--dry-run は書き込みません。",
+    "--body-file は本文を丸ごと差し替えます（追記ではありません）。--dry-run は書き込みません。",
+    "",
+    `--facts は、いまの PR の本文のうち目印（${FACTS_BEGIN} と ${FACTS_END}）の間だけを、pr body <phase> の出力で`,
+    "作り直します。人が書いた部分には触れません。目印が無ければ（以前の版で作った PR）、末尾に足します。",
+    "PR を作ったあとにレビューの指摘で直したとき、差分の事実（テストの削除・アサーションの変更など）を本文に",
+    "反映するために使います。コミットも push もしません。--dry-run は差し替えた本文を出して書き込みません。",
+    "マージの前にユーザーが同意する項目に決定が足りなければ、pr body と同じく終了コード 2 で止まります。",
   ].join("\n"),
-  run: async ({ args }) => {
+  run: async ({ args, operands }) => {
     const pr = flagString(args, "pr");
     if (pr === undefined) throw new HikyakuError("--pr に PR の番号か URL を指定してください");
     const ref = prRef(pr);
-    const body = readBody(flagString(args, "body-file"));
     const dryRun = flagBoolean(args, "dry-run");
+    if (flagBoolean(args, "facts")) {
+      await updateFacts(args, operands, pr, ref, dryRun);
+      return;
+    }
+    if (operands.length > 0) throw new HikyakuError("フェーズを指定するのは --facts のときだけです");
+    const body = readBody(flagString(args, "body-file"));
     if (!dryRun) {
       try {
         await ghRest(process.cwd(), `repos/${ref.repo}/pulls/${ref.number}`, { method: "PATCH", fields: { body } });
@@ -147,3 +184,41 @@ register({
     );
   },
 });
+
+async function updateFacts(
+  args: Parameters<typeof flagBoolean>[0],
+  operands: string[],
+  pr: string,
+  ref: ReturnType<typeof prRef>,
+  dryRun: boolean,
+): Promise<void> {
+  if (operands[0] === undefined) throw new HikyakuError("--facts にはフェーズを指定してください（pr update-body <phase> [<cycle>] --pr <PR> --facts）");
+  const composed = await composePrBody(args, operands[0], operands[1]);
+  if (!composed.ok) {
+    emit({ pr: ref.number, ok: false, problem: composed.problem }, () => composed.problem);
+    throw new ValidationError(["マージの前にユーザーが同意する項目の決定が足りないので、本文を更新しません"]);
+  }
+  let current: string;
+  try {
+    const pull = await ghRest(process.cwd(), `repos/${ref.repo}/pulls/${ref.number}`);
+    current = typeof pull?.body === "string" ? pull.body : "";
+  } catch (error) {
+    throw new HikyakuError(`PR ${pr} の本文を読めませんでした`, errorText(error).trim());
+  }
+  const body = replaceFacts(current, composed.body);
+  const changed = body !== current;
+  if (!dryRun && changed) {
+    try {
+      await ghRest(process.cwd(), `repos/${ref.repo}/pulls/${ref.number}`, { method: "PATCH", fields: { body } });
+    } catch (error) {
+      throw new HikyakuError(`PR ${pr} の本文を更新できませんでした`, errorText(error).trim());
+    }
+  }
+  emit({ pr: ref.number, updated: !dryRun && changed, changed, dryRun, body }, () =>
+    !changed
+      ? `PR #${ref.number} の事実の節は、いまの差分と同じです（更新しません）`
+      : dryRun
+        ? `PR #${ref.number} の事実の節を差し替えます（--dry-run）\n\n${body}`
+        : `PR #${ref.number} の事実の節を、いまの差分で差し替えました`,
+  );
+}

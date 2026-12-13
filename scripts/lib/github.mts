@@ -62,7 +62,7 @@ const isString = (value: unknown): boolean => typeof value === "string" && value
 const isArray = (value: unknown): boolean => Array.isArray(value);
 
 /** check-pr が gh pr view --json に渡すフィールド */
-export const PR_VIEW_FIELDS = "number,state,isDraft,baseRefName,headRefName,headRefOid,statusCheckRollup,reviews";
+export const PR_VIEW_FIELDS = "number,state,isDraft,baseRefName,headRefName,headRefOid,statusCheckRollup,reviews,mergeable";
 
 /** gh pr view --json {PR_VIEW_FIELDS} の結果 */
 export function parsePrView(raw: unknown): PrView {
@@ -86,7 +86,20 @@ export function parsePrView(raw: unknown): PrView {
     statusCheckRollup: view["statusCheckRollup"],
     reviews: view["reviews"],
     reviewRequests: [],
+    ...mergeableOf(view["mergeable"]),
   };
+}
+
+/** gh pr view の mergeable（MERGEABLE / CONFLICTING / UNKNOWN）。無い・知らない値なら確かめない */
+function mergeableOf(raw: unknown): Pick<PrView, "mergeable"> {
+  return raw === "MERGEABLE" || raw === "CONFLICTING" || raw === "UNKNOWN" ? { mergeable: raw } : {};
+}
+
+/** REST の mergeable（true / false / null。null は計算中） */
+function restMergeableOf(raw: unknown): Pick<PrView, "mergeable"> {
+  if (raw === true) return { mergeable: "MERGEABLE" };
+  if (raw === false) return { mergeable: "CONFLICTING" };
+  return raw === null ? { mergeable: "UNKNOWN" } : {};
 }
 
 /** gh pr view --json number,baseRefName,author,latestReviews の結果（レビュアーのアサイン用） */
@@ -373,6 +386,7 @@ export async function fetchPrViewRest(cwd: string, pr: string, botReviewers: str
     reviews: reviews.map(({ author, state }) => ({ author, state })),
     reviewRequests: requested,
     reviewThreads: threads,
+    ...restMergeableOf(pull["mergeable"]),
     warnings,
     unverifiedRequests,
   };
