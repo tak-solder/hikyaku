@@ -243,7 +243,7 @@ function validateCycleUnsafeSplits(
 ): Problem[] {
   let cycleConfig;
   try {
-    cycleConfig = loadConfig({ root: hikyakuRoot, cycleDir: directory });
+    cycleConfig = loadConfig({ root: hikyakuRoot, cycleDir: directory, closedCycle: !active });
   } catch (error) {
     if (!(error instanceof HikyakuError)) throw error;
     return [{ scope: `${name}/.hikyaku.config`, message: error.message }];

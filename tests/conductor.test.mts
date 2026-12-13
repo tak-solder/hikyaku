@@ -498,7 +498,7 @@ architect = "opus"
 for (const [name, content, pattern] of [
   ["未知のフェーズ", '[conductor.models]\nplanner = "opus"\n', /指定できないキー/],
   ["空文字のモデル", '[conductor]\nmodel = ""\n', /空文字/],
-  ["テーブルでない models", '[conductor]\nmodels = "opus"\n', /models はテーブルで指定してください/],
+  ["テーブルでない models", '[conductor]\nmodels = "opus"\n', /models はテーブル（\[conductor\.models\]）で指定してください/],
 ] as const) {
   test(`CLI: [conductor] のモデル指定で${name}を拒否する`, (t) => {
     const directory = workspace(t, true);

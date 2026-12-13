@@ -383,8 +383,8 @@ export interface ResolvedConfig {
   /** 読み込んだ設定ファイルのパス（デバッグ用） */
   sources: string[];
   /**
-   * サイクル設定に残っている v3 で廃止したキーのエラー。読むだけの操作では無視し、
-   * v3 の作業に使うときに assertCurrentConfig で止める
+   * サイクル設定に残っている v3 で廃止したキーと、閉じたサイクルの設定の知らないキー（closedCycle）のエラー。
+   * 読むだけの操作では無視し、v3 の作業に使うときに assertCurrentConfig で止める
    */
   retired: HikyakuError[];
 }
@@ -493,6 +493,11 @@ export interface LoadOptions {
   cycleDir?: string | undefined;
   /** 設定ファイルや HIKYAKU_ROOT が無くてもエラーにしない（init / doctor 用） */
   allowMissingRoot?: boolean;
+  /**
+   * cycleDir が閉じたサイクル（closed / abandoned）のもの。前後の版の互換を壊さないよう、
+   * サイクル設定の知らないキーで止めずに取り除き、retired に記録する（読むだけの一覧で使う）
+   */
+  closedCycle?: boolean;
 }
 
 /**
@@ -513,82 +518,420 @@ function readTable(table: TomlTable, key: string): TomlTable | undefined {
   return value;
 }
 
-function readString(table: TomlTable | undefined, key: string, where: string): string | undefined {
-  const value = table?.[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") {
-    throw new HikyakuError(`${where}.${key} は文字列で指定してください（現在: ${typeof value}）`);
+/**
+ * 宣言に照らして検査済みのテーブルから値を引く。型は設定キーの宣言（configSchema）の検査が保証するので、
+ * 読み込み関数は型や範囲を確かめ直さない（確かめ直すと、許す値の正が2箇所になる）
+ */
+function get<T extends TomlValue>(table: TomlTable | undefined, key: string): T | undefined {
+  return table?.[key] as T | undefined;
+}
+
+// ---------------------------------------------------------------------------
+// 設定キーの宣言
+//
+// 書けるキー・型・値の範囲の唯一の正。loadConfig は読む前にルートとサイクルの設定をそれぞれ
+// これに照らして検査し（知らないキー・型の誤り・範囲外で止める）、読み込み関数は検査済みの値を
+// 変換するだけにする。hikyaku config validate も同じ宣言で、設定ファイル全体の問題をまとめて示す。
+//
+// ここに置かないもの: キー同士の関係（merge_ratio < estimate_ratio、[app] の3軸がそろっているか、
+// [[app.areas]] の name の重複、[conductor] の escalate と delegate の重なりなど）は読み込み関数に、
+// どちらの設定ファイルに書けるかは cycleOverrideErrors / cycleOnlyErrors に、廃止したキーは
+// retiredKeyErrors に置く。廃止したキーは移行先を案内するので、知らないキーとしては扱わない
+// ---------------------------------------------------------------------------
+
+interface ValueProblem {
+  /** キーの表記に続ける文言（「は正の整数で指定してください（現在: 0）」など） */
+  message: string;
+  hint?: string;
+}
+
+interface ValueSpec {
+  kind: "value";
+  check: (value: TomlValue) => ValueProblem | undefined;
+}
+
+interface TableSpec {
+  kind: "table";
+  keys: Record<string, KeySpec>;
+  /** 知らないキーのとき、使用できるキーの一覧に添える注記 */
+  unknownNote?: string;
+  /** テーブル以外の値で書かれたときの案内 */
+  tableHint?: string;
+}
+
+interface TableListSpec {
+  kind: "tables";
+  item: TableSpec;
+}
+
+type KeySpec = ValueSpec | TableSpec | TableListSpec;
+
+function valueSpec(check: ValueSpec["check"]): ValueSpec {
+  return { kind: "value", check };
+}
+
+function tableSpec(keys: Record<string, KeySpec>, options: { unknownNote?: string; tableHint?: string } = {}): TableSpec {
+  return { kind: "table", keys, ...options };
+}
+
+function typeName(value: TomlValue): string {
+  if (Array.isArray(value)) return "配列";
+  if (isTable(value)) return "テーブル";
+  return typeof value;
+}
+
+const STRING = valueSpec((value) =>
+  typeof value === "string" ? undefined : { message: `は文字列で指定してください（現在: ${typeName(value)}）` },
+);
+
+const BOOLEAN = valueSpec((value) => (typeof value === "boolean" ? undefined : { message: "は true / false で指定してください" }));
+
+function nonEmptyString(hint: string): ValueSpec {
+  return valueSpec((value) => {
+    if (typeof value !== "string") return STRING.check(value);
+    return value.trim() === "" ? { message: "に空文字は指定できません", hint } : undefined;
+  });
+}
+
+function integerAtLeast(min: number, range: string): ValueSpec {
+  return valueSpec((value) => {
+    if (typeof value !== "number" || !Number.isInteger(value)) return { message: "は整数で指定してください" };
+    return value < min ? { message: `${range}（現在: ${value}）` } : undefined;
+  });
+}
+
+function numberWhere(accepts: (value: number) => boolean, range: string): ValueSpec {
+  return valueSpec((value) => {
+    if (typeof value !== "number" || !Number.isFinite(value)) return { message: "は数値で指定してください" };
+    return accepts(value) ? undefined : { message: `${range}（現在: ${value}）` };
+  });
+}
+
+function oneOf(values: readonly string[]): ValueSpec {
+  return valueSpec((value) =>
+    typeof value === "string" && values.includes(value)
+      ? undefined
+      : {
+          message: `の値が不正です: ${typeof value === "string" ? value : JSON.stringify(value)}`,
+          hint: `使用できる値: ${values.join(" | ")}`,
+        },
+  );
+}
+
+function stringList(item?: (value: string) => ValueProblem | undefined): ValueSpec {
+  return valueSpec((value) => {
+    if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string")) {
+      return { message: "は文字列の配列で指定してください" };
+    }
+    for (const entry of value as string[]) {
+      const problem = item?.(entry);
+      if (problem !== undefined) return problem;
+    }
+    return undefined;
+  });
+}
+
+function listOf(values: readonly string[]): ValueSpec {
+  return stringList((value) =>
+    values.includes(value) ? undefined : { message: `に指定できない値があります: ${value}`, hint: `使用できる値: ${values.join(" | ")}` },
+  );
+}
+
+const PATTERNS = stringList((value) => (value.trim() === "" ? { message: "に空のパターンがあります" } : undefined));
+const PATHS = stringList((value) => (value.trim() === "" ? { message: "に空のパスがあります" } : undefined));
+
+/**
+ * レビュアーの指定。人（login）、チーム（org/team）、Copilot（@copilot）を並べる。
+ * 空白やカンマを含む値は gh に渡すときに別の値として解釈されるので拒否する
+ */
+const REVIEWERS = stringList((value) =>
+  value === "" || /[\s,]/.test(value)
+    ? {
+        message: `に指定できない値があります: ${JSON.stringify(value)}`,
+        hint: "人は login、チームは org/team、Copilot は @copilot で、1要素に1つずつ書いてください。",
+      }
+    : undefined,
+);
+
+const POSITIVE_INTEGER = integerAtLeast(1, "は正の整数で指定してください");
+
+const MODEL = nonEmptyString("Claude Code の既定に任せるなら、キーごと消してください。");
+
+const TOKEN_COUNT = valueSpec((value) =>
+  parseTokenCount(value) === undefined
+    ? {
+        message: `はトークン数で指定してください（現在: ${JSON.stringify(value)}）`,
+        hint: '正の整数（600000）か、k / m の単位を付けた文字列（"600k"）で書いてください。',
+      }
+    : undefined,
+);
+
+const RATIO = valueSpec((value) =>
+  parseRatio(value) === undefined
+    ? {
+        message: `は 0 より大きく 1 より小さい割合で指定してください（現在: ${JSON.stringify(value)}）`,
+        hint: '"90%" か 0.9 のように書いてください。',
+      }
+    : undefined,
+);
+
+/** Claude の effort。空文字はキーが無いのと同じ（既定に戻す） */
+const CLAUDE_EFFORT = valueSpec((value) => {
+  if (typeof value !== "string") return STRING.check(value);
+  return value.trim() === "" || CLAUDE_EFFORTS.includes(value.trim())
+    ? undefined
+    : { message: `の値が不正です: ${value}`, hint: `使用できる値: ${CLAUDE_EFFORTS.join(" | ")}` };
+});
+
+/**
+ * ルート設定の ask。知らないキーを捨てると「尋ねるはずのキーが尋ねられない」という、
+ * 起きてから気づけない壊れ方になる
+ */
+const ASK = valueSpec((value) => {
+  if (!Array.isArray(value)) {
+    return { message: "はキー名の配列で指定してください", hint: 'ask = ["base_branch", "external.target"] のように書きます。' };
   }
-  return value;
+  const unknown = value.find((item) => typeof item !== "string" || !(ASK_KEYS as string[]).includes(item));
+  return unknown === undefined
+    ? undefined
+    : { message: `に指定できないキーがあります: ${String(unknown)}`, hint: `使用できるキー: ${ASK_KEYS.join(" | ")}` };
+});
+
+/** [review.claude] / [review.codex]。Codex の effort はモデルによって使える値が変わるので検査しない */
+const REVIEW_MODEL_SPECS: Record<string, KeySpec> = Object.fromEntries(
+  REVIEW_PROVIDERS.map((provider) => [
+    provider,
+    tableSpec({ model: STRING, effort: provider === "claude" ? CLAUDE_EFFORT : STRING }),
+  ]),
+);
+
+const REVIEW_PROVIDER = oneOf(["auto", ...REVIEW_PROVIDERS]);
+const MAX_ROUNDS = integerAtLeast(0, "は 0 以上の整数で指定してください（0 は無制限）");
+
+const BRANCH_SPEC = tableSpec({
+  prefix: STRING,
+  separator: valueSpec((value) => {
+    if (typeof value !== "string") return STRING.check(value);
+    return value === "" ? { message: "に空文字は指定できません", hint: "空文字にするとブランチ名からサイクルとフェーズを解析できなくなります。" } : undefined;
+  }),
+});
+
+const APP_SPEC = tableSpec({
+  exposure: oneOf(EXPOSURES),
+  data: oneOf(DATA_WEIGHTS),
+  impact: oneOf(IMPACTS),
+  merge_gate: oneOf(["user"]),
+  areas: {
+    kind: "tables",
+    item: tableSpec({ name: STRING, paths: PATHS, exposure: oneOf(EXPOSURES), data: oneOf(DATA_WEIGHTS), impact: oneOf(IMPACTS) }),
+  },
+});
+
+const BOUNDARIES_SPEC = tableSpec({ external: PATHS, internal: PATHS });
+
+const CONSENT_SPEC = tableSpec({ deferred: BOOLEAN });
+
+let schema: TableSpec | undefined;
+
+/**
+ * .hikyaku.config に書けるキー（ルート・サイクルの両方。どちらに書けるかは別に検査する）。
+ * conductor.mts と互いに import しているので、モジュールの評価時ではなく初めて使うときに組み立てる
+ */
+function configSchema(): TableSpec {
+  schema ??= buildConfigSchema();
+  return schema;
 }
 
-function readBoolean(table: TomlTable | undefined, key: string, where: string): boolean | undefined {
-  const value = table?.[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "boolean") {
-    throw new HikyakuError(`${where}.${key} は true / false で指定してください`);
+function buildConfigSchema(): TableSpec {
+  return tableSpec({
+    hikyaku_root: STRING,
+    /** v1 の名前。hikyaku_root として読み替える */
+    doc_root: STRING,
+    profile: oneOf(PROFILE_NAMES),
+    base_branch: STRING,
+    ask: ASK,
+    codebase_survey_gate: BOOLEAN,
+    design_choice_gate: BOOLEAN,
+    architecture_gate: BOOLEAN,
+    plan_gate: BOOLEAN,
+    promotion_gate: BOOLEAN,
+    user_stories_review: BOOLEAN,
+    architecture_review: BOOLEAN,
+    tasklist_review: BOOLEAN,
+    plan_review: BOOLEAN,
+    test_spec_review: BOOLEAN,
+    code_review: BOOLEAN,
+    security_review: oneOf(["off", "recommended", "on"]),
+    retrospective: oneOf(["skip", "prompt", "auto"]),
+    validate: oneOf(["manual", "phase", "step"]),
+    branch: BRANCH_SPEC,
+    pr: tableSpec({ title: STRING, reviewers: REVIEWERS, reviewers_skip: listOf(REVIEWER_SKIP_TARGETS), auto_ready: BOOLEAN }),
+    session: tableSpec({ title: STRING }),
+    review: tableSpec({
+      provider: REVIEW_PROVIDER,
+      max_rounds: MAX_ROUNDS,
+      auto_fix: BOOLEAN,
+      timeout: numberWhere((value) => value > 0, "は 0 より大きい分数で指定してください"),
+      ...REVIEW_MODEL_SPECS,
+      code: tableSpec({ provider: REVIEW_PROVIDER, max_rounds: MAX_ROUNDS, auto_fix: BOOLEAN, ...REVIEW_MODEL_SPECS }),
+      security: tableSpec({ provider: REVIEW_PROVIDER, max_rounds: MAX_ROUNDS, auto_fix: BOOLEAN, triggers: STRING, ...REVIEW_MODEL_SPECS }),
+      // doc は1回だけのレビューで、回数の設定は持たない（指摘への対応は各フェーズの承認で決める）
+      doc: tableSpec({ provider: REVIEW_PROVIDER, ...REVIEW_MODEL_SPECS }, { unknownNote: "（ドキュメントのレビューは1回だけで、回数は設定できません）" }),
+    }),
+    external: tableSpec({ target: oneOf(EXTERNAL_TARGETS), github_repo: STRING }),
+    conductor: tableSpec({
+      escalate: stringList(),
+      delegate: stringList(),
+      allowed_tools: stringList(),
+      budget_per_run: numberWhere((value) => value >= 0, "は 0 以上で指定してください（0 は上限なし）"),
+      require_approval: BOOLEAN,
+      phase_reviewers: REVIEWERS,
+      review_timeout: numberWhere((value) => value >= 0, "は 0 以上で指定してください（0 は待たない）"),
+      model: MODEL,
+      // フェーズ名のタイプミスを捨てると、指定したつもりのモデルが効かないまま既定のモデルで動く
+      models: tableSpec(Object.fromEntries(CONDUCTOR_PHASES.map((phase) => [phase, MODEL])), {
+        tableHint: "全フェーズの既定は [conductor] の model に、フェーズごとの上書きは [conductor.models] の下に build = \"opus\" の形で書きます。",
+      }),
+    }),
+    data_integrity: tableSpec({ release_branches: PATTERNS, allow_unsafe_split: BOOLEAN }),
+    app: APP_SPEC,
+    boundaries: BOUNDARIES_SPEC,
+    consent: CONSENT_SPEC,
+    diff: tableSpec({
+      exclude: PATTERNS,
+      tests: PATTERNS,
+      test_declarations: PATTERNS,
+      skip_markers: PATTERNS,
+      assertion_markers: PATTERNS,
+    }),
+    context: tableSpec({ limit: TOKEN_COUNT, estimate_ratio: RATIO, merge_ratio: RATIO }),
+    rules: tableSpec({ hit_threshold: POSITIVE_INTEGER }),
+    areas: tableSpec({ dormant_days: POSITIVE_INTEGER }),
+    metrics: tableSpec({ window: POSITIVE_INTEGER }),
+  });
+}
+
+/** 宣言に照らした問題1件 */
+export interface SchemaProblem {
+  /** 問題のキーの位置。トップレベルからのキー名の並びで、テーブル配列の中は添字 */
+  path: (string | number)[];
+  /** unknown = 宣言に無いキー / invalid = 型の誤り・範囲外 */
+  kind: "unknown" | "invalid";
+  message: string;
+  hint: string | undefined;
+}
+
+/** テーブルを宣言に照らして、問題をすべて返す。知らないキーの下は辿らない */
+function schemaProblems(table: TomlTable, spec: TableSpec, where: string, path: (string | number)[]): SchemaProblem[] {
+  const problems: SchemaProblem[] = [];
+  for (const [key, value] of Object.entries(table)) {
+    const at = [...path, key];
+    const keySpec = spec.keys[key];
+    if (keySpec === undefined) {
+      problems.push({
+        path: at,
+        kind: "unknown",
+        message: `${where === "" ? "トップレベルに" : `${where} に`}指定できないキーです: ${key}`,
+        hint: unknownKeyHint(key, spec),
+      });
+      continue;
+    }
+    problems.push(...specProblems(value, keySpec, where, at));
   }
-  return value;
+  return problems;
 }
 
-function readInteger(table: TomlTable | undefined, key: string, where: string): number | undefined {
-  const value = table?.[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "number" || !Number.isInteger(value)) {
-    throw new HikyakuError(`${where}.${key} は整数で指定してください`);
+function specProblems(value: TomlValue, spec: KeySpec, where: string, at: (string | number)[]): SchemaProblem[] {
+  const key = String(at[at.length - 1]);
+  const label = where === "" ? key : `${where}.${key}`;
+  const tablePath = at.filter((part) => typeof part === "string").join(".");
+  const invalid = (message: string, hint?: string): SchemaProblem[] => [{ path: at, kind: "invalid", message, hint }];
+  if (spec.kind === "value") {
+    const problem = spec.check(value);
+    return problem === undefined ? [] : invalid(`${label} ${problem.message}`, problem.hint);
   }
-  return value;
-}
-
-function readPositiveInteger(table: TomlTable | undefined, key: string, where: string, fallback: number): number {
-  const value = readInteger(table, key, where);
-  if (value === undefined) return fallback;
-  if (value <= 0) throw new HikyakuError(`${where}.${key} は正の整数で指定してください（現在: ${value}）`);
-  return value;
-}
-
-function readRulesConfig(table: TomlTable | undefined): RulesConfig {
-  return { hitThreshold: readPositiveInteger(table, "hit_threshold", "[rules]", DEFAULT_RULES.hitThreshold) };
-}
-
-function readAreasConfig(table: TomlTable | undefined): AreasConfig {
-  return { dormantDays: readPositiveInteger(table, "dormant_days", "[areas]", DEFAULT_AREAS.dormantDays) };
-}
-
-function readMetricsConfig(table: TomlTable | undefined): MetricsConfig {
-  return { window: readPositiveInteger(table, "window", "[metrics]", DEFAULT_METRICS.window) };
-}
-
-function readNumber(table: TomlTable | undefined, key: string, where: string): number | undefined {
-  const value = table?.[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new HikyakuError(`${where}.${key} は数値で指定してください`);
+  if (spec.kind === "table") {
+    if (!isTable(value)) return invalid(`${label} はテーブル（[${tablePath}]）で指定してください`, spec.tableHint);
+    return schemaProblems(value, spec, `[${tablePath}]`, at);
   }
-  return value;
-}
-
-function readStringArray(table: TomlTable | undefined, key: string, where: string): string[] | undefined {
-  const value = table?.[key];
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
-    throw new HikyakuError(`${where}.${key} は文字列の配列で指定してください`);
+  if (!Array.isArray(value) || value.some((item) => !isTable(item))) {
+    return invalid(`${label} は [[${tablePath}]] のテーブル配列で書いてください`);
   }
-  return value as string[];
+  return value.flatMap((item, index) =>
+    schemaProblems(item as TomlTable, spec.item, `[[${tablePath}]] の ${index + 1} 件目`, [...at, index]),
+  );
 }
 
-/** [conductor] に書けるキー。タイプミスを黙って捨てると、設定したつもりの値が効かない */
-const CONDUCTOR_KEYS = [
-  "escalate",
-  "delegate",
-  "allowed_tools",
-  "budget_per_run",
-  "require_approval",
-  "phase_reviewers",
-  "review_timeout",
-  "model",
-  "models",
-];
+/** 知らないキーの案内。近い名前があれば候補を添える */
+function unknownKeyHint(key: string, spec: TableSpec): string {
+  const names = Object.keys(spec.keys);
+  const near = nearestKey(key, names);
+  return [
+    ...(near === undefined ? [] : [`もしかして: ${near}`]),
+    `使用できるキー: ${names.join(" | ")}${spec.unknownNote ?? ""}`,
+  ].join("\n");
+}
+
+/** 綴りの近いキー名。大文字小文字とハイフン・アンダースコアの違いは同じとみなす */
+export function nearestKey(key: string, names: string[]): string | undefined {
+  const normalize = (name: string): string => name.toLowerCase().replaceAll("-", "_");
+  const limit = key.length >= 6 ? 2 : 1;
+  let best: { name: string; distance: number } | undefined;
+  for (const name of names) {
+    const distance = editDistance(normalize(key), normalize(name));
+    if (distance <= limit && (best === undefined || distance < best.distance)) best = { name, distance };
+  }
+  return best?.name;
+}
+
+/** 編集距離（隣り合う2文字の入れ替えも1回と数える。titel → title） */
+function editDistance(a: string, b: string): number {
+  const rows = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  const at = (i: number, j: number): number => rows[i]?.[j] ?? 0;
+  for (let i = 1; i <= a.length; i += 1) {
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let distance = Math.min(at(i - 1, j) + 1, at(i, j - 1) + 1, at(i - 1, j - 1) + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) distance = Math.min(distance, at(i - 2, j - 2) + 1);
+      (rows[i] as number[])[j] = distance;
+    }
+  }
+  return at(a.length, b.length);
+}
+
+function problemError(problem: SchemaProblem, file?: string): HikyakuError {
+  return new HikyakuError(file === undefined ? problem.message : `${file}: ${problem.message}`, problem.hint);
+}
+
+/** 宣言の一部（[app] など）に照らして、最初の問題で止める。基準（merge-base）の設定を読むときにも使う */
+function assertSpec(table: TomlTable, spec: TableSpec, where: string, path: string[]): void {
+  const [first] = schemaProblems(table, spec, where, path);
+  if (first !== undefined) throw problemError(first);
+}
+
+/** 読み込みで止めたときに添える、設定ファイル全体を確かめる入口 */
+const VALIDATE_NOTE = "設定ファイル全体の問題は hikyaku config validate でまとめて確認できます。";
+
+/** 設定ファイル1つを宣言に照らして、最初の問題で止める */
+function assertConfigFile(problems: SchemaProblem[], file: string): void {
+  const [first] = problems;
+  if (first === undefined) return;
+  throw new HikyakuError(`${file}: ${first.message}`, [first.hint, VALIDATE_NOTE].filter(Boolean).join("\n"));
+}
+
+/** テーブルから、宣言の位置（path）にある値を取り除く */
+function deleteAt(table: TomlTable, path: (string | number)[]): void {
+  let current: TomlValue = table;
+  for (const part of path.slice(0, -1)) {
+    const next: TomlValue | undefined = Array.isArray(current) ? current[part as number] : (current as TomlTable)[String(part)];
+    if (next === undefined) return;
+    current = next;
+  }
+  const last = path[path.length - 1];
+  if (last === undefined) return;
+  if (Array.isArray(current)) current.splice(last as number, 1);
+  else delete (current as TomlTable)[String(last)];
+}
 
 /**
  * v2 の [conductor] にあって、v3 で廃止したキー。プロバイダごとに分けていたモデルの設定
@@ -609,157 +952,35 @@ export function retiredConductorKeys(table: TomlTable): string[] {
  * ルート設定の配列を置き換える（足し合わせない）
  */
 function readConductor(table: TomlTable | undefined): ConductorConfig {
-  const where = "[conductor]";
-  assertKnownKeys(table, CONDUCTOR_KEYS, where);
-  const budget = readNumber(table, "budget_per_run", where) ?? DEFAULT_CONDUCTOR.budgetPerRun;
-  if (budget < 0) {
-    throw new HikyakuError(`${where}.budget_per_run は 0 以上で指定してください（0 は上限なし）`);
+  const models: Partial<Record<ConductorPhase, string>> = {};
+  for (const [phase, model] of Object.entries(readTable(table ?? {}, "models") ?? {})) {
+    models[phase as ConductorPhase] = model as string;
   }
   const conductor: ConductorConfig = {
-    escalate: readStringArray(table, "escalate", where) ?? DEFAULT_CONDUCTOR.escalate,
-    delegate: readStringArray(table, "delegate", where) ?? DEFAULT_CONDUCTOR.delegate,
-    allowedTools: readStringArray(table, "allowed_tools", where) ?? DEFAULT_CONDUCTOR.allowedTools,
-    budgetPerRun: budget,
-    requireApproval: readBoolean(table, "require_approval", where) ?? DEFAULT_CONDUCTOR.requireApproval,
-    phaseReviewers: readReviewers(table, "phase_reviewers", where),
-    reviewTimeoutMinutes: readTimeout(table, where),
-    model: readModel(table, "model", where),
-    models: readConductorModels(readConductorModelsTable(table, where)),
+    escalate: get<string[]>(table, "escalate") ?? DEFAULT_CONDUCTOR.escalate,
+    delegate: get<string[]>(table, "delegate") ?? DEFAULT_CONDUCTOR.delegate,
+    allowedTools: get<string[]>(table, "allowed_tools") ?? DEFAULT_CONDUCTOR.allowedTools,
+    budgetPerRun: get<number>(table, "budget_per_run") ?? DEFAULT_CONDUCTOR.budgetPerRun,
+    requireApproval: get<boolean>(table, "require_approval") ?? DEFAULT_CONDUCTOR.requireApproval,
+    phaseReviewers: get<string[]>(table, "phase_reviewers") ?? [],
+    reviewTimeoutMinutes: get<number>(table, "review_timeout") ?? DEFAULT_CONDUCTOR.reviewTimeoutMinutes,
+    model: get<string>(table, "model"),
+    models,
   };
-  checkConductorAsks(conductor, where);
+  checkConductorAsks(conductor, "[conductor]");
   return conductor;
 }
 
-/**
- * レビュアーの指定を読む。人（login）、チーム（org/team）、Copilot（@copilot）を並べる。
- * 空白やカンマを含む値は gh に渡すときに別の値として解釈されるので、その場で拒否する
- */
-function readReviewers(table: TomlTable | undefined, key: string, where: string): string[] {
-  const values = readStringArray(table, key, where) ?? [];
-  for (const value of values) {
-    if (value === "" || /[\s,]/.test(value)) {
-      throw new HikyakuError(
-        `${where}.${key} に指定できない値があります: ${JSON.stringify(value)}`,
-        "人は login、チームは org/team、Copilot は @copilot で、1要素に1つずつ書いてください。",
-      );
-    }
-  }
-  return values;
-}
-
-/** [pr] reviewers_skip を読む。名前のタイプミスを黙って捨てると、オフにしたつもりのスキルにアサインされる */
-function readReviewerSkip(table: TomlTable | undefined): ReviewerSkipTarget[] {
-  const values = readStringArray(table, "reviewers_skip", "[pr]") ?? [];
-  for (const value of values) {
-    if (!(REVIEWER_SKIP_TARGETS as readonly string[]).includes(value)) {
-      throw new HikyakuError(
-        `[pr].reviewers_skip に指定できない値があります: ${value}`,
-        `使用できる値: ${REVIEWER_SKIP_TARGETS.join(" | ")}`,
-      );
-    }
-  }
-  return values as ReviewerSkipTarget[];
-}
-
-function readTimeout(table: TomlTable | undefined, where: string): number {
-  const value = readNumber(table, "review_timeout", where) ?? DEFAULT_CONDUCTOR.reviewTimeoutMinutes;
-  if (value < 0) throw new HikyakuError(`${where}.review_timeout は 0 以上で指定してください（0 は待たない）`);
-  return value;
-}
-
-function readModel(table: TomlTable | undefined, key: string, where: string): string | undefined {
-  const value = readString(table, key, where);
-  if (value !== undefined && value.trim() === "") {
-    throw new HikyakuError(`${where}.${key} に空文字は指定できません`, "Claude Code の既定に任せるなら、キーごと消してください。");
-  }
-  return value;
-}
-
-/**
- * [conductor.models] を読む。フェーズ名のタイプミスを黙って捨てると、指定したつもりの
- * モデルが効かないまま既定のモデルで動くので、未知のキーはエラーにする
- */
-/** [conductor.models] を取り出す。models = "opus" のようにテーブル以外で書かれたら、黙って無視せず止める */
-function readConductorModelsTable(table: TomlTable | undefined, where: string): TomlTable | undefined {
-  if (table?.["models"] === undefined) return undefined;
-  const models = readTable(table, "models");
-  if (models === undefined) {
-    throw new HikyakuError(
-      `${where}.models はテーブルで指定してください`,
-      "全フェーズの既定は [conductor] の model に、フェーズごとの上書きは [conductor.models] の下に build = \"opus\" の形で書きます。",
-    );
-  }
-  return models;
-}
-
-function readConductorModels(table: TomlTable | undefined): Partial<Record<ConductorPhase, string>> {
-  const where = "[conductor.models]";
-  const models: Partial<Record<ConductorPhase, string>> = {};
-  for (const key of Object.keys(table ?? {})) {
-    if (!(CONDUCTOR_PHASES as readonly string[]).includes(key)) {
-      throw new HikyakuError(
-        `${where} に指定できないキーです: ${key}`,
-        `使用できるキー: ${CONDUCTOR_PHASES.join(" | ")}`,
-      );
-    }
-    const model = readModel(table, key, where);
-    if (model !== undefined) models[key as ConductorPhase] = model;
-  }
-  return models;
-}
-
-/** テーブルに許可していないキーが無いか。タイプミスを黙って捨てると、設定したつもりの値が効かない */
-function assertKnownKeys(table: TomlTable | undefined, allowed: string[], where: string, hint?: string): void {
-  for (const key of Object.keys(table ?? {})) {
-    if (!allowed.includes(key)) {
-      throw new HikyakuError(`${where} に指定できないキーです: ${key}`, hint ?? `使用できるキー: ${allowed.join(" | ")}`);
-    }
-  }
-}
-
-/** テーブルとして書くべきキーを取り出す。値で書かれたら黙って無視せず止める */
-function requireTable(table: TomlTable | undefined, key: string, where: string): TomlTable | undefined {
-  if (table?.[key] === undefined) return undefined;
-  const value = readTable(table, key);
-  if (value === undefined) {
-    const path = where === "config" ? key : `${where.slice(1, -1)}.${key}`;
-    throw new HikyakuError(`${key} はテーブル（[${path}]）で指定してください`);
-  }
-  return value;
-}
-
-/** [...claude] / [...codex] を読む。空文字はキーが無いのと同じ（各プロバイダの既定に任せる） */
-function readReviewModel(
-  table: TomlTable | undefined,
-  provider: ReviewProvider,
-  where: string,
-  fallback: ReviewModelSettings,
-): ReviewModelSettings {
-  assertKnownKeys(table, ["model", "effort"], where);
-  const model = readString(table, "model", where)?.trim();
-  const effort = readString(table, "effort", where)?.trim();
-  // Codex の effort はモデルによって使える値が変わるので検証しない
-  if (provider === "claude" && effort !== undefined && effort !== "") {
-    checkEnum(effort, CLAUDE_EFFORTS, `${where}.effort`);
-  }
+/** [...claude] / [...codex] を fallback に重ねる。空文字はキーが無いのと同じ（各プロバイダの既定に任せる） */
+function readReviewModel(table: TomlTable | undefined, fallback: ReviewModelSettings): ReviewModelSettings {
   const out: ReviewModelSettings = { ...fallback };
-  if (model !== undefined) {
-    if (model === "") delete out.model;
-    else out.model = model;
-  }
-  if (effort !== undefined) {
-    if (effort === "") delete out.effort;
-    else out.effort = effort;
+  for (const key of ["model", "effort"] as const) {
+    const value = get<string>(table, key)?.trim();
+    if (value === undefined) continue;
+    if (value === "") delete out[key];
+    else out[key] = value;
   }
   return out;
-}
-
-function readMaxRounds(table: TomlTable | undefined, where: string): number | undefined {
-  const value = readInteger(table, "max_rounds", where);
-  if (value !== undefined && value < 0) {
-    throw new HikyakuError(`${where}.max_rounds は 0 以上の整数で指定してください（0 は無制限）`);
-  }
-  return value;
 }
 
 /**
@@ -774,76 +995,45 @@ function readReview(
   reviewRounds: number,
   env: NodeJS.ProcessEnv = process.env,
 ): ReviewSettings {
-  const where = "[review]";
-  assertKnownKeys(
-    table,
-    ["provider", "max_rounds", "auto_fix", "timeout", ...REVIEW_PROVIDERS, ...REVIEW_KINDS],
-    where,
-  );
-
-  const timeout = readNumber(table, "timeout", where) ?? DEFAULT_REVIEW_TIMEOUT_MINUTES;
-  if (timeout <= 0) throw new HikyakuError(`${where}.timeout は 0 より大きい分数で指定してください`);
-
   const providers: ReviewProviderChoice[] = ["auto", ...REVIEW_PROVIDERS];
-  const configured = readEnum(table, "provider", providers, where);
   const rawEnv = env[REVIEW_PROVIDER_ENV]?.trim();
   // 不正な値を黙って捨てると、設定ファイルのプロバイダに戻って同じように失敗する
   const envProvider =
     rawEnv === undefined || rawEnv === "" ? undefined : checkEnum(rawEnv, providers, `環境変数 ${REVIEW_PROVIDER_ENV}`);
   const cloud = detectCloudEnv(env);
-  const baseRounds = readMaxRounds(table, where) ?? reviewRounds;
-  const baseAutoFix = readBoolean(table, "auto_fix", where) ?? false;
+  const baseRounds = get<number>(table, "max_rounds") ?? reviewRounds;
+  const baseAutoFix = get<boolean>(table, "auto_fix") ?? false;
   const baseModels = Object.fromEntries(
-    REVIEW_PROVIDERS.map((provider) => [
-      provider,
-      readReviewModel(requireTable(table, provider, where), provider, `[review.${provider}]`, {}),
-    ]),
+    REVIEW_PROVIDERS.map((provider) => [provider, readReviewModel(readTable(table ?? {}, provider), {})]),
   ) as Record<ReviewProvider, ReviewModelSettings>;
 
   const kind = (name: ReviewKind): ReviewKindSettings => {
-    const kindWhere = `[review.${name}]`;
-    const kindTable = requireTable(table, name, where);
-    // doc は1回だけのレビューで、回数の設定は持たない（指摘への対応は各フェーズの承認で決める）
-    const allowed =
-      name === "doc"
-        ? ["provider", ...REVIEW_PROVIDERS]
-        : [
-            "provider",
-            "max_rounds",
-            "auto_fix",
-            ...REVIEW_PROVIDERS,
-            ...(name === "security" ? ["triggers"] : []),
-          ];
-    assertKnownKeys(
-      kindTable,
-      allowed,
-      kindWhere,
-      name === "doc" ? `使用できるキー: ${allowed.join(" | ")}（ドキュメントのレビューは1回だけで、回数は設定できません）` : undefined,
-    );
+    const kindTable = readTable(table ?? {}, name);
     return {
       provider: firstProvider([
         cloud === undefined ? undefined : { source: "cloud", provider: cloud.provider },
         envProvider === undefined ? undefined : { source: "env", provider: envProvider },
-        settingOf("kind", readEnum(kindTable, "provider", providers, kindWhere)),
-        settingOf("review", configured),
+        settingOf("kind", get<ReviewProviderChoice>(kindTable, "provider")),
+        settingOf("review", get<ReviewProviderChoice>(table, "provider")),
       ]),
-      maxRounds: name === "doc" ? 1 : (readMaxRounds(kindTable, kindWhere) ?? baseRounds),
-      autoFix: name === "doc" ? false : (readBoolean(kindTable, "auto_fix", kindWhere) ?? baseAutoFix),
+      // doc は1回だけのレビューで、回数の設定は持たない（宣言にも無い）
+      maxRounds: name === "doc" ? 1 : (get<number>(kindTable, "max_rounds") ?? baseRounds),
+      autoFix: name === "doc" ? false : (get<boolean>(kindTable, "auto_fix") ?? baseAutoFix),
       models: Object.fromEntries(
         REVIEW_PROVIDERS.map((provider) => [
           provider,
-          readReviewModel(
-            requireTable(kindTable, provider, kindWhere),
-            provider,
-            `[review.${name}.${provider}]`,
-            baseModels[provider],
-          ),
+          readReviewModel(readTable(kindTable ?? {}, provider), baseModels[provider]),
         ]),
       ) as Record<ReviewProvider, ReviewModelSettings>,
     };
   };
 
-  return { timeoutMinutes: timeout, code: kind("code"), security: kind("security"), doc: kind("doc") };
+  return {
+    timeoutMinutes: get<number>(table, "timeout") ?? DEFAULT_REVIEW_TIMEOUT_MINUTES,
+    code: kind("code"),
+    security: kind("security"),
+    doc: kind("doc"),
+  };
 }
 
 function settingOf(source: "kind" | "review", provider: ReviewProviderChoice | undefined): ReviewProviderSetting | undefined {
@@ -887,41 +1077,9 @@ function checkEnum<T extends string>(
   return value as T;
 }
 
-function readEnum<T extends string>(
-  table: TomlTable | undefined,
-  key: string,
-  allowed: T[],
-  where: string,
-): T | undefined {
-  return checkEnum(readString(table, key, where), allowed, `${where}.${key}`);
-}
-
-/**
- * ルート設定の ask を読む。
- *
- * 未知のキーは黙って無視せずエラーにする。タイプミスを捨てると
- * 「尋ねるはずのキーが尋ねられない」という、起きてから気づけない壊れ方になる。
- */
-function readAskKeys(table: TomlTable | undefined, path: string): AskKey[] {
-  const value = table?.["ask"];
-  if (value === undefined) return [];
-  if (!Array.isArray(value)) {
-    throw new HikyakuError(
-      `${path}: ask はキー名の配列で指定してください`,
-      `例: ask = ["base_branch", "external.target"]`,
-    );
-  }
-
-  const keys: AskKey[] = [];
-  for (const item of value) {
-    if (typeof item !== "string" || !(ASK_KEYS as string[]).includes(item)) {
-      throw new HikyakuError(
-        `${path}: ask に指定できないキーです: ${String(item)}`,
-        `使用できるキー: ${ASK_KEYS.join(" | ")}`,
-      );
-    }
-    keys.push(item as AskKey);
-  }
+/** ルート設定の ask を、ASK_KEYS の並びで読む（値は宣言の ASK が検査済み） */
+function readAskKeys(table: TomlTable | undefined): AskKey[] {
+  const keys = get<string[]>(table, "ask") ?? [];
   return ASK_KEYS.filter((key) => keys.includes(key));
 }
 
@@ -937,14 +1095,7 @@ function readDotted(table: TomlTable, key: AskKey): TomlValue | undefined {
 
 /** [branch] を fallback に重ねる。サイクル設定でも同じ規則で読むため関数に切り出す */
 function readBranchNaming(table: TomlTable | undefined, fallback: BranchNaming): BranchNaming {
-  const separator = readString(table, "separator", "[branch]") ?? fallback.separator;
-  if (separator === "") {
-    throw new HikyakuError(
-      "[branch].separator に空文字は指定できません",
-      "空文字にするとブランチ名からサイクルとフェーズを解析できなくなります。",
-    );
-  }
-  return { prefix: readString(table, "prefix", "[branch]") ?? fallback.prefix, separator };
+  return { prefix: get<string>(table, "prefix") ?? fallback.prefix, separator: get<string>(table, "separator") ?? fallback.separator };
 }
 
 function loadFile(path: string): TomlTable | undefined {
@@ -959,28 +1110,24 @@ function loadFile(path: string): TomlTable | undefined {
   }
 }
 
-/** v1 の設定キーを検出して、移行を促す */
-function checkLegacyKeys(table: TomlTable, path: string): { docRoot?: string } {
-  if (table["issue_backend"] !== undefined) {
-    throw new HikyakuError(
+/** v1 で廃止したキー（issue_backend）の、移行を促すエラー */
+function legacyKeyErrors(table: TomlTable, path: string): HikyakuError[] {
+  if (table["issue_backend"] === undefined) return [];
+  return [
+    new HikyakuError(
       `${path}: issue_backend は v2.0.0 で廃止されました`,
       [
         "[external] target = \"github\" などへ移行してください。",
         "完了判定が GitHub のライブ照会から tasklist.md の PR 列に変わるため、",
         "挙動が変わります。黙って読み替えることはしません。",
       ].join("\n"),
-    );
-  }
-  const docRoot = table["doc_root"];
-  if (docRoot !== undefined && typeof docRoot === "string") {
-    return { docRoot };
-  }
-  return {};
+    ),
+  ];
 }
 
-/** マージ済みテーブルから profile を決める */
+/** マージ済みテーブルから profile を決める。override は cycles.md の値で、設定ファイルの宣言を通っていない */
 function resolveProfile(merged: TomlTable, override: string | undefined): ProfileName {
-  const raw = override ?? readString(merged, "profile", "config");
+  const raw = override ?? get<string>(merged, "profile");
   if (raw === undefined) return "standard";
   if (!(PROFILE_NAMES as string[]).includes(raw)) {
     throw new HikyakuError(
@@ -1015,14 +1162,7 @@ function mergeTables(base: TomlTable, override: TomlTable): TomlTable {
  * 既定を消せると、テストの後退を設定で見えなくできてしまう
  */
 function readDiffPatterns(table: TomlTable | undefined): DiffPatterns {
-  const where = "[diff]";
-  const read = (key: string, fallback: string[]): string[] => {
-    const values = readStringArray(table, key, where) ?? fallback;
-    if (values.some((pattern) => pattern.trim() === "")) {
-      throw new HikyakuError(`${where}.${key} に空のパターンがあります`);
-    }
-    return values;
-  };
+  const read = (key: string, fallback: string[]): string[] => get<string[]>(table, key) ?? fallback;
   const extend = (key: string, defaults: string[]): string[] => [...new Set([...defaults, ...read(key, [])])];
   return {
     exclude: read("exclude", DEFAULT_DIFF_EXCLUDE),
@@ -1061,34 +1201,10 @@ export function parseRatio(value: unknown): number | undefined {
 
 function readContextLimits(table: TomlTable | undefined): ContextLimits {
   const where = "[context]";
-  let limit = DEFAULT_CONTEXT_LIMITS.limit;
-  const rawLimit = table?.["limit"];
-  if (rawLimit !== undefined) {
-    const value = parseTokenCount(rawLimit);
-    if (value === undefined) {
-      throw new HikyakuError(
-        `${where}.limit はトークン数で指定してください（現在: ${JSON.stringify(rawLimit)}）`,
-        '正の整数（600000）か、k / m の単位を付けた文字列（"600k"）で書いてください。',
-      );
-    }
-    limit = value;
-  }
-  const ratio = (key: "estimate_ratio" | "merge_ratio", fallback: number): number => {
-    const raw = table?.[key];
-    if (raw === undefined) return fallback;
-    const value = parseRatio(raw);
-    if (value === undefined) {
-      throw new HikyakuError(
-        `${where}.${key} は 0 より大きく 1 より小さい割合で指定してください（現在: ${JSON.stringify(raw)}）`,
-        '"90%" か 0.9 のように書いてください。',
-      );
-    }
-    return value;
-  };
   const limits = {
-    limit,
-    estimateRatio: ratio("estimate_ratio", DEFAULT_CONTEXT_LIMITS.estimateRatio),
-    mergeRatio: ratio("merge_ratio", DEFAULT_CONTEXT_LIMITS.mergeRatio),
+    limit: parseTokenCount(table?.["limit"]) ?? DEFAULT_CONTEXT_LIMITS.limit,
+    estimateRatio: parseRatio(table?.["estimate_ratio"]) ?? DEFAULT_CONTEXT_LIMITS.estimateRatio,
+    mergeRatio: parseRatio(table?.["merge_ratio"]) ?? DEFAULT_CONTEXT_LIMITS.mergeRatio,
   };
   if (limits.mergeRatio >= limits.estimateRatio) {
     throw new HikyakuError(
@@ -1097,6 +1213,18 @@ function readContextLimits(table: TomlTable | undefined): ContextLimits {
     );
   }
   return limits;
+}
+
+function readRulesConfig(table: TomlTable | undefined): RulesConfig {
+  return { hitThreshold: get<number>(table, "hit_threshold") ?? DEFAULT_RULES.hitThreshold };
+}
+
+function readAreasConfig(table: TomlTable | undefined): AreasConfig {
+  return { dormantDays: get<number>(table, "dormant_days") ?? DEFAULT_AREAS.dormantDays };
+}
+
+function readMetricsConfig(table: TomlTable | undefined): MetricsConfig {
+  return { window: get<number>(table, "window") ?? DEFAULT_METRICS.window };
 }
 
 /** v3 で廃止したキー */
@@ -1231,35 +1359,10 @@ export function assertCurrentConfig(config: ResolvedConfig): void {
 }
 
 function readDataIntegrity(table: TomlTable | undefined): DataIntegrityConfig {
-  const where = "[data_integrity]";
-  const releaseBranches = readStringArray(table, "release_branches", where) ?? [];
-  if (releaseBranches.some((pattern) => pattern.trim() === "")) {
-    throw new HikyakuError(`${where}.release_branches に空のパターンがあります`);
-  }
   return {
-    releaseBranches,
-    allowUnsafeSplit: readBoolean(table, "allow_unsafe_split", where) ?? false,
+    releaseBranches: get<string[]>(table, "release_branches") ?? [],
+    allowUnsafeSplit: get<boolean>(table, "allow_unsafe_split") ?? false,
   };
-}
-
-function readAxis<T extends string>(table: TomlTable, key: string, values: readonly T[], where: string): T | undefined {
-  const value = table[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== "string" || !(values as readonly string[]).includes(value)) {
-    throw new HikyakuError(`${where}.${key} の値が不正です: ${JSON.stringify(value)}`, `使用できる値: ${values.join(" | ")}`);
-  }
-  return value as T;
-}
-
-function readPaths(table: TomlTable, key: string, where: string, required: boolean): string[] {
-  const paths = readStringArray(table, key, where);
-  if (paths === undefined) {
-    if (required) throw new HikyakuError(`${where}.${key} がありません`, "パス（glob）の配列で書いてください。");
-    return [];
-  }
-  if (paths.some((path) => path.trim() === "")) throw new HikyakuError(`${where}.${key} に空のパスがあります`);
-  if (required && paths.length === 0) throw new HikyakuError(`${where}.${key} が空です`);
-  return paths;
 }
 
 /**
@@ -1268,42 +1371,34 @@ function readPaths(table: TomlTable, key: string, where: string, required: boole
  */
 export function readAppDeclaration(table: TomlTable | undefined, where = "[app]"): AppDeclaration | undefined {
   if (table === undefined) return undefined;
-  assertKnownKeys(table, ["exposure", "data", "impact", "merge_gate", "areas"], where);
-  const exposure = readAxis(table, "exposure", EXPOSURES, where);
-  const data = readAxis(table, "data", DATA_WEIGHTS, where);
-  const impact = readAxis(table, "impact", IMPACTS, where);
+  assertSpec(table, APP_SPEC, where, ["app"]);
+  const exposure = get<Exposure>(table, "exposure");
+  const data = get<DataWeight>(table, "data");
+  const impact = get<Impact>(table, "impact");
   if (exposure === undefined || data === undefined || impact === undefined) {
     throw new HikyakuError(
       `${where} には exposure・data・impact の3つが必要です`,
       "どれかを省くと上限を決められません。3軸すべてを書いてください（docs/configuration/config-file.md）。",
     );
   }
-  const mergeGate = readAxis(table, "merge_gate", ["user"] as const, where);
 
-  const rawAreas = table["areas"];
   const areas: AppArea[] = [];
-  if (rawAreas !== undefined) {
-    if (!Array.isArray(rawAreas) || rawAreas.some((item) => !isTable(item))) {
-      throw new HikyakuError(`${where}.areas は [[app.areas]] のテーブル配列で書いてください`);
+  (get<TomlTable[]>(table, "areas") ?? []).forEach((area, index) => {
+    const at = `[[app.areas]] の ${index + 1} 件目`;
+    const name = get<string>(area, "name");
+    if (name === undefined || name.trim() === "") throw new HikyakuError(`${at} に name がありません`, "前提の参照 area:<name> に使う名前を書いてください。");
+    if (areas.some((entry) => entry.name === name)) throw new HikyakuError(`[[app.areas]] の name が重複しています: ${name}`);
+    const paths = get<string[]>(area, "paths");
+    if (paths === undefined) throw new HikyakuError(`${at}.paths がありません`, "パス（glob）の配列で書いてください。");
+    if (paths.length === 0) throw new HikyakuError(`${at}.paths が空です`);
+    const entry: AppArea = { name, paths };
+    for (const axis of ["exposure", "data", "impact"] as const) {
+      const value = get<string>(area, axis);
+      if (value !== undefined) (entry as unknown as Record<string, string>)[axis] = value;
     }
-    rawAreas.forEach((item, index) => {
-      const area = item as TomlTable;
-      const at = `[[app.areas]] の ${index + 1} 件目`;
-      assertKnownKeys(area, ["name", "paths", "exposure", "data", "impact"], at);
-      const name = readString(area, "name", at);
-      if (name === undefined || name.trim() === "") throw new HikyakuError(`${at} に name がありません`, "前提の参照 area:<name> に使う名前を書いてください。");
-      if (areas.some((entry) => entry.name === name)) throw new HikyakuError(`[[app.areas]] の name が重複しています: ${name}`);
-      const entry: AppArea = { name, paths: readPaths(area, "paths", at, true) };
-      const areaExposure = readAxis(area, "exposure", EXPOSURES, at);
-      const areaData = readAxis(area, "data", DATA_WEIGHTS, at);
-      const areaImpact = readAxis(area, "impact", IMPACTS, at);
-      if (areaExposure !== undefined) entry.exposure = areaExposure;
-      if (areaData !== undefined) entry.data = areaData;
-      if (areaImpact !== undefined) entry.impact = areaImpact;
-      areas.push(entry);
-    });
-  }
-  return { axes: { exposure, data, impact }, mergeGate, areas };
+    areas.push(entry);
+  });
+  return { axes: { exposure, data, impact }, mergeGate: get<"user">(table, "merge_gate"), areas };
 }
 
 /** [consent]（サイクル設定でだけ書ける）。deferred は書いた素の値で、有効かは deferred-consent.mts が判定する */
@@ -1317,100 +1412,103 @@ export interface ConsentConfig {
  */
 export function readConsent(table: TomlTable | undefined, where = "[consent]"): ConsentConfig {
   if (table === undefined) return { deferred: undefined };
-  assertKnownKeys(table, ["deferred"], where);
-  return { deferred: readBoolean(table, "deferred", where) };
+  assertSpec(table, CONSENT_SPEC, where, ["consent"]);
+  return { deferred: get<boolean>(table, "deferred") };
 }
 
 /** サイクル設定でだけ書けるテーブル（ルートに書くと全サイクルに効き、G1 の合意を経ずに緩められる） */
 const CYCLE_ONLY_TABLES = ["consent"] as const;
 
-/** ルート設定に、サイクル設定でだけ書けるテーブルが無いか検査する */
-function assertNotCycleOnly(table: TomlTable, path: string): void {
+/** ルート設定に、サイクル設定でだけ書けるテーブルがあればエラーを返す */
+function cycleOnlyErrors(table: TomlTable, path: string): HikyakuError[] {
   const found = CYCLE_ONLY_TABLES.filter((key) => table[key] !== undefined);
-  if (found.length === 0) return;
-  throw new HikyakuError(
-    `${path}: ${found.map((key) => `[${key}]`).join("・")} はリポジトリルートの設定では指定できません`,
-    [
-      "事後同意（[consent] deferred）はサイクルごとに G1 でユーザーが合意して選ぶ設定なので、",
-      "サイクルの .hikyaku.config にだけ書けます（docs/configuration/config-file.md）。",
-    ].join("\n"),
-  );
+  if (found.length === 0) return [];
+  return [
+    new HikyakuError(
+      `${path}: ${found.map((key) => `[${key}]`).join("・")} はリポジトリルートの設定では指定できません`,
+      [
+        "事後同意（[consent] deferred）はサイクルごとに G1 でユーザーが合意して選ぶ設定なので、",
+        "サイクルの .hikyaku.config にだけ書けます（docs/configuration/config-file.md）。",
+      ].join("\n"),
+    ),
+  ];
 }
 
 /** [boundaries] を読む。作業ツリーのルート設定と、基準（merge-base）のルート設定の両方で使う */
 export function readBoundaries(table: TomlTable | undefined): Boundaries {
   if (table === undefined) return { external: [], internal: [] };
-  const where = "[boundaries]";
-  assertKnownKeys(table, ["external", "internal"], where);
-  return { external: readPaths(table, "external", where, false), internal: readPaths(table, "internal", where, false) };
+  assertSpec(table, BOUNDARIES_SPEC, "[boundaries]", ["boundaries"]);
+  return { external: get<string[]>(table, "external") ?? [], internal: get<string[]>(table, "internal") ?? [] };
 }
 
 /**
- * サイクル設定に、サイクル側では決められないキーが無いか検査する。
+ * サイクル設定にある、サイクル側では決められないキーのエラー。
  *
  * 黙って無視すると「設定したのに効かない」という最も気づきにくい壊れ方をするので、
- * 見つけたらエラーにする。
+ * 読み込みでは最初の1件で止める。
  */
-function assertCycleOverridable(table: TomlTable, path: string): void {
+function cycleOverrideErrors(table: TomlTable, path: string): HikyakuError[] {
+  const errors: HikyakuError[] = [];
   if (table["profile"] !== undefined) {
-    throw new HikyakuError(
+    errors.push(new HikyakuError(
       `${path}: profile はサイクル設定では指定できません`,
       [
         "profile はサイクルの属性で、cycles.md が唯一の正です。",
         "同じ状態を2箇所に持つと必ず食い違うため、cycles.md 側で変更してください。",
       ].join("\n"),
-    );
+    ));
   }
 
   // ask は「作成時に決める」の宣言。サイクルが存在する時点で尋ねる相手も
   // タイミングも無いので、書いても効かない
   if (table["ask"] !== undefined) {
-    throw new HikyakuError(
+    errors.push(new HikyakuError(
       `${path}: ask はサイクル設定では指定できません`,
       [
         "ask は「create-cycle 時に決める」という宣言なので、リポジトリルートの",
         ".hikyaku.config でのみ意味を持ちます。サイクル設定には決まった値を書いてください。",
       ].join("\n"),
-    );
+    ));
   }
 
   // リリースされるブランチはリポジトリの運用で決まる。サイクルが自分の base_branch を
   // 外せると、緩和を許すかどうかの判断をサイクル自身が下せてしまう
   const integrity = readTable(table, "data_integrity");
   if (integrity?.["release_branches"] !== undefined) {
-    throw new HikyakuError(
+    errors.push(new HikyakuError(
       `${path}: data_integrity.release_branches はサイクル設定では指定できません`,
       [
         "リリースされるブランチはリポジトリのブランチ運用で決まるので、リポジトリルートの",
         ".hikyaku.config でのみ宣言できます。サイクルで決められるのは allow_unsafe_split だけです。",
       ].join("\n"),
-    );
+    ));
   }
 
   // アプリケーションの状況と境界はリポジトリの宣言。サイクルが自分の上限を緩められると、
   // 害の受け入れを AI に任せてよいかの判断をサイクル自身が下せてしまう
   const declared = ["app", "boundaries"].filter((key) => table[key] !== undefined);
   if (declared.length > 0) {
-    throw new HikyakuError(
+    errors.push(new HikyakuError(
       `${path}: ${declared.map((key) => `[${key}]`).join("・")} はサイクル設定では指定できません`,
       [
         "アプリケーションの状況（[app]・[[app.areas]]）と境界（[boundaries]）はリポジトリの宣言なので、",
         "リポジトリルートの .hikyaku.config でのみ書けます。",
       ].join("\n"),
-    );
+    ));
   }
 
   const locked = CYCLE_LOCKED_KEYS.filter((key) => table[key] !== undefined);
   if (locked.length > 0) {
-    throw new HikyakuError(
+    errors.push(new HikyakuError(
       `${path}: サイクル設定では上書きできないキーがあります: ${locked.join(", ")}`,
       [
         "hikyaku_root はワークスペースの所在そのものなので、リポジトリルートの",
         ".hikyaku.config でのみ宣言できます。サイクルごとに動かせるようにすると、",
         "そのサイクル設定をどこから読むかが決まりません。",
       ].join("\n"),
-    );
+    ));
   }
+  return errors;
 }
 
 export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
@@ -1431,16 +1529,20 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
       ].join("\n"),
     );
   }
-  if (repoConfig) assertNotCycleOnly(repoConfig, repoConfigPath);
-  const legacy = repoConfig ? checkLegacyKeys(repoConfig, repoConfigPath) : {};
-  // ルート設定は全サイクルに効くので、読んだ時点で止める
-  const [retiredAtRoot] = repoConfig ? retiredKeyErrors(repoConfig, repoConfigPath) : [];
-  if (retiredAtRoot !== undefined) throw retiredAtRoot;
-  const askDeclared = readAskKeys(repoConfig, repoConfigPath);
+  if (repoConfig) {
+    // ルート設定は全サイクルに効くので、読んだ時点で止める
+    const [misplaced] = [
+      ...cycleOnlyErrors(repoConfig, repoConfigPath),
+      ...legacyKeyErrors(repoConfig, repoConfigPath),
+      ...retiredKeyErrors(repoConfig, repoConfigPath),
+    ];
+    if (misplaced !== undefined) throw misplaced;
+    assertConfigFile(schemaProblems(repoConfig, configSchema(), "", []), repoConfigPath);
+  }
+  const askDeclared = readAskKeys(repoConfig);
 
   // HIKYAKU_ROOT: --root → config の hikyaku_root（旧 doc_root）
-  const configured =
-    (repoConfig ? readString(repoConfig, "hikyaku_root", "config") : undefined) ?? legacy.docRoot;
+  const configured = get<string>(repoConfig, "hikyaku_root") ?? get<string>(repoConfig, "doc_root");
   const candidate = options.root ?? configured;
 
   if (candidate === undefined) {
@@ -1491,17 +1593,75 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
     const cycleConfig = loadFile(cycleConfigPath);
     if (cycleConfig) {
       sources.push(cycleConfigPath);
-      checkLegacyKeys(cycleConfig, cycleConfigPath);
+      const [legacyError] = legacyKeyErrors(cycleConfig, cycleConfigPath);
+      if (legacyError !== undefined) throw legacyError;
       // 閉じた v2 のサイクルにも残りうるので、ここでは止めずに記録し、v3 の作業に使うときに止める
       retired = retiredKeyErrors(cycleConfig, cycleConfigPath);
       stripRetiredKeys(cycleConfig);
-      assertCycleOverridable(cycleConfig, cycleConfigPath);
+      const [overrideError] = cycleOverrideErrors(cycleConfig, cycleConfigPath);
+      if (overrideError !== undefined) throw overrideError;
+      const problems = schemaProblems(cycleConfig, configSchema(), "", []);
+      if (options.closedCycle) {
+        // 閉じたサイクルの設定は前後の版の互換を壊さないよう、知らないキーでは止めない
+        const unknown = problems.filter((problem) => problem.kind === "unknown");
+        for (const problem of [...unknown].reverse()) deleteAt(cycleConfig, problem.path);
+        retired.push(...unknown.map((problem) => problemError(problem, cycleConfigPath)));
+      }
+      assertConfigFile(problems.filter((problem) => !(options.closedCycle && problem.kind === "unknown")), cycleConfigPath);
       askAtCreate = askDeclared.filter((key) => readDotted(cycleConfig, key) === undefined);
       merged = mergeTables(merged, cycleConfig);
     }
   }
 
   return { ...finalize(merged, root, hikyakuRoot, sources, options.profileOverride, askAtCreate), retired };
+}
+
+/** 設定ファイル1つの問題 */
+export interface ConfigFileProblem {
+  /**
+   * parse = TOML として読めない / retired = 廃止したキー / placement = その設定ファイルには書けないキー /
+   * unknown = 宣言に無いキー / invalid = 型の誤り・範囲外
+   */
+  kind: "parse" | "retired" | "placement" | "unknown" | "invalid";
+  /** 設定ファイルのパスを除いた文言 */
+  message: string;
+  hint: string | undefined;
+}
+
+/**
+ * 設定ファイル1つを、読み込みと同じ検査に照らして、問題をすべて返す（loadConfig は最初の1件で止まる）。
+ * scope は置き場所（root = リポジトリルート / cycle = サイクルのディレクトリ）。キー同士の関係
+ * （merge_ratio < estimate_ratio など）は読み込み関数が見るので、呼び出し側が loadConfig で確かめる。
+ * table は読めたときの中身（HIKYAKU_ROOT を引くため）
+ */
+export function inspectConfigFile(path: string, scope: "root" | "cycle"): { table: TomlTable | undefined; problems: ConfigFileProblem[] } {
+  const withoutPath = (message: string): string => (message.startsWith(`${path}: `) ? message.slice(path.length + 2) : message);
+  let table: TomlTable | undefined;
+  try {
+    table = loadFile(path);
+  } catch (error) {
+    if (!(error instanceof HikyakuError)) throw error;
+    return { table: undefined, problems: [{ kind: "parse", message: withoutPath(error.message), hint: error.hint }] };
+  }
+  if (table === undefined) return { table, problems: [] };
+  const of = (kind: ConfigFileProblem["kind"]) => (error: HikyakuError): ConfigFileProblem => ({
+    kind,
+    message: withoutPath(error.message),
+    hint: error.hint,
+  });
+  const problems: ConfigFileProblem[] = [
+    ...legacyKeyErrors(table, path).map(of("retired")),
+    ...retiredKeyErrors(table, path).map(of("retired")),
+    ...(scope === "root" ? cycleOnlyErrors(table, path) : cycleOverrideErrors(table, path)).map(of("placement")),
+  ];
+  // 廃止したキーは移行先の案内で示したので、知らないキーとしては重ねない
+  const current = structuredClone(table);
+  stripRetiredKeys(current);
+  delete current["issue_backend"];
+  for (const problem of schemaProblems(current, configSchema(), "", [])) {
+    problems.push({ kind: problem.kind, message: problem.message, hint: problem.hint });
+  }
+  return { table, problems };
 }
 
 /**
@@ -1515,9 +1675,14 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
  * 同じ規則になる。
  */
 export function cycleBranchNaming(base: ResolvedConfig, cycleDirectory: string): BranchNaming {
-  const table = loadFile(join(cycleDirectory, ".hikyaku.config"));
+  const path = join(cycleDirectory, ".hikyaku.config");
+  const table = loadFile(path);
   if (table === undefined) return base.branch;
-  return readBranchNaming(readTable(table, "branch"), base.branch);
+  const branch = readTable(table, "branch");
+  // 全サイクルを横断して読むので、閉じたサイクルの知らないキーでは止めない（型と範囲だけを見る）
+  const invalid = branch === undefined ? undefined : schemaProblems(branch, BRANCH_SPEC, "[branch]", ["branch"]).find((problem) => problem.kind === "invalid");
+  if (invalid !== undefined) throw problemError(invalid, path);
+  return readBranchNaming(branch, base.branch);
 }
 
 function finalize(
@@ -1531,69 +1696,62 @@ function finalize(
   const profile = resolveProfile(merged, profileOverride);
   const preset = PROFILES[profile];
 
+  const flag = (key: string): boolean | undefined => get<boolean>(merged, key);
   const gates: Gates = {
-    codebaseSurvey:
-      readBoolean(merged, "codebase_survey_gate", "config") ?? preset.gates.codebaseSurvey,
-    designChoice: readBoolean(merged, "design_choice_gate", "config") ?? preset.gates.designChoice,
-    architecture: readBoolean(merged, "architecture_gate", "config") ?? preset.gates.architecture,
-    plan: readBoolean(merged, "plan_gate", "config") ?? preset.gates.plan,
-    promotion: readBoolean(merged, "promotion_gate", "config") ?? preset.gates.promotion,
+    codebaseSurvey: flag("codebase_survey_gate") ?? preset.gates.codebaseSurvey,
+    designChoice: flag("design_choice_gate") ?? preset.gates.designChoice,
+    architecture: flag("architecture_gate") ?? preset.gates.architecture,
+    plan: flag("plan_gate") ?? preset.gates.plan,
+    promotion: flag("promotion_gate") ?? preset.gates.promotion,
   };
 
   const reviews: Reviews = {
-    userStories: readBoolean(merged, "user_stories_review", "config") ?? preset.reviews.userStories,
-    architecture:
-      readBoolean(merged, "architecture_review", "config") ?? preset.reviews.architecture,
-    tasklist: readBoolean(merged, "tasklist_review", "config") ?? preset.reviews.tasklist,
-    plan: readBoolean(merged, "plan_review", "config") ?? preset.reviews.plan,
-    testSpec: readBoolean(merged, "test_spec_review", "config") ?? preset.reviews.testSpec,
-    code: readBoolean(merged, "code_review", "config") ?? preset.reviews.code,
-    security:
-      readEnum(merged, "security_review", ["off", "recommended", "on"], "config") ??
-      preset.reviews.security,
-    retrospective:
-      readEnum(merged, "retrospective", ["skip", "prompt", "auto"], "config") ??
-      preset.reviews.retrospective,
-    validate:
-      readEnum(merged, "validate", ["manual", "phase", "step"], "config") ?? preset.reviews.validate,
+    userStories: flag("user_stories_review") ?? preset.reviews.userStories,
+    architecture: flag("architecture_review") ?? preset.reviews.architecture,
+    tasklist: flag("tasklist_review") ?? preset.reviews.tasklist,
+    plan: flag("plan_review") ?? preset.reviews.plan,
+    testSpec: flag("test_spec_review") ?? preset.reviews.testSpec,
+    code: flag("code_review") ?? preset.reviews.code,
+    security: get<SecurityReviewMode>(merged, "security_review") ?? preset.reviews.security,
+    retrospective: get<RetrospectiveMode>(merged, "retrospective") ?? preset.reviews.retrospective,
+    validate: get<ValidateMode>(merged, "validate") ?? preset.reviews.validate,
   };
 
-  const reviewTable = requireTable(merged, "review", "config");
+  const reviewTable = readTable(merged, "review");
   const contextLimits = readContextLimits(readTable(merged, "context"));
-  const securityTable = readTable(reviewTable ?? {}, "security");
+  const prTable = readTable(merged, "pr");
   const externalTable = readTable(merged, "external");
 
   return {
     repoRoot: root,
     hikyakuRoot,
     profile,
-    baseBranch: readString(merged, "base_branch", "config"),
+    baseBranch: get<string>(merged, "base_branch"),
     gates,
     reviews,
     branch: readBranchNaming(readTable(merged, "branch"), DEFAULT_NAMING),
     pr: {
-      title: readString(readTable(merged, "pr"), "title", "[pr]") ?? DEFAULT_PR_TITLE,
-      reviewers: readReviewers(readTable(merged, "pr"), "reviewers", "[pr]"),
-      reviewersSkip: readReviewerSkip(readTable(merged, "pr")),
-      autoReady: readBoolean(readTable(merged, "pr"), "auto_ready", "[pr]") ?? true,
+      title: get<string>(prTable, "title") ?? DEFAULT_PR_TITLE,
+      reviewers: get<string[]>(prTable, "reviewers") ?? [],
+      reviewersSkip: get<ReviewerSkipTarget[]>(prTable, "reviewers_skip") ?? [],
+      autoReady: get<boolean>(prTable, "auto_ready") ?? true,
     },
     session: {
-      title:
-        readString(readTable(merged, "session"), "title", "[session]") ?? DEFAULT_SESSION_TITLE,
+      title: get<string>(readTable(merged, "session"), "title") ?? DEFAULT_SESSION_TITLE,
     },
     security: {
-      triggers: readString(securityTable, "triggers", "[review.security]") ?? DEFAULT_SECURITY_TRIGGERS,
+      triggers: get<string>(readTable(reviewTable ?? {}, "security"), "triggers") ?? DEFAULT_SECURITY_TRIGGERS,
     },
     review: readReview(reviewTable, preset.reviewRounds),
     external: {
-      target: readEnum(externalTable, "target", [...EXTERNAL_TARGETS], "[external]") ?? "none",
-      githubRepo: readString(externalTable, "github_repo", "[external]"),
+      target: get<ExternalTarget>(externalTable, "target") ?? "none",
+      githubRepo: get<string>(externalTable, "github_repo"),
     },
     conductor: readConductor(readTable(merged, "conductor")),
     dataIntegrity: readDataIntegrity(readTable(merged, "data_integrity")),
-    app: readAppDeclaration(requireTable(merged, "app", "config")),
-    boundaries: readBoundaries(requireTable(merged, "boundaries", "config")),
-    consent: readConsent(requireTable(merged, "consent", "config")),
+    app: readAppDeclaration(readTable(merged, "app")),
+    boundaries: readBoundaries(readTable(merged, "boundaries")),
+    consent: readConsent(readTable(merged, "consent")),
     diff: readDiffPatterns(readTable(merged, "diff")),
     context: contextLimits,
     peakBands: peakBandsOf(contextLimits),

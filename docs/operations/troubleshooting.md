@@ -15,6 +15,10 @@ hikyaku validate
 
 ## 設定まわり
 
+### 指定できないキーです / の値が不正です
+
+`.hikyaku.config` に、Hikyaku が知らないキーか、型や範囲の合わない値があります。エラーは最初の1件で止まるので、`hikyaku config validate` で設定ファイル全体の問題をまとめて確かめてください。綴りの近いキーがあれば「もしかして」で候補を示します。書けるキーは [.hikyaku.config](../configuration/config-file.md) にあります。
+
 ### リポジトリルートに .hikyaku.config がありません
 
 初期化されていません。`/hikyaku:init` を実行してください。`hikyaku_root` はこのファイルでのみ宣言できます。

@@ -8,7 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [3.2.0]
 
+### Added
+
+- **`hikyaku config validate` を足した**: リポジトリルートと、`cycles.md` にある各サイクルの `.hikyaku.config` を1つずつ読み、存在しないキー（綴りの近いキーがあれば「もしかして」で候補を添える）・型の誤りと範囲外の値・廃止キー・その設定ファイルには書けないキーを、設定ファイルごとにまとめて示す。ほかに問題が無ければ実際に読み込んで、キー同士の関係（`[context]` の `merge_ratio` < `estimate_ratio` など）も確かめる。読み取り専用で、ルートと進行中のサイクルの設定に問題があれば終了コード 2、閉じたサイクルの設定の問題は警告にとどめる（[#147](https://github.com/tak-solder/hikyaku/issues/147)）
+
 ### Changed
+
+- **設定のキー・型・値の範囲を `scripts/lib/config.mts` の1か所の宣言にまとめ、すべてのテーブルで知らないキーをエラーにした**: これまで未知のキーを検査していたのは `[review]`・`[conductor]`・`[app]`・`[boundaries]`・`[consent]` などの一部のテーブルだけで、トップレベル・`[branch]`・`[pr]`・`[session]`・`[external]`・`[diff]`・`[context]`・`[data_integrity]`・`[rules]`・`[areas]`・`[metrics]` のタイプミスは黙って無視されていた。読み込みはルートとサイクルの設定をそれぞれこの宣言で検査し、エラーにはどの設定ファイルかと近いキーの候補、`config validate` の案内を添える。閉じたサイクルの設定は、`cycle list`・`cycle status`・`validate` のような読むだけの操作では知らないキーで止めずに読み飛ばす（[#147](https://github.com/tak-solder/hikyaku/issues/147)）
 
 - **builder はセキュリティレビューの起動を尋ねる前に、コードレビューを起動する**: `skills/builder/steps/review.md` の手順を、code のレビュー（`review run code`）をバックグラウンドで起動 → `security_review = "recommended"` で判定基準に該当すれば `AskUserQuestion` で起動を確認（ask: security-review）→ 起動するなら security のレビューを並列に起動、の順にした。これまでは確認の答えを待ってから2つを起動していたため、答えるまでコードレビューも始まらなかった。conductor の子では従来どおり1つずつ前景で実行し、問いで止まるのは code のレビューを終えたあと
 
@@ -35,7 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
-- 対応は不要
+- ルートか進行中のサイクルの `.hikyaku.config` に、Hikyaku が知らないキー（タイプミスや、どの版にも無いキー）があると、設定を読むコマンドが止まるようになった。`hikyaku config validate` で問題を確かめ、キーを直すか消す。閉じたサイクルの設定は直さなくてよい
 
 ## [3.1.1]
 
