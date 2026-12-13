@@ -479,7 +479,7 @@ register({
         .map(async (record) => {
           const directory = cycleDir(config.hikyakuRoot, record);
           // base_branch はサイクル側で上書きできるので、そのサイクルの設定で読む
-          const cycleConfig = loadConfig({ root, cycleDir: directory });
+          const cycleConfig = loadConfig({ root, cycleDir: directory, closedCycle: record.status !== "active" });
           const ctx: CycleContext = {
             record,
             name: cycleDirName(record),
@@ -567,7 +567,7 @@ register({
     const directory = cycleDir(base.hikyakuRoot, record);
     // [branch] はサイクル側で上書きできるので、着手中ブランチの絞り込みには
     // そのサイクルの設定を使う。ベースの規則で絞ると1件も当たらない
-    const config = loadConfig({ root, cycleDir: directory });
+    const config = loadConfig({ root, cycleDir: directory, closedCycle: record.status !== "active" });
 
     const remote = await listRemoteBranches(config.repoRoot);
     const ctx: CycleContext = {

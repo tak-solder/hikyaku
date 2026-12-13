@@ -21,10 +21,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - 環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL`（1 以上の整数）が `max_parallel` より優先する。クラウドのセッションなど、リポジトリの設定を変えずに並列数を決めるため。出どころは `conductor asks` の `parallel` に出る
   - `conductor slots` を足した。今起動するビルド（`launch`）と、走っているビルド（このサイクルのビルドのブランチを持つ worktree から導く `inFlight`）を返す。答えを待つビルドは選ばず（`--answered` で答えを受け取ったビルドを先に選ぶ）、差し戻しの再設計の間は新しく起動しない。事後同意が有効なら、最後のビルドになりうるビルドをほかの子と並べない（並べるとどちらも最後のビルドにならず、同意ゲートが手順から消えるため）
   - 監督は、ほかのビルドを先に取り込んだあとで取り込むビルドについて、マージ後 push の前に conductor ブランチでテストを再実行する
+- **`hikyaku config validate` を足した**: リポジトリルートと、`cycles.md` にある各サイクルの `.hikyaku.config` を1つずつ読み、存在しないキー（綴りの近いキーがあれば「もしかして」で候補を添える）・型の誤りと範囲外の値・廃止キー・その設定ファイルには書けないキーを、設定ファイルごとにまとめて示す。ほかに問題が無ければ実際に読み込んで、キー同士の関係（`[context]` の `merge_ratio` < `estimate_ratio` など）も確かめる。読み取り専用で、ルートと進行中のサイクルの設定に問題があれば終了コード 2、閉じたサイクルの設定の問題は警告にとどめる（[#147](https://github.com/tak-solder/hikyaku/issues/147)）
 
 ### Changed
 
 - `conductor asks` / `launch` / `parse` の設定のダイジェストに含める設定ファイルのパスを、リポジトリからの相対パスにした。worktree で読んでも同じ設定なら同じ値になるようにするため。値が変わるので、更新の前に合意した監督のセッションは起動し直す
+- **設定のキー・型・値の範囲を `scripts/lib/config.mts` の1か所の宣言にまとめ、すべてのテーブルで知らないキーをエラーにした**: これまで未知のキーを検査していたのは `[review]`・`[conductor]`・`[app]`・`[boundaries]`・`[consent]` などの一部のテーブルだけで、トップレベル・`[branch]`・`[pr]`・`[session]`・`[external]`・`[diff]`・`[context]`・`[data_integrity]`・`[rules]`・`[areas]`・`[metrics]` のタイプミスは黙って無視されていた。読み込みはルートとサイクルの設定をそれぞれこの宣言で検査し、エラーにはどの設定ファイルかと近いキーの候補、`config validate` の案内を添える。閉じたサイクルの設定は、`cycle list`・`cycle status`・`validate` のような読むだけの操作では知らないキーで止めずに読み飛ばす（[#147](https://github.com/tak-solder/hikyaku/issues/147)）
 
 - **builder はセキュリティレビューの起動を尋ねる前に、コードレビューを起動する**: `skills/builder/steps/review.md` の手順を、code のレビュー（`review run code`）をバックグラウンドで起動 → `security_review = "recommended"` で判定基準に該当すれば `AskUserQuestion` で起動を確認（ask: security-review）→ 起動するなら security のレビューを並列に起動、の順にした。これまでは確認の答えを待ってから2つを起動していたため、答えるまでコードレビューも始まらなかった。conductor の子では従来どおり1つずつ前景で実行し、問いで止まるのは code のレビューを終えたあと
 
@@ -55,6 +57,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - conductor の子は worktree で動くようになったので、テストに依存関係のインストールが要るリポジトリでは `[conductor] worktree_setup`（`"npm ci"` など）を書いてコミットする。書かないと、子は依存関係の無い worktree でテストを実行することになる。初期化済みのリポジトリの `.hikyaku.config` には、雛形の `[conductor]` の節は足されないので、手で書く
 - `max_parallel` の既定は `1` で、従来どおり1件ずつ進む
 - 更新の前に起動していた conductor の監督は、設定のダイジェストの値が変わるので起動し直す。途中のフェーズは、新しい監督が worktree を作って続きから進める（監督の作業ツリーに残ったフェーズのブランチは、worktree に checkout できるよう conductor ブランチへ切り替えておく）
+- ルートか進行中のサイクルの `.hikyaku.config` に、Hikyaku が知らないキー（タイプミスや、どの版にも無いキー）があると、設定を読むコマンドが止まるようになった。`hikyaku config validate` で問題を確かめ、キーを直すか消す。閉じたサイクルの設定は直さなくてよい
 
 ## [3.1.1]
 
