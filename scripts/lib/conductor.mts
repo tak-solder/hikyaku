@@ -583,6 +583,14 @@ export function parseFinalText(text: string, options: ParseOptions = {}): Omit<P
   return { outcome: "blocked", body };
 }
 
+function tryJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * claude -p --output-format json の結果を読む。
  *
@@ -590,11 +598,12 @@ export function parseFinalText(text: string, options: ParseOptions = {}): Omit<P
  * それを規約違反と混同しないよう、is_error / subtype を先に見る
  */
 export function parseResultJson(raw: string, options: ParseOptions = {}): ParsedResult {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    parsed = undefined;
+  let parsed: unknown = tryJson(raw);
+  // 監督は run_in_background の出力ファイルを渡す。標準エラーの警告などが前後に混ざっていれば、
+  // 結果の JSON（--output-format json は1行で書く）を末尾の行から探す
+  if (parsed === undefined) {
+    const line = raw.split("\n").map((entry) => entry.trim()).reverse().find((entry) => entry.startsWith("{") && tryJson(entry) !== undefined);
+    parsed = line === undefined ? undefined : tryJson(line);
   }
   // null や配列も JSON としては読めるが、結果オブジェクトではない
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {

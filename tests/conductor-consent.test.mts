@@ -25,7 +25,7 @@ import "../scripts/lib/steps/index.mts";
 import { ARCHITECT_STEPS } from "../scripts/lib/steps/architect.mts";
 import { conductorConsentMode, consentGateSlot, consentProblem, consentTargets, isLastBuild } from "../scripts/lib/steps/consent.mts";
 import type { StepContext } from "../scripts/lib/steps/engine.mts";
-import { cli, cliWith, recordBuildPr, repository, snapshot, succeeds, temporaryDirectory, testEnvironment, write, cliLaunch } from "./helpers.mts";
+import { cli, cliWith, recordBuildPr, repository, snapshot, succeeds, temporaryDirectory, testEnvironment, write, cliLaunch, launchedEnv } from "./helpers.mts";
 
 // 単体テストはこのプロセスの環境で評価する。conductor の子の中で npm test を走らせても持ち込まない
 delete process.env["HIKYAKU_CONDUCTOR_CHILD"];
@@ -747,8 +747,8 @@ test("CLI: launch は事後同意が有効で、子に同意ゲートの置き�
   const accepted = supervisor("--harm", "高", "--premises", "app.exposure");
   assert.equal(accepted.status, 0, accepted.stderr);
   const output = JSON.parse(accepted.stdout) as { command: string; argv: string[] };
-  assert.ok(output.command.includes("HIKYAKU_ANSWER_DEFER=1"));
-  assert.ok(output.command.includes("HIKYAKU_ANSWER_RISK='高:app.exposure'"));
+  assert.ok(launchedEnv(output).includes("HIKYAKU_ANSWER_DEFER=1"));
+  assert.ok(launchedEnv(output).includes("HIKYAKU_ANSWER_RISK='高:app.exposure'"));
   assert.match(output.argv[2] ?? "", /^続きに進む前に、この監督の答えを記録してください/);
   assert.match(output.argv[2] ?? "", /^- hikyaku ledger conductor-answer build-02 001-test --input='保持を延ばす' --loses "/m);
   assert.match(output.argv[2] ?? "", /AI に任せてよい上限を超える受け入れを、最後のビルドの同意ゲート（事後同意）へ回します/);
@@ -756,12 +756,12 @@ test("CLI: launch は事後同意が有効で、子に同意ゲートの置き�
   // 宣言にある area は害が中でも上限を超え、受け付ける
   const area = supervisor("--harm", "中", "--premises", "area:billing");
   assert.equal(area.status, 0, area.stderr);
-  assert.ok(JSON.parse(area.stdout).command.includes("HIKYAKU_ANSWER_DEFER=1"));
+  assert.ok(launchedEnv(JSON.parse(area.stdout)).includes("HIKYAKU_ANSWER_DEFER=1"));
 
   // 上限以内は DEFER を渡さない
   const within = launch(directory, "builder", "2", "--resume", "s-02", "--message", "answer.txt", "--from", "supervisor", "--ask", "review-findings", "--choice", "proceed", "--harm", "中", "--premises", "app.exposure");
   assert.equal(within.status, 0, within.stderr);
-  assert.ok(!JSON.parse(within.stdout).command.includes("HIKYAKU_ANSWER_DEFER"));
+  assert.ok(!launchedEnv(JSON.parse(within.stdout)).includes("HIKYAKU_ANSWER_DEFER"));
 
   // 前提に宣言以外・宣言に無い area を含めば拒む
   assert.equal(supervisor("--harm", "高", "--premises", "app.exposure,adr:x.md").status, 1);
@@ -787,7 +787,7 @@ test("CLI: launch は事後同意が無効・close-cycle の子・pr を終え�
   const over = () => launch(directory, "builder", "3", "--resume", "s-03", "--message", "answer.txt", "--from", "supervisor", "--ask", "questions", "--harm", "高", "--premises", "app.exposure");
   const before = over();
   assert.equal(before.status, 0, before.stderr);
-  assert.ok(JSON.parse(before.stdout).command.includes("HIKYAKU_ANSWER_DEFER=1"));
+  assert.ok(launchedEnv(JSON.parse(before.stdout)).includes("HIKYAKU_ANSWER_DEFER=1"));
   upToRest(directory, env);
   prDone(directory, 3);
   reported(directory, env, "build-03", "pr", "--result", "done", "--pr", PR(13));

@@ -22,7 +22,7 @@ import {
 import { pluginRoot } from "../scripts/lib/paths.mts";
 import { parsePrReviewState, parsePrView } from "../scripts/lib/github.mts";
 import { planReviewers, planWithoutPr, skipTargetOf, type ReviewerInput } from "../scripts/lib/reviewers.mts";
-import { cli, ESCALATION_BODY, snapshot, succeeds, testEnvironment, withoutGh, workspace, write, cliLaunch, succeedsLaunch } from "./helpers.mts";
+import { cli, ESCALATION_BODY, snapshot, succeeds, testEnvironment, withoutGh, workspace, write, cliLaunch, succeedsLaunch, launchedEnv } from "./helpers.mts";
 
 const settings: AskSettings = {
   gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
@@ -209,6 +209,12 @@ test("conductor: 結果 JSON から session-id と費用を取り出す", () => 
   assert.equal(parsed.outcome, "gate");
   assert.equal(parsed.sessionId, "s-1");
   assert.equal(parsed.costUsd, 1.5);
+
+  // バックグラウンドの実行の出力ファイルには、標準エラーの警告が前後に混ざりうる
+  const mixed = parseResultJson(`warning: something\n${result('<hikyaku-gate id="G4">\nq\n</hikyaku-gate>')}\n`);
+  assert.equal(mixed.outcome, "gate");
+  assert.equal(mixed.sessionId, "s-1");
+  assert.equal(parseResultJson("warning only\n").outcome, "error");
 });
 
 test("conductor: 異常終了は規約違反と区別して error を返し、理由に本文を添える", () => {
@@ -313,8 +319,10 @@ budget_per_run = 2.5
   assert.deepEqual(output.argv.slice(disallowed + 1, disallowed + 4), ["AskUserQuestion", "ScheduleWakeup", "CronCreate"]);
   assert.equal(output.argv[output.argv.indexOf("--max-budget-usd") + 1], "2.5");
   assert.equal(output.argv[output.argv.indexOf("--permission-mode") + 1], "auto", "子は常に auto モード");
-  assert.ok(output.command.endsWith(") < /dev/null > r.json"));
-  assert.match(output.command, /^\(cd \S+hikyaku-001-test-build-01 && HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 /, "子ではバックグラウンドの実行を無効にする");
+  assert.ok(output.command.endsWith(" < /dev/null > r.json"), "--out を渡したときだけリダイレクトする");
+  // 監督の許可ルール Bash(claude -p:*) に当たる形（cd と claude -p だけ。サブシェルも VAR=… の前置きも無い）
+  assert.match(output.command, /^cd \S+hikyaku-001-test-build-01 && claude -p /);
+  assert.match(launchedEnv(output), /^HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1$/, "子ではバックグラウンドの実行を無効にする");
   assert.deepEqual(snapshot(directory), before);
 
   const returned = JSON.parse(succeedsLaunch(

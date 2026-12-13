@@ -2,7 +2,6 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { flagBoolean, flagList, flagString, type ParsedArgs } from "../lib/args.mts";
 import {
@@ -211,8 +210,8 @@ register({
     "                     それ以外は拒みます。拒まれたら --escalate でユーザーに上げます",
     "  --notice           答えではない知らせ（中断からの再開、書き直しの依頼、ブランチを取り込んだ知らせ）",
     "",
-    "--from を添えたときは、子のコマンドの前に答えの環境変数（HIKYAKU_ANSWER_FROM・_ITEMS・_ASK・_CHOICE・",
-    "_RISK・_TOKEN・_DEFER）を置きます。子の中の ledger decide / object は、この値で書ける決定を縛られ、監督の答えの",
+    "--from を添えたときは、子の --settings の env に答えの環境変数（HIKYAKU_ANSWER_FROM・_ITEMS・_ASK・_CHOICE・",
+    "_RISK・_TOKEN・_DEFER）を入れます。子の中の ledger decide / object は、この値で書ける決定を縛られ、監督の答えの",
     "問い・値・申告を決定に必ず残します。JSON の answerToken は、conductor parse --expect-answer に渡します。",
     "",
     "--escalate はユーザーに上げる問いを、子に記録させる固定文（ledger open --type question --who user",
@@ -238,18 +237,23 @@ register({
     "  --allowedTools                既定に [conductor] allowed_tools を足したもの。既定の node は",
     "                                Hikyaku CLI の実行だけで、node -e などは許可しない。git・gh は",
     "                                判定を通すために既定では許可しない",
-    "  --output-format json          結果を --out のファイルに書く（conductor parse の入力）",
+    "  --settings '{\"env\":…}'       子の環境変数（HIKYAKU_CONDUCTOR_CHILD=1・CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1・",
+    "                                答えの環境変数）。コマンドの前に VAR=… を置くと、監督の許可ルール",
+    "                                Bash(claude -p:*) に当たらなくなるため",
+    "  --output-format json          結果を標準出力に JSON で書く（conductor parse の入力）",
     "  < /dev/null                   バックグラウンド起動で stdin を待たないため",
     "",
     "[conductor] budget_per_run が 0 より大きければ --max-budget-usd も入ります。",
     "[conductor.models] のそのフェーズ、無ければ [conductor] model が指定されていれば",
     "--model も入ります。どちらも無ければ Claude Code の既定のモデルで動きます。",
-    "--out を省くと、一時ディレクトリに session-id 入りの名前で書きます。",
+    "結果はファイルへリダイレクトしません。監督は Bash の run_in_background で実行し、その出力ファイル（完了の",
+    "通知にあるパス）を conductor parse に渡します。シェルのリダイレクトはファイルの書き込みとして許可の確認に",
+    "かかり、Bash(claude -p:*) の許可だけでは起動できないためです。--out を渡したときだけ > <file> を足します。",
     "",
     "子は常に作業単位の worktree（conductor worktree add が作る。architect・指摘からの追加設計は architect、",
     "builder と差し戻しの再設計は build-NN、close-cycle は close）で起動します。作業ディレクトリ（--cwd）が",
-    "その worktree でなければエラーにします。command は ( cd <worktree> && … ) のサブシェルで子を起動するので、",
-    "監督の Bash の作業ディレクトリは動きません。JSON の worktree にそのパスが入ります。",
+    "その worktree でなければエラーにします。command は cd <worktree> && claude -p … の形で、バックグラウンドで",
+    "実行すれば監督の Bash の作業ディレクトリは動きません。JSON の worktree にそのパスが入ります。",
     "",
     "--expect-digest には、監督が起動時にユーザーと合意したときの conductor asks の digest を",
     "渡します。設定が変わっていればエラーで止まります。子は .hikyaku.config を書き換えられる",
@@ -391,7 +395,9 @@ register({
     }
 
     const sessionId = resume ?? randomUUID();
-    const out = flagString(args, "out") ?? join(tmpdir(), `hikyaku-conductor-${sessionId}-${Date.now()}.json`);
+    // 既定では結果をファイルへリダイレクトしない。監督は Bash の run_in_background の出力ファイルを parse に渡す。
+    // シェルのリダイレクトはファイルの書き込みとして許可の確認にかかり、Bash(claude -p:*) の許可だけでは起動できない
+    const out = flagString(args, "out");
     // 非対話規約は、この起動で起こりうる場面の節だけを渡す（子の system prompt に毎回足されるため）
     const protocol = writeProtocol(join(pluginRoot(), "skills", "conductor", "references", "headless-protocol.md"), {
       builder: phase === "builder",
@@ -419,16 +425,17 @@ register({
       ...allowedTools,
       ...(config.conductor.budgetPerRun > 0 ? ["--max-budget-usd", String(config.conductor.budgetPerRun)] : []),
       ...(model === undefined ? [] : ["--model", model]),
+      // 子の環境変数は --settings の env で渡す。コマンドの前に VAR=… を置くと、監督の許可ルール
+      // Bash(claude -p:*) に当たらなくなる。子ではバックグラウンドの実行を無効にする（非対話の子はターンを終えると
+      // 完了の通知を待てず、サブエージェント（doc-reviewer・test-spec）やレビューの結果を受け取れずに止まるため）
+      "--settings",
+      JSON.stringify({ env: Object.fromEntries([["HIKYAKU_CONDUCTOR_CHILD", "1"], ...CHILD_ENV, ...answerEnv]) }),
       "--output-format",
       "json",
     ];
-    // 子ではバックグラウンドの実行を無効にする。非対話の子はターンを終えると完了の通知を待てず、
-    // サブエージェント（doc-reviewer・test-spec）やレビューの結果を受け取れずに止まるため
-    const envPrefix = [["HIKYAKU_CONDUCTOR_CHILD", "1"], ...CHILD_ENV, ...answerEnv].map(([key, value]) => `${key}=${shellQuote(value as string)}`).join(" ");
-    // 子はその作業単位の worktree で起動する。サブシェルで cd するのは、監督の Bash の作業ディレクトリを
-    // 動かさないため（取り込みの git はメインの作業ツリーで行う）
-    const child = `${envPrefix} ${argv.map(shellQuote).join(" ")}`;
-    const command = `(cd ${shellQuote(worktree)} && ${child}) < /dev/null > ${shellQuote(out)}`;
+    // 子はその作業単位の worktree で起動する。cd と claude -p だけを && でつなぐ（サブシェルや VAR=… の前置きは
+    // 実行前に確かめられないとして許可の確認にかかる）。バックグラウンドの実行の cd は監督の作業ディレクトリを動かさない
+    const command = `cd ${shellQuote(worktree)} && ${argv.map(shellQuote).join(" ")} < /dev/null${out === undefined ? "" : ` > ${shellQuote(out)}`}`;
 
     emit(
       {
@@ -440,7 +447,7 @@ register({
         answerEnv: Object.fromEntries(answerEnv),
         answerToken,
         resumed: resume !== undefined,
-        resultFile: out,
+        resultFile: out ?? null,
         budgetPerRun: config.conductor.budgetPerRun,
         model: model ?? null,
         allowedTools,
@@ -453,7 +460,7 @@ register({
           `${resume === undefined ? "起動" : "再開"}: ${prompt}`,
           `session-id: ${sessionId}`,
           `worktree: ${worktree}`,
-          `結果: ${out}`,
+          `結果: ${out ?? "バックグラウンドの実行の出力ファイル（完了の通知にあるパス）"}`,
           "",
           command,
         ].join("\n"),
@@ -466,7 +473,8 @@ register({
   summary: "子セッションの結果から gate / done / blocked を取り出し、問いの振り分けを返す",
   usage: "hikyaku conductor parse <result.json> [<cycle>] --expect-digest <digest> [--expect-answer <token>] [--root <path>] [--json]",
   details: [
-    "conductor launch が組み立てたコマンドの結果ファイルを読みます。",
+    "conductor launch が組み立てたコマンドの結果（バックグラウンドの実行の出力ファイル）を読みます。",
+    "前後に標準エラーの行が混ざっていれば、結果の JSON の行を探して読みます。",
     "",
     "  gate       問いで止まった。id と、監督・ユーザーのどちらが答えるか（ask）を返す",
     "  done       フェーズを終えた。next に子が案内した次のコマンド",

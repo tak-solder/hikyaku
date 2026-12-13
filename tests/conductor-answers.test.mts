@@ -18,7 +18,7 @@ import {
   type AskSettings,
 } from "../scripts/lib/conductor.mts";
 import { answerProblem, childAnswer } from "../scripts/lib/ledger.mts";
-import { cli, cliWith, ESCALATION_BODY, succeeds, temporaryDirectory, testEnvironment, workspace, write, cliLaunch, succeedsLaunch } from "./helpers.mts";
+import { cli, cliWith, ESCALATION_BODY, succeeds, temporaryDirectory, testEnvironment, workspace, write, cliLaunch, succeedsLaunch, launchedEnv } from "./helpers.mts";
 
 const settings: AskSettings = {
   gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
@@ -256,10 +256,10 @@ test("CLI: conductor launch は --from も --notice も無い再開を拒み、-
   write(directory, "notice.txt", "conductor ブランチを取り込みました\n");
   const notice = launched(directory, "--resume", "s-1", "--message", "notice.txt", "--notice");
   assert.equal(notice.argv[2], "conductor ブランチを取り込みました");
-  assert.deepEqual(answerVars(notice.command), []);
+  assert.deepEqual(answerVars(launchedEnv(notice)), []);
   assert.equal(launch(directory, "--resume", "s-1", "--message", "notice.txt", "--notice", "--from", "supervisor", "--ask", "G8", "--choice", "approved").status, 1);
   // 回答の無い初回の起動には何も置かない
-  assert.deepEqual(answerVars(launched(directory).command), []);
+  assert.deepEqual(answerVars(launchedEnv(launched(directory))), []);
 });
 
 test("CLI: conductor launch --from user は --closes の未決の事項だけを受け付け、閉じる固定文と環境変数を置く", (t) => {
@@ -267,8 +267,8 @@ test("CLI: conductor launch --from user は --closes の未決の事項だけを
   const q3 = openQuestion(directory);
   const q4 = openQuestion(directory);
   const output = launched(directory, ...RESUME, "--from", "user", "--closes", `${q3},${q4}`);
-  assert.match(output.command, /^\(cd \S+ && HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 HIKYAKU_ANSWER_FROM=user HIKYAKU_ANSWER_ITEMS=/);
-  assert.ok(output.command.includes(`${q3},${q4}`));
+  assert.match(launchedEnv(output), /^HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 HIKYAKU_ANSWER_FROM=user HIKYAKU_ANSWER_ITEMS=/);
+  assert.ok(launchedEnv(output).includes(`${q3},${q4}`));
   assert.ok(output.argv[2]?.startsWith("次の事項はユーザーの答えで閉じます"));
   assert.ok(output.argv[2]?.includes(`ledger decide build-01 ${q3} 001-test --decision decided --by user --input='既存の API は残す'`));
   assert.ok(output.argv[2]?.endsWith("既存の API は残す"));
@@ -334,7 +334,7 @@ test("CLI: conductor launch は初回の起動でも --from を添えれば --me
   assert.equal(output.resumed, false);
   assert.ok(output.argv[2]?.startsWith("/hikyaku:builder 001-test 1\n\n次の事項はユーザーの答えで閉じます"));
   assert.ok(output.argv[2]?.includes(q3));
-  assert.ok(output.command.includes("HIKYAKU_ANSWER_FROM=user"));
+  assert.ok(launchedEnv(output).includes("HIKYAKU_ANSWER_FROM=user"));
   assert.equal(launch(directory, "--message", "answer.txt").status, 1);
 });
 
@@ -370,12 +370,12 @@ test("CLI: conductor launch は確認ゲートの承認も差し戻しも監督�
   const directory = built(t);
   for (const choice of ["approved", "rejected"]) {
     const output = launched(directory, ...RESUME, "--from", "supervisor", "--ask", "G8", "--choice", choice);
-    assert.ok(output.command.includes("HIKYAKU_ANSWER_FROM=supervisor"));
-    assert.ok(output.command.includes("HIKYAKU_ANSWER_ASK=G8"));
-    assert.ok(output.command.includes(`HIKYAKU_ANSWER_CHOICE=${choice}`));
-    assert.ok(output.command.includes("HIKYAKU_ANSWER_TOKEN="));
-    assert.ok(!output.command.includes("HIKYAKU_ANSWER_RISK"));
-    assert.ok(!output.command.includes("HIKYAKU_ANSWER_ITEMS"));
+    assert.ok(launchedEnv(output).includes("HIKYAKU_ANSWER_FROM=supervisor"));
+    assert.ok(launchedEnv(output).includes("HIKYAKU_ANSWER_ASK=G8"));
+    assert.ok(launchedEnv(output).includes(`HIKYAKU_ANSWER_CHOICE=${choice}`));
+    assert.ok(launchedEnv(output).includes("HIKYAKU_ANSWER_TOKEN="));
+    assert.ok(!launchedEnv(output).includes("HIKYAKU_ANSWER_RISK"));
+    assert.ok(!launchedEnv(output).includes("HIKYAKU_ANSWER_ITEMS"));
   }
 });
 
@@ -389,9 +389,9 @@ test("CLI: conductor launch はリスクを受け入れうる答えに申告を�
   assert.equal(run("--ask", "review-findings", "--choice", "fix").status, 0);
 
   const first = launched(directory, ...RESUME, "--from", "supervisor", "--ask", "questions", "--no-risk");
-  assert.match(first.command, /^\(cd \S+ && HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 HIKYAKU_ANSWER_FROM=supervisor HIKYAKU_ANSWER_ASK=questions HIKYAKU_ANSWER_RISK=none HIKYAKU_ANSWER_TOKEN=/);
+  assert.match(launchedEnv(first), /^HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 HIKYAKU_ANSWER_FROM=supervisor HIKYAKU_ANSWER_ASK=questions HIKYAKU_ANSWER_RISK=none HIKYAKU_ANSWER_TOKEN=/);
   assert.equal(typeof first.answerToken, "string");
-  assert.ok(first.command.includes(`HIKYAKU_ANSWER_TOKEN=${first.answerToken}`));
+  assert.ok(launchedEnv(first).includes(`HIKYAKU_ANSWER_TOKEN=${first.answerToken}`));
   const second = launched(directory, ...RESUME, "--from", "supervisor", "--ask", "questions", "--no-risk");
   assert.notEqual(second.answerToken, first.answerToken);
 });
@@ -414,8 +414,8 @@ const MEDIUM = '\n[app]\nexposure = "internal"\ndata = "none"\nimpact = "low"\n'
 test("CLI: conductor launch は上限以内の申告を受け付け、上限を超える申告は事後同意が有効でなければ（選んだだけでマージされていなければ）拒む", (t) => {
   const directory = declared(t, MEDIUM);
   const within = launched(directory, ...RESUME, "--from", "supervisor", "--ask", "review-findings", "--choice", "proceed", "--harm", "中", "--premises", "app.exposure");
-  assert.ok(within.command.includes("HIKYAKU_ANSWER_CHOICE=proceed"));
-  assert.ok(within.command.includes("HIKYAKU_ANSWER_RISK='中:app.exposure'"));
+  assert.ok(launchedEnv(within).includes("HIKYAKU_ANSWER_CHOICE=proceed"));
+  assert.ok(launchedEnv(within).includes("HIKYAKU_ANSWER_RISK='中:app.exposure'"));
   const over = launch(directory, ...RESUME, "--from", "supervisor", "--ask", "questions", "--harm", "高", "--premises", "app.exposure");
   assert.equal(over.status, 1);
   assert.match(over.stderr, /上限を超える/);
@@ -437,7 +437,7 @@ test("CLI: conductor launch --escalate はユーザーに上げる問いを記�
   assert.ok(output.argv[2]?.includes("hikyaku ledger open build-01 001-test --type question --who user --when now --ask G8"));
   assert.match(output.argv[2] ?? "", /コミットして push/);
   assert.match(output.argv[2] ?? "", /waiting: <記録した ID>/);
-  assert.deepEqual(answerVars(output.command), []);
+  assert.deepEqual(answerVars(launchedEnv(output)), []);
 
   const other = (phase: string, ask: string) =>
     JSON.parse(succeedsLaunch(directory, "conductor", "launch", phase, "001", "--resume", "s-1", "--escalate", "--ask", ask, "--expect-digest", digest(directory), "--json")).argv[2] as string;
@@ -478,7 +478,7 @@ test("CLI: conductor launch は子が G3 の確認の回で止まっていれば
       "--from", "supervisor", "--ask", "G3", "--choice", choice, "--expect-digest", digest(directory), "--json");
   const accepted = run("recommended");
   assert.equal(accepted.status, 0, accepted.stderr);
-  assert.ok(JSON.parse(accepted.stdout).command.includes("HIKYAKU_ANSWER_FROM=supervisor"));
+  assert.ok(launchedEnv(JSON.parse(accepted.stdout)).includes("HIKYAKU_ANSWER_FROM=supervisor"));
   const other = run("other");
   assert.equal(other.status, 1);
   assert.match(other.stderr, /--escalate/);

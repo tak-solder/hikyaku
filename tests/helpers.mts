@@ -285,3 +285,19 @@ export function succeedsLaunch(directory: string, ...args: string[]): string {
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
 }
+
+/**
+ * conductor launch の出力（argv）から、子の --settings の env を `KEY=値` を空白でつないだ1行にする
+ * （値はシェルの単一引用符でくくる。以前の、コマンドの前に置いていた形と同じ見え方でテストする）
+ */
+export function launchedEnv(output: { argv: string[] }): string {
+  const index = output.argv.indexOf("--settings");
+  if (index < 0) return "";
+  const env = (JSON.parse(output.argv[index + 1] as string) as { env?: Record<string, string> }).env ?? {};
+  return Object.entries(env).map(([key, value]) => `${key}=${shellQuoteValue(value)}`).join(" ");
+}
+
+function shellQuoteValue(value: string): string {
+  if (/^[A-Za-z0-9_./:=@%+-]+$/.test(value)) return value;
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}

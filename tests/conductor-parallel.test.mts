@@ -248,7 +248,7 @@ test("CLI: conductor slots は完了したビルドの worktree を stale とし
   assert.ok(existsSync(added.path));
 });
 
-test("CLI: conductor launch は作業単位の worktree の中でしか組み立てず、サブシェルで worktree に入って子を起動する", (t) => {
+test("CLI: conductor launch は作業単位の worktree の中でしか組み立てず、cd してから子を起動する", (t) => {
   const directory = conductorWorkspace(t);
   const expected = digestOf(directory);
   const outside = cli(directory, "conductor", "launch", "builder", "001", "1", "--expect-digest", expected);
@@ -265,8 +265,11 @@ test("CLI: conductor launch は作業単位の worktree の中でしか組み立
 
   const inTree = JSON.parse(succeeds(added.path, "conductor", "launch", "builder", "001", "1", "--out", "r.json", "--expect-digest", expected, "--json"));
   assert.equal(realpathSync(inTree.worktree), realpathSync(added.path));
-  assert.ok(inTree.command.startsWith(`(cd ${inTree.worktree} && HIKYAKU_CONDUCTOR_CHILD=1 `), inTree.command);
-  assert.ok(inTree.command.endsWith(") < /dev/null > r.json"));
+  assert.ok(inTree.command.startsWith(`cd ${inTree.worktree} && claude -p `), inTree.command);
+  assert.ok(inTree.command.endsWith(" < /dev/null > r.json"));
+  const plain = JSON.parse(succeeds(added.path, "conductor", "launch", "builder", "001", "1", "--expect-digest", expected, "--json"));
+  assert.ok(plain.command.endsWith(" --output-format json < /dev/null"), "既定では結果をリダイレクトしない（バックグラウンドの出力ファイルを読む）");
+  assert.equal(plain.resultFile, null);
   const viaCwd = JSON.parse(succeeds(directory, "conductor", "launch", "builder", "001", "1", "--expect-digest", expected, "--cwd", added.path, "--json"));
   assert.equal(viaCwd.worktree, inTree.worktree, "--cwd でも同じ");
 

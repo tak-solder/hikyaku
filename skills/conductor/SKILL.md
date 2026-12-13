@@ -41,7 +41,8 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
   動かさない**（取り込みの git をそこで行うため）
   - 子の作業単位を読む Hikyaku CLI には `--cwd {path}` を付ける（`conductor launch` / `parse`・`cycle status`・
     `branch verify`・`ledger consent-list`・`pr create` など）。`launch` は `{path}` の外では組み立てを拒む
-  - worktree の中の git は `git -C {path} …`、テストはサブシェル `(cd {path} && {テストのコマンド})` で実行する。
+  - worktree の中の git は `git -C {path} …`、テストは `cd {path} && {テストのコマンド}` を `run_in_background` で実行する
+    （前景の `cd` は監督の作業ディレクトリを動かす。サブシェル `( … )` は許可の確認にかかる）。
     子の成果物は `{path}` の下で読む
 - **ビルドの並列数は `conductor asks` の `parallel` に従う。** 何を今起動するかは `conductor slots` が決め、
   監督は選ばない（並列数が 1 でも同じ）。architect・close-cycle は常に1つずつ
@@ -239,13 +240,14 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {architect|bui
 ```
 
 - [ ] 返ってきた `command` を **Bash の `run_in_background` で実行**する（`timeout` は最大値にする）
-  - `command` は `(cd {path} && …)` のサブシェルで子を起動するので、監督の作業ディレクトリは動かない
+  - `command` は `cd {path} && claude -p …` の形で、そのまま実行する（書き換えると許可ルール `Bash(claude -p:*)` に
+    当たらなくなる）。バックグラウンドの実行なので、監督の作業ディレクトリは動かない
   - 子は10分を超えうる。フォアグラウンドで待たない。完了の通知を待ち、ポーリングしない
   - 起動が許可ルールで拒否されたら、`Bash(claude -p:*)` を許可するようユーザーに案内して止まる
-- [ ] 完了したら結果を解析する
+- [ ] 完了したら結果を解析する。`{出力ファイル}` は、完了の通知にあるバックグラウンドの実行の出力ファイル
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor parse {resultFile} {cycle} --cwd {path} --expect-digest {digest} \
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor parse {出力ファイル} {cycle} --cwd {path} --expect-digest {digest} \
   [--expect-answer {answerToken}] --json
 ```
 
@@ -550,7 +552,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready close {cycle} --pr {CL
 | 時点 | 行うこと |
 |---|---|
 | G8 の前 | plan.md と test-spec.md が、issue.md の受け入れ基準をすべて網羅しているかを読む |
-| builder の done の後 | テストを `{path}` で自分で再実行する（`(cd {path} && …)`）。差分（`git -C {path} diff {conductor}...HEAD --stat` と主要ファイル）が plan.md の範囲に収まっているかを読む |
+| builder の done の後 | テストを `{path}` で自分で再実行する（`cd {path} && …` を `run_in_background` で）。差分（`git -C {path} diff {conductor}...HEAD --stat` と主要ファイル）が plan.md の範囲に収まっているかを読む |
 
 テストのコマンドは handoff.md / plan.md から引く。再実行に許可が要ればユーザーに案内する。
 
