@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **builder は予測ピークが見積もりの上限を超えたとき、分割の検討の前にユーザーに確かめる**: `split` ステップ（`skills/builder/steps/split.md`）は、上限を超えたことと見積もりの内訳を報告し、分割の検討に進むかを `AskUserQuestion` で尋ねる（ask: split-check）。進むなら従来どおり build-manager を呼び、分割せずに進めるなら `split` を `skipped` で報告して先へ進む（`split` を skippable にした）。conductor の子では監督が答え、安全側は「分割を検討する」だけ
 
+- **close の PR の「Hikyaku への報告」を、そのまま issue に貼れるコードブロックにした**: `skills/close-cycle/steps/pr.md` は、報告を `- [ ] {報告内容}` の1件1行で、プロジェクトの固有名を含めずに一般化してコードブロックに並べ、貼り先と「詳しく伝えたい項目は詳しいフィードバックで別に起票する」案内を添える。あわせて Hikyaku の issue テンプレートを、貼るだけの「簡易フィードバック」（`.github/ISSUE_TEMPLATE/feedback-quick.yml`）と、1件ずつ詳しく書く「詳しいフィードバック」（`feedback.yml` から `feedback-detail.yml` に改名）の2種類にした
+
 - **architect の手順に、#156 で挙がった抜けを足した**:
   - 移行の段階の例を「… → 旧形式の削除 → 移行用の処理の削除」まで伸ばし、移行のために足す処理（二重書き込み・変換・互換の分岐・フラグ）を消す段まで書くようにした（`design-delta.md`・templates.md）
   - G3 で、どの案を選んでも同じになる判断を trade-off表の前に一覧で示す。分岐の無い判断は ADR に残らないため
