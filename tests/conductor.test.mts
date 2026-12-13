@@ -22,7 +22,7 @@ import {
 import { pluginRoot } from "../scripts/lib/paths.mts";
 import { parsePrReviewState, parsePrView } from "../scripts/lib/github.mts";
 import { planReviewers, planWithoutPr, skipTargetOf, type ReviewerInput } from "../scripts/lib/reviewers.mts";
-import { cli, ESCALATION_BODY, snapshot, succeeds, testEnvironment, withoutGh, workspace, write } from "./helpers.mts";
+import { cli, ESCALATION_BODY, snapshot, succeeds, testEnvironment, withoutGh, workspace, write, cliLaunch, succeedsLaunch, launchedEnv } from "./helpers.mts";
 
 const settings: AskSettings = {
   gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
@@ -209,6 +209,12 @@ test("conductor: 結果 JSON から session-id と費用を取り出す", () => 
   assert.equal(parsed.outcome, "gate");
   assert.equal(parsed.sessionId, "s-1");
   assert.equal(parsed.costUsd, 1.5);
+
+  // バックグラウンドの実行の出力ファイルには、標準エラーの警告が前後に混ざりうる
+  const mixed = parseResultJson(`warning: something\n${result('<hikyaku-gate id="G4">\nq\n</hikyaku-gate>')}\n`);
+  assert.equal(mixed.outcome, "gate");
+  assert.equal(mixed.sessionId, "s-1");
+  assert.equal(parseResultJson("warning only\n").outcome, "error");
 });
 
 test("conductor: 異常終了は規約違反と区別して error を返し、理由に本文を添える", () => {
@@ -300,7 +306,7 @@ budget_per_run = 2.5
 `);
   const expected = digest(directory);
   const before = snapshot(directory);
-  const output = JSON.parse(succeeds(
+  const output = JSON.parse(succeedsLaunch(
     directory, "conductor", "launch", "builder", "001", "1", "--out", "r.json", "--expect-digest", expected, "--json",
   ));
   assert.equal(output.prompt, "/hikyaku:builder 001-test 1");
@@ -313,11 +319,13 @@ budget_per_run = 2.5
   assert.deepEqual(output.argv.slice(disallowed + 1, disallowed + 4), ["AskUserQuestion", "ScheduleWakeup", "CronCreate"]);
   assert.equal(output.argv[output.argv.indexOf("--max-budget-usd") + 1], "2.5");
   assert.equal(output.argv[output.argv.indexOf("--permission-mode") + 1], "auto", "子は常に auto モード");
-  assert.ok(output.command.endsWith("< /dev/null > r.json"));
-  assert.match(output.command, /^HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 /, "子ではバックグラウンドの実行を無効にする");
+  assert.ok(output.command.endsWith(" < /dev/null > r.json"), "--out を渡したときだけリダイレクトする");
+  // 監督の許可ルール Bash(claude -p:*) に当たる形（cd と claude -p だけ。サブシェルも VAR=… の前置きも無い）
+  assert.match(output.command, /^cd \S+hikyaku-001-test-build-01 && claude -p /);
+  assert.match(launchedEnv(output), /^HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1$/, "子ではバックグラウンドの実行を無効にする");
   assert.deepEqual(snapshot(directory), before);
 
-  const returned = JSON.parse(succeeds(
+  const returned = JSON.parse(succeedsLaunch(
     directory, "conductor", "launch", "architect", "001", "build-01", "--expect-digest", expected, "--json",
   ));
   assert.equal(returned.prompt, "/hikyaku:architect 001-test build-01");
@@ -326,12 +334,12 @@ budget_per_run = 2.5
 test("CLI: conductor launch の architect add は指摘のファイルを必須とし、プロンプトの add の後ろに続ける", (t) => {
   const directory = workspace(t, true);
   const expected = digest(directory);
-  const missing = cli(directory, "conductor", "launch", "architect", "001", "add", "--expect-digest", expected);
+  const missing = cliLaunch(directory, "conductor", "launch", "architect", "001", "add", "--expect-digest", expected);
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /--message で渡してください/);
 
   write(directory, "findings.md", "PR #9 の指摘: 削除の取り消しができない\n");
-  const output = JSON.parse(succeeds(
+  const output = JSON.parse(succeedsLaunch(
     directory, "conductor", "launch", "architect", "001", "add", "--message", join(directory, "findings.md"),
     "--expect-digest", expected, "--json",
   ));
@@ -341,7 +349,7 @@ test("CLI: conductor launch の architect add は指摘のファイルを必須�
 
   // 再開は通常どおり、回答だけを渡す
   write(directory, "answer.md", "回答（委任された判断）: 承認\n");
-  const resumed = JSON.parse(succeeds(
+  const resumed = JSON.parse(succeedsLaunch(
     directory, "conductor", "launch", "architect", "001", "add", "--resume", output.sessionId,
     "--message", join(directory, "answer.md"), "--from", "supervisor", "--ask", "G6", "--choice", "approved",
     "--expect-digest", expected, "--json",
@@ -355,7 +363,7 @@ test("CLI: conductor launch は再開時に回答ファイルを渡し、組で�
   succeeds(directory, "tasklist", "add", "001", "--title", "export", "--peak", "350k");
   write(directory, "answer.txt", "回答（委任された判断）: 承認する\n");
   const expected = digest(directory);
-  const output = JSON.parse(succeeds(
+  const output = JSON.parse(succeedsLaunch(
     directory, "conductor", "launch", "builder", "001", "1", "--resume", "s-1", "--message", "answer.txt",
     "--from", "supervisor", "--ask", "G8", "--choice", "approved", "--expect-digest", expected, "--json",
   ));
@@ -365,12 +373,12 @@ test("CLI: conductor launch は再開時に回答ファイルを渡し、組で�
   assert.ok(output.argv.includes("--resume"));
   assert.equal(output.argv.includes("--max-budget-usd"), false);
 
-  const launch = (...args: string[]) => cli(directory, "conductor", "launch", ...args, "--expect-digest", expected);
+  const launch = (...args: string[]) => cliLaunch(directory, "conductor", "launch", ...args, "--expect-digest", expected);
   assert.equal(launch("builder", "001", "1", "--resume", "s-1").status, 1);
   assert.equal(launch("builder", "001").status, 1);
   assert.equal(launch("builder", "001", "9").status, 1);
   assert.equal(launch("planner", "001").status, 1);
-  assert.equal(cli(directory, "conductor", "launch", "builder", "001", "1").status, 1);
+  assert.equal(cliLaunch(directory, "conductor", "launch", "builder", "001", "1").status, 1);
 });
 
 test("CLI: conductor parse は gate の振り分けまで返す", (t) => {
@@ -407,7 +415,7 @@ test("CLI: [conductor] 以外の設定（base_branch やサイクル設定）が
   const directory = workspace(t, true);
   succeeds(directory, "tasklist", "add", "001", "--title", "export", "--peak", "350k");
   const agreed = digest(directory);
-  const launch = () => cli(directory, "conductor", "launch", "builder", "001", "1", "--expect-digest", agreed);
+  const launch = () => cliLaunch(directory, "conductor", "launch", "builder", "001", "1", "--expect-digest", agreed);
   assert.equal(launch().status, 0);
   write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", '[branch]\nprefix = "other"\n');
   assert.equal(launch().status, 1);
@@ -474,7 +482,7 @@ test("CLI: [conductor.models] のフェーズ、無ければ model を --model �
   const directory = workspace(t, true);
   succeeds(directory, "tasklist", "add", "001", "--title", "export", "--peak", "350k");
   const modelOf = (...args: string[]) => {
-    const output = JSON.parse(succeeds(
+    const output = JSON.parse(succeedsLaunch(
       directory, "conductor", "launch", ...args, "--expect-digest", digest(directory), "--json",
     ));
     const index = output.argv.indexOf("--model");

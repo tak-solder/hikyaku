@@ -38,6 +38,7 @@ import {
   checkConductorAsks,
   CONDUCTOR_PHASES,
   DEFAULT_CONDUCTOR,
+  MAX_PARALLEL_ENV,
   type ConductorConfig,
   type ConductorPhase,
 } from "./conductor.mts";
@@ -588,6 +589,8 @@ const CONDUCTOR_KEYS = [
   "review_timeout",
   "model",
   "models",
+  "max_parallel",
+  "worktree_setup",
 ];
 
 /**
@@ -608,7 +611,7 @@ export function retiredConductorKeys(table: TomlTable): string[] {
  * [conductor] を読む。配列はキー単位のマージなので、サイクル設定に書くと
  * ルート設定の配列を置き換える（足し合わせない）
  */
-function readConductor(table: TomlTable | undefined): ConductorConfig {
+function readConductor(table: TomlTable | undefined, env: NodeJS.ProcessEnv = process.env): ConductorConfig {
   const where = "[conductor]";
   assertKnownKeys(table, CONDUCTOR_KEYS, where);
   const budget = readNumber(table, "budget_per_run", where) ?? DEFAULT_CONDUCTOR.budgetPerRun;
@@ -625,9 +628,47 @@ function readConductor(table: TomlTable | undefined): ConductorConfig {
     reviewTimeoutMinutes: readTimeout(table, where),
     model: readModel(table, "model", where),
     models: readConductorModels(readConductorModelsTable(table, where)),
+    ...readMaxParallel(table, where, env),
+    worktreeSetup: readWorktreeSetup(table, where),
   };
   checkConductorAsks(conductor, where);
   return conductor;
+}
+
+/** 子の worktree の準備のコマンド。空文字は「書いたのに何もしない」と区別できないので止める */
+function readWorktreeSetup(table: TomlTable | undefined, where: string): string | undefined {
+  const value = readString(table, "worktree_setup", where);
+  if (value !== undefined && value.trim() === "") {
+    throw new HikyakuError(`${where}.worktree_setup に空文字は指定できません`, "準備が要らなければ、キーごと消してください。");
+  }
+  return value;
+}
+
+/**
+ * 同時に走らせるビルドの子の数。環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が設定ファイルより優先する。
+ * 範囲外や整数でない値を黙って丸めると、設定したつもりの並列数で動かないので、どちらもエラーにする
+ */
+function readMaxParallel(
+  table: TomlTable | undefined,
+  where: string,
+  env: NodeJS.ProcessEnv,
+): Pick<ConductorConfig, "maxParallel" | "maxParallelSource"> {
+  // 上限は設けない。並べるほど監督のコンテキスト・取り込みの衝突・利用上限が重くなるのは、選んだ人が引き受ける
+  const range = "1 以上の整数";
+  const raw = env[MAX_PARALLEL_ENV]?.trim();
+  if (raw !== undefined && raw !== "") {
+    const value = Number(raw);
+    if (!/^\d+$/.test(raw) || value < 1) {
+      throw new HikyakuError(`環境変数 ${MAX_PARALLEL_ENV} の値が不正です: ${raw}`, `${range}で指定してください（1 は逐次）。`);
+    }
+    return { maxParallel: value, maxParallelSource: "env" };
+  }
+  const value = readInteger(table, "max_parallel", where);
+  if (value === undefined) return { maxParallel: DEFAULT_CONDUCTOR.maxParallel, maxParallelSource: "default" };
+  if (value < 1) {
+    throw new HikyakuError(`${where}.max_parallel は${range}で指定してください（1 は逐次）`);
+  }
+  return { maxParallel: value, maxParallelSource: "config" };
 }
 
 /**
