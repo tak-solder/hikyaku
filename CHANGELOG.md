@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.2.0]
+
+### Changed
+
+- **builder はセキュリティレビューの起動を尋ねる前に、コードレビューを起動する**: `skills/builder/steps/review.md` の手順を、code のレビュー（`review run code`）をバックグラウンドで起動 → `security_review = "recommended"` で判定基準に該当すれば `AskUserQuestion` で起動を確認（ask: security-review）→ 起動するなら security のレビューを並列に起動、の順にした。これまでは確認の答えを待ってから2つを起動していたため、答えるまでコードレビューも始まらなかった。conductor の子では従来どおり1つずつ前景で実行し、問いで止まるのは code のレビューを終えたあと
+
+### Migration
+
+- 対応は不要
+
 ## [3.1.1]
 
 ### Changed

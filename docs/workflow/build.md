@@ -124,7 +124,7 @@ builder は永続ドキュメントを読むだけです。実装中に設計と
 | `recommended`（express / economy / standard） | 判定基準に該当する場合のみ、起動するか確認する |
 | `off`（個別キーで明示したときだけ） | 起動しない |
 
-既定の判定基準は個人情報・秘密情報、認証・認可、決済の3カテゴリです。プロダクト固有の基準は `[review.security].triggers` で置き換えられます（[.hikyaku.config](../configuration/config-file.md#reviewsecurity)）。該当すると判断された場合は根拠が一行で示されるので、外れていれば断ってください。
+既定の判定基準は個人情報・秘密情報、認証・認可、決済の3カテゴリです。プロダクト固有の基準は `[review.security].triggers` で置き換えられます（[.hikyaku.config](../configuration/config-file.md#reviewsecurity)）。該当すると判断された場合は根拠が一行で示されるので、外れていれば断ってください。この確認はコードレビューを起動したあとに出るので、答えるまでのあいだもコードレビューは進みます。
 
 Claude でセキュリティレビューを行うときは `/security-review` を使います。ただし `/security-review` は origin のデフォルトブランチとの差分を見るため、スタックしたビルドでは先行ビルドの差分が混ざります。origin/HEAD が無いリポジトリでは、エラーにならずに空の結果を返します。そこでこの2つの場合と Codex では、観点と差分の基準を書いた指示文を渡す形で代えます。
 
