@@ -558,6 +558,27 @@ test("step: 振り返りを PR 前に終え、完了の記録のあと PR の作
   assert.equal(cli(directory, "tasklist", "read", "001").stdout.includes("[#1](https://github.com/o/r/pull/1)"), true, "このマシンでは publish の PR を表示に使う");
 });
 
+test("step feedback: PR を出したあとの修正を記録し、手順の現在地は変えない", (t) => {
+  const directory = built(t);
+  const early = cli(directory, "step", "feedback", "build-01", "001", "--summary", "直した");
+  assert.equal(early.status, 1, "PR を出す前は記録しない");
+  assert.match(early.stderr, /まだ PR を出していません/);
+
+  const done: Record<string, unknown> = { at: "2026-12-01T00:00:00Z", skill: "builder", step: "pr", result: "done" };
+  write(directory, `${BUILD}/progress.jsonl`, `${JSON.stringify(done)}\n`);
+  const before = cli(directory, "step", "next", "build-01", "001", "--json").stdout;
+  const noSummary = cli(directory, "step", "feedback", "build-01", "001");
+  assert.equal(noSummary.status, 1);
+  const recorded = JSON.parse(succeeds(directory, "step", "feedback", "build-01", "001",
+    "--summary", "境界値の指摘を受けてテストを足した", "--source", "https://github.com/o/r/pull/1#discussion_r1", "--json"));
+  assert.equal(recorded.count, 1);
+  const last = events(directory).at(-1);
+  assert.deepEqual([last?.["step"], last?.["result"], last?.["reason"], last?.["sources"]],
+    ["pr-feedback", "done", "境界値の指摘を受けてテストを足した", ["https://github.com/o/r/pull/1#discussion_r1"]]);
+  assert.equal(cli(directory, "step", "next", "build-01", "001", "--json").stdout, before, "現在地は変わらない");
+  assert.match(succeeds(directory, "step", "status", "build-01", "001"), /PR を出したあとの修正（1 回）:\n.*境界値の指摘を受けてテストを足した/);
+});
+
 test("engine: PR を作るステップは、記録に PR の無い done を完了とみなさない", () => {
   const skill: SkillSteps = { skill: "helper", steps: [{ id: "pr", kind: "run", title: "PR", recordsPr: true }] };
   const at = "2026-11-13T00:00:00Z";

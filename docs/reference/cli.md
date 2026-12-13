@@ -130,6 +130,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `step next <phase> [<cycle>]` | フェーズの中の次の1手を知りたいとき（スキルの転送ループが呼ぶ） |
 | `step report <phase> <step> [<cycle>] --result <結果>` | 1手の結果を記録するとき。記録したあと次の1手を返す |
 | `step status <phase> [<cycle>]` | 手順の一覧と、それぞれが完了・スキップ・未完了・対象外のどれかを見たいとき |
+| `step feedback <phase> [<cycle>] --summary <指摘と直したこと> [--source <URL>,...]` | PR を出したあとに、レビューの指摘などで直したことを `progress.jsonl` に記録するとき。手順の現在地は変えない。修正と同じコミットに入れ、修正ごとに1回だけ push する。記録は `step status` に並ぶ |
 | `step restart <phase> [<cycle>] [--round <回の種類>] --reason <理由>` | 同じ作業単位で手順を最初から回し直すとき（architect の再設計・追加設計、token-guide の新しい回、内部スキルの呼び直し） |
 | `step where [<cycle>]` | このチェックアウトで、どの作業単位の手順が途中かを知りたいとき（navigator が呼ぶ） |
 | `step hook stop` | Claude Code の Stop フックとして呼ばれる。手で実行するものではない |
@@ -216,6 +217,7 @@ build-manager や retrospective のような内部スキルは、`--skill` を�
 | `pr body <phase> [<cycle>]` | PR を作る直前（通常は各スキルが呼ぶ）。本文にそのまま貼る節（差分の事実・宣言の変更・未決事項・サイクルの issue への参照）をまとめて出す。マージの前にユーザーが同意する項目に決定が足りなければ、本文を出さずに終了コード 2 で止まる |
 | `pr create <phase> [<cycle>] --base <branch> --body-file <path>` | フェーズの Draft PR を作るとき（通常は各スキルが呼ぶ）。タイトルは `pr title` と同じ規則で付く。同じ向きで開いている PR があれば作らずに返す。Draft に対応していないリポジトリでは Draft を外して作る。REST だけを使うので、GraphQL が使えない環境でも動く。本文が各スキルの書く下書き（`.tmp/hikyaku-pr-<phase>.md`）なら、PR を作ったあとに消す（コミットしない下書きが次のビルドの差分の事実に並んだり、conductor の子の worktree を外せなくしたりしないように） |
 | `pr update-body --pr <PR> --body-file <path>` | PR の本文を丸ごと差し替えるとき（conductor の最後の PR の一覧への追記など）。REST だけを使う |
+| `pr update-body <phase> [<cycle>] --pr <PR> --facts` | PR を出したあとに直したとき、本文のうち `pr body` が出した事実の節（目印 `<!-- hikyaku:facts -->` の間）だけを、いまの差分で作り直すとき。人が書いた部分は残る。コミットも push もしない |
 | `pr ready` | 設定と実行元に従って Draft PR を公開するとき。conductor は取り込み前の公開にも使う。`gh` が使えなくても止めず、代わりに行うことを示す（取り込み前の `--for-merge` だけは止める）（GraphQL が使えない環境では REST に切り替える。[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
 | `pr request-reviewers <phase> [<cycle>] --pr <PR>` | PR を作った直後に、設定のレビュアーをアサインするとき（通常は各スキルが呼ぶ）。`gh` が使えなくても止めず、代わりに依頼するレビュアーを示す（GraphQL が使えない環境では REST に切り替える。[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
 

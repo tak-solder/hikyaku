@@ -23,6 +23,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - 監督は、ほかのビルドを先に取り込んだあとで取り込むビルドについて、マージ後 push の前に conductor ブランチでテストを再実行する
 - **`hikyaku config validate` を足した**: リポジトリルートと、`cycles.md` にある各サイクルの `.hikyaku.config` を1つずつ読み、存在しないキー（綴りの近いキーがあれば「もしかして」で候補を添える）・型の誤りと範囲外の値・廃止キー・その設定ファイルには書けないキーを、設定ファイルごとにまとめて示す。ほかに問題が無ければ実際に読み込んで、キー同士の関係（`[context]` の `merge_ratio` < `estimate_ratio` など）も確かめる。読み取り専用で、ルートと進行中のサイクルの設定に問題があれば終了コード 2、閉じたサイクルの設定の問題は警告にとどめる（[#147](https://github.com/tak-solder/hikyaku/issues/147)）
 
+- **PR を出したあとの修正を、本文の事実と記録に残すようにした**
+  - `pr body` の出力を目印（`<!-- hikyaku:facts -->` と `<!-- /hikyaku:facts -->`）で囲む。`pr update-body <phase> [<cycle>] --pr <PR> --facts` を足し、いまの PR の本文のうち目印の間だけを、いまの差分で作り直す（人が書いた部分は残す。目印の無い以前の PR では末尾に足す）。レビュー対応でテストを消したり期待値を緩めたりしても、差分の事実が PR を作ったときのまま残っていたため。GitHub の API で本文を変えるだけで、コミットも push もしない
+  - `step feedback <phase> [<cycle>] --summary <指摘と直したこと> [--source <URL>,...]` を足した。PR を出したあと（pr の done のあと）の修正を `progress.jsonl` に `pr-feedback` として記録し、`step status` に並べる。手順の現在地は変えない
+  - builder の `references/pr-feedback.md` と patch の「PR レビュー指摘への対応」を、修正・ドキュメント・振り返りの追記・修正の記録（と同意の決定）を1つのコミットにして修正ごとに1回だけ push し、そのあと `pr update-body --facts` で本文の事実の節を作り直す手順にした
+
 ### Changed
 
 - `conductor asks` / `launch` / `parse` の設定のダイジェストに含める設定ファイルのパスを、リポジトリからの相対パスにした。worktree で読んでも同じ設定なら同じ値になるようにするため。値が変わるので、更新の前に合意した監督のセッションは起動し直す

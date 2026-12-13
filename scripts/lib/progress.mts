@@ -39,6 +39,12 @@ export const STEP_RESULTS: StepResult[] = ["done", "skipped", "approved", "rejec
 export const RESTART = "restart";
 export const RESTART_STEP = "*";
 
+/**
+ * PR を作ったあとに、レビューの指摘などで直したことの記録（step feedback）。手順のステップではないので、
+ * 現在地の導出には使わない（engine はステップの定義に無い記録を読まない）。修正と同じコミットに入れる
+ */
+export const FEEDBACK_STEP = "pr-feedback";
+
 export interface ProgressEvent {
   at: string;
   /** 報告したスキル（builder / build-manager など） */
@@ -78,6 +84,8 @@ export interface ProgressEvent {
   adopted?: number;
   /** 報告で添えた PR（URL か番号。pr ステップ） */
   pr?: string;
+  /** PR を作ったあとの修正の記録（step feedback）が拾った指摘の出どころ（レビューコメントの URL など） */
+  sources?: string[];
   /** 報告した時点のメインセッションのコンテキスト（#68）。計測できなければ記録しない */
   context?: number;
   /** 計測できなかった理由 */
