@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { DecideRecord } from "../scripts/lib/ledger.mts";
-import { acceptedPeak, type AcceptanceInput } from "../scripts/lib/peak-acceptance.mts";
+import { acceptedPeak, acceptedPeakOf, type AcceptanceInput } from "../scripts/lib/peak-acceptance.mts";
 import type { ProgressEvent } from "../scripts/lib/progress.mts";
+import type { StepContext } from "../scripts/lib/steps/engine.mts";
 
 const LIMIT = 600_000;
 
@@ -57,4 +61,22 @@ test("peak-acceptance: split と G6 の両方があれば、大きいほうで�
     { at: "2026-12-02T00:00:02Z", skill: "builder", step: "split", result: "skipped", reason: "進める" },
   ];
   assert.deepEqual(acceptedPeak(input({ buildEvents, designEvents: [g6("2026-12-01T00:00:10Z")] })), { peak: 700_000, source: "split" });
+});
+
+test("peak-acceptance: 監督の答え（決定の記録）を読めなければ、ビルドの中の G6 の承認も数えない", () => {
+  const directory = mkdtempSync(join(tmpdir(), "hikyaku-peak-"));
+  try {
+    mkdirSync(join(directory, "build-01"), { recursive: true });
+    writeFileSync(join(directory, "build-01", "decisions.jsonl"), "{壊れた行\n");
+    const ctx = {
+      config: { context: { limit: LIMIT } },
+      cycle: { directory, builds: [{ id: "1", peak: 650_000 }] },
+      unit: "build-01",
+      unitDirectory: join(directory, "build-01"),
+      events: [g6("2026-12-01T00:00:10Z")],
+    } as unknown as StepContext;
+    assert.equal(acceptedPeakOf(ctx), undefined);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

@@ -28,7 +28,7 @@ register({
   options: ["no-fetch"],
   maxOperands: 2,
   details: [
-    "各フェーズの PR を作る手順（planner・architect・builder・close-cycle の pr、patch の publish）が、本文にそのまま貼る",
+    "各フェーズの PR の本文を組み立てる手順（planner・architect・builder・close-cycle の pr、patch の publish）が、本文にそのまま貼る",
     "部分を1回で出します。中身は次のコマンドの出力と同じで、中身の無い節は出しません。",
     "",
     "  差分の事実       diff facts <build-NN> --format pr（ビルドだけ）",
@@ -37,7 +37,7 @@ register({
     "  issue への参照   external ref <phase>（本文の末尾。patch には付けない）",
     "",
     "**マージの前にユーザーが同意する項目に決定が足りなければ、本文を出さずに終了コード 2 で止まります。**",
-    "判定は PR を作るステップ（pr。patch は publish）が done を受け付けるかと同じで、直し方も同じ文面で返します。",
+    "判定は完了を記録するステップ（pr。patch は publish）が done を受け付けるかと同じで、直し方も同じ文面で返します。",
     "PR を作ってから決定の不足に気づかないよう、本文を作る前に確かめるためです。",
     "",
     `出力は目印（${FACTS_BEGIN} と ${FACTS_END}）で囲みます。PR を作ったあとにレビューの指摘で直したら、`,

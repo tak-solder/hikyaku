@@ -378,18 +378,28 @@ test("config validate: ルートとサイクルの設定の問題をまとめて
   assert.ok(root.problems.some((problem: { hint?: string }) => problem.hint?.includes("もしかして: reviewers")));
   assert.ok(root.problems.every((problem: { message: string }) => !problem.message.includes(".hikyaku.config:")), "パスはファイルごとに示す");
   assert.equal(cycle.cycle, "001-test");
-  assert.equal(cycle.severity, "error");
-  assert.deepEqual(cycle.problems.map((problem: { kind: string }) => problem.kind), ["placement", "unknown"]);
+  assert.deepEqual(cycle.problems.map((problem: { kind: string; severity: string }) => [problem.kind, problem.severity]), [
+    ["placement", "error"],
+    ["unknown", "error"],
+  ]);
   assert.equal(report.errors, 7);
 
-  // ルートを直すと、閉じたサイクルの問題は警告だけになり、終了コードは 0
+  // 閉じたサイクルでも、書けない場所のキーは読み込みを止めるのでエラー
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n');
   closeCycle(directory);
+  const placement = cli(directory, "config", "validate");
+  assert.equal(placement.status, 2, placement.stderr);
+  assert.match(placement.stdout, /エラー 1 件・警告 1 件/);
+  assert.equal(cli(directory, "cycle", "list", "--json").status, 1, "書けない場所のキーは cycle list も止める");
+
+  // 知らないキーと廃止キーだけなら警告にとどめ、終了コードは 0（読み込みもそれらを読み飛ばす）
+  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", "bp_max = 8\n[review]\nrounds = 2\n");
   const closed = cli(directory, "config", "validate");
   assert.equal(closed.status, 0, closed.stderr);
   assert.match(closed.stdout, /! .*001-test.*closed/);
   assert.match(closed.stdout, /警告にとどめます/);
   assert.match(closed.stdout, /エラー 0 件・警告 2 件/);
+  assert.equal(cli(directory, "cycle", "list", "--json").status, 0);
 });
 
 test("config validate: キー同士の関係の問題は、読み込んで確かめる", (t) => {

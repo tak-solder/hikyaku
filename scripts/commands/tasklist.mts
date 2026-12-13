@@ -192,7 +192,7 @@ register({
   options: ["id", "pr"], // pr は廃止の案内を返すため受け付ける
   maxOperands: 1,
   details: [
-    "ビルドの完了の記録は、builder の pr の done（step report の --pr）です。このコマンドは",
+    "ビルドの完了の記録は、builder の pr の done（step report。--pr は添えない）です。このコマンドは",
     "その記録を読み、tasklist.md の依存グラフを描き直します。PR 列には書きません。",
     "",
     "表は行のあいだに空行を挟めないため、並行するビルドの PR が隣り合う行の PR 列を埋めると、",

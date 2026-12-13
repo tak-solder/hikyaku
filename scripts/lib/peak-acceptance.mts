@@ -45,7 +45,7 @@ export interface AcceptanceInput {
 
 export const ACCEPTANCE_LABELS: Record<PeakAcceptance["source"], string> = {
   split: "分割の検討を見送ったとき",
-  G6: "ビルド分割の承認（G6）",
+  G6: "ビルド分割の承認（G6）のとき",
 };
 
 /** split を見送ったときの予測ピーク（複数あれば最大） */
@@ -111,6 +111,7 @@ export function acceptedPeakOf(ctx: StepContext): PeakAcceptance | undefined {
   const id = normalizeBuildId(ctx.unit);
   let designEvents: ProgressEvent[] = [];
   let supervisorDecisions: DecideRecord[] = [];
+  let countG6 = true;
   try {
     designEvents = readProgress(join(cycle.directory, "design"));
   } catch {
@@ -119,15 +120,16 @@ export function acceptedPeakOf(ctx: StepContext): PeakAcceptance | undefined {
   try {
     supervisorDecisions = readLedger(cycle.directory).items.flatMap((item) => item.decisions.filter((decision) => decision.by === "supervisor"));
   } catch {
-    // 監督の答えを確かめられなければ、G6 の承認をユーザーのものとして数えない
-    designEvents = [];
+    // 監督の答えを確かめられなければ、G6 の承認（architect のものも、このビルドの build-manager のものも）をユーザーのものとして数えない
+    countG6 = false;
   }
   return acceptedPeak({
     buildEvents: ctx.events,
     designEvents,
     supervisorDecisions,
     unit: buildDirName(id),
-    tasklistPeak: cycle.builds.find((build) => build.id === id)?.peak,
+    // tasklistPeak が無ければ G6 の合意は導かれない
+    tasklistPeak: countG6 ? cycle.builds.find((build) => build.id === id)?.peak : undefined,
     limit: ctx.config.context.limit,
   });
 }

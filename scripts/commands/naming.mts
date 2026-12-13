@@ -10,7 +10,7 @@ import { requirePhase, resolvePrBase, scopeFor, verifyBranch } from "../lib/stac
 
 /** デフォルトブランチ（PR のマージ先の基準）を決められないときの案内 */
 const BASE_UNRESOLVED =
-  "デフォルトブランチを決められないので、PR のマージ先（prBase）が分かりません。[branch] base_branch を設定するか、" +
+  "デフォルトブランチを決められないので、PR のマージ先（prBase）が分かりません。.hikyaku.config に base_branch を設定するか、" +
   "git remote set-head origin --auto で origin/HEAD を設定してください（origin に届けば自動で問い合わせます）";
 
 register({

@@ -863,7 +863,7 @@ async function fetchPrView(cwd: string, pr: string, botReviewers: string[]): Pro
 
 register({
   name: "conductor check-pr",
-  summary: "フェーズの PR を conductor ブランチに取り込んでよいか（マージ先・レビュー・CI）を検証する",
+  summary: "フェーズの PR を conductor ブランチに取り込んでよいか（マージ先・衝突・レビュー・CI）を検証する",
   usage:
     "hikyaku conductor check-pr <pr> [<cycle>] [--wait [--timeout <minutes>] [--interval <seconds>]] " +
     "[--root <path>] [--json]",
@@ -872,6 +872,7 @@ register({
     "",
     "  マージ先     PR の base が、このサイクルの conductor ブランチであること",
     "  状態         PR が開いていること（マージ済み・クローズ済みでないこと）",
+    "  衝突         conductor ブランチとそのままマージできること（GitHub の mergeable。計算中なら待つ）",
     "  Draft        Draft でなく、Ready for Review になっていること",
     "  レビュー依頼 まだレビューしていないレビュアー（人・チーム・Copilot などの Bot）への依頼が残っていないこと",
     "               Bot への依頼は gh pr view にも REST にも現れないので、GraphQL から取得する",
@@ -903,7 +904,7 @@ register({
     "",
     "--wait を付けると、待てば解消しうる問題（CI の実行中、レビューの依頼が残っている）だけで",
     "止まっているあいだ、--interval 秒（既定 30。1 以上）ごとに確かめ直します。Draft・未解決の指摘・",
-    "CI の失敗・マージ先の食い違いは待っても解消しないので、見つけた時点で返します。",
+    "CI の失敗・マージ先の食い違い・衝突は待っても解消しないので、見つけた時点で返します。",
     "上限は --timeout 分（既定は [conductor] review_timeout。0 なら待たない）で、超えたら",
     "timedOut: true で返します。最大で数十分かかるので、バックグラウンドで実行してください。",
     "",

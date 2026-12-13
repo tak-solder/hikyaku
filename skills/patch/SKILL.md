@@ -126,7 +126,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next {phase} {cycle}
 - 合意の範囲を変えることになったら（実装中に依頼が広がった、レビューで方針が変わった）、`scope` を
   `done` で報告し直す。そこから後ろはやり直しになり、P1 の合意も取り直す
 - 報告したら、progress.jsonl（`patch resolve` の `unitDirectory`）をコミット & push する。
-  指示ファイルにコミット・push の時機の定めがあれば（implement / verify / review）、そちらに従う
+  指示ファイルにコミット・push の時機の定めがあれば（implement / verify / review / publish）、そちらに従う
+- publish（PR の本文の仕上げと公開）の記録はコミットしないローカルの記録に入る。publish では何もコミット・push しない
 - 再開したとき、前のステップで会話の中に作った成果（方針の案・指摘の統合など）が手元に無ければ、
   PR の本文と差分から復元する。復元できなければ、そのステップを `done` で報告し直してやり直す
 - 迷ったら `step next` を呼び直す。同じ状態なら同じ1手が返る
