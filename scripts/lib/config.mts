@@ -38,6 +38,7 @@ import {
   checkConductorAsks,
   CONDUCTOR_PHASES,
   DEFAULT_CONDUCTOR,
+  MAX_PARALLEL_ENV,
   type ConductorConfig,
   type ConductorPhase,
 } from "./conductor.mts";
@@ -655,6 +656,9 @@ const REVIEWERS = stringList((value) =>
 
 const POSITIVE_INTEGER = integerAtLeast(1, "は正の整数で指定してください");
 
+/** [conductor] max_parallel の範囲。上限は設けない（並べるほど重くなるのは、選んだ人が引き受ける） */
+const MAX_PARALLEL_RANGE = "1 以上の整数";
+
 const MODEL = nonEmptyString("Claude Code の既定に任せるなら、キーごと消してください。");
 
 const TOKEN_COUNT = valueSpec((value) =>
@@ -788,6 +792,9 @@ function buildConfigSchema(): TableSpec {
       phase_reviewers: REVIEWERS,
       review_timeout: numberWhere((value) => value >= 0, "は 0 以上で指定してください（0 は待たない）"),
       model: MODEL,
+      max_parallel: integerAtLeast(1, `は${MAX_PARALLEL_RANGE}で指定してください（1 は逐次）`),
+      // 空文字は「書いたのに何もしない」と区別できないので止める
+      worktree_setup: nonEmptyString("準備が要らなければ、キーごと消してください。"),
       // フェーズ名のタイプミスを捨てると、指定したつもりのモデルが効かないまま既定のモデルで動く
       models: tableSpec(Object.fromEntries(CONDUCTOR_PHASES.map((phase) => [phase, MODEL])), {
         tableHint: "全フェーズの既定は [conductor] の model に、フェーズごとの上書きは [conductor.models] の下に build = \"opus\" の形で書きます。",
@@ -951,7 +958,7 @@ export function retiredConductorKeys(table: TomlTable): string[] {
  * [conductor] を読む。配列はキー単位のマージなので、サイクル設定に書くと
  * ルート設定の配列を置き換える（足し合わせない）
  */
-function readConductor(table: TomlTable | undefined): ConductorConfig {
+function readConductor(table: TomlTable | undefined, env: NodeJS.ProcessEnv = process.env): ConductorConfig {
   const models: Partial<Record<ConductorPhase, string>> = {};
   for (const [phase, model] of Object.entries(readTable(table ?? {}, "models") ?? {})) {
     models[phase as ConductorPhase] = model as string;
@@ -966,9 +973,33 @@ function readConductor(table: TomlTable | undefined): ConductorConfig {
     reviewTimeoutMinutes: get<number>(table, "review_timeout") ?? DEFAULT_CONDUCTOR.reviewTimeoutMinutes,
     model: get<string>(table, "model"),
     models,
+    ...readMaxParallel(table, env),
+    worktreeSetup: get<string>(table, "worktree_setup"),
   };
   checkConductorAsks(conductor, "[conductor]");
   return conductor;
+}
+
+/**
+ * 同時に走らせるビルドの子の数。環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が設定ファイルより優先する。
+ * 環境変数は設定ファイルの宣言を通らないので、ここで検査する（設定ファイルの値は MAX_PARALLEL が検査済み）。
+ * 範囲外や整数でない値を黙って丸めると、設定したつもりの並列数で動かないので、エラーにする
+ */
+function readMaxParallel(
+  table: TomlTable | undefined,
+  env: NodeJS.ProcessEnv,
+): Pick<ConductorConfig, "maxParallel" | "maxParallelSource"> {
+  const raw = env[MAX_PARALLEL_ENV]?.trim();
+  if (raw !== undefined && raw !== "") {
+    const value = Number(raw);
+    if (!/^\d+$/.test(raw) || value < 1) {
+      throw new HikyakuError(`環境変数 ${MAX_PARALLEL_ENV} の値が不正です: ${raw}`, `${MAX_PARALLEL_RANGE}で指定してください（1 は逐次）。`);
+    }
+    return { maxParallel: value, maxParallelSource: "env" };
+  }
+  const value = get<number>(table, "max_parallel");
+  if (value === undefined) return { maxParallel: DEFAULT_CONDUCTOR.maxParallel, maxParallelSource: "default" };
+  return { maxParallel: value, maxParallelSource: "config" };
 }
 
 /** [...claude] / [...codex] を fallback に重ねる。空文字はキーが無いのと同じ（各プロバイダの既定に任せる） */

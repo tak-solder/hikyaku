@@ -10,10 +10,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **conductor の子を、常に作業単位ごとの git worktree で動かすようにした**: architect・ビルド・close の子は、メインの作業ツリーの `.claude/worktrees/hikyaku-<cycle>-<作業単位>` で動く。監督の作業ツリーは conductor ブランチに置いたまま、取り込みと次の着手判定に使う。並列数に関わらず手順を1本にするため（`skills/conductor/SKILL.md` の Step 1〜3 を書き直した）
+  - `conductor worktree <add|setup|remove> <architect|build-NN|close>` を足した。add は作業単位のブランチ（ローカル → origin → architect / build は conductor ブランチ、close はベースブランチから作る、の順）を worktree に checkout し、`.git/info/exclude` に `/.claude/worktrees/` を足す。remove はブランチを消さずに外し、未コミットの変更があれば止まる
+  - `[conductor] worktree_setup` を足した。add が worktree を作った直後に、その中で実行するコマンド（依存関係のインストールなど。新しい worktree には gitignore されたファイルが無いため）。失敗したら worktree を残して止まり、`setup` でやり直す。add と setup は `--expect-digest` が要る
+  - `conductor launch` は、子の作業単位の worktree の中（`--cwd`）でしか組み立てず、`(cd <worktree> && …)` のサブシェルで子を起動するコマンドを返す（JSON の `worktree`）。`conductor asks` に `worktreeSetup` を足した
+  - `conductor parse` は、子の手順の記録が作業ディレクトリに無く別の worktree にあれば、`--cwd` を案内する
+  - init が生成する `.hikyaku.config` の雛形に、コメントアウトした `[conductor]` の節（`worktree_setup`・`max_parallel`）を足した。init の cleanup の手順（`skills/init/steps/cleanup.md`）は、AGENTS.md・README・CI の手順か、ロックファイル（`package-lock.json` → `npm ci` など）からインストールのコマンドの候補を決め、`worktree_setup` に入れるかをユーザーに尋ねる
+  - グローバルオプション `--cwd <path>` を足した。監督が自分の作業ディレクトリを動かさずに、worktree の中で CLI を実行するため。ファイルを指す引数（`--message`・`--out`・`--body-file`・`--transcript`、`conductor parse` の結果ファイル）は、移る前の場所から解決する
+- **conductor がビルドを並列に走らせられるようにした**: `[conductor] max_parallel`（1 以上の整数、既定 `1`、上限なし）を足した。2 以上にすると、監督は依存し合わないビルドの子をその数まで同時に走らせる。ARCHITECT と CLOSE は従来どおり1つずつ
+  - 環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL`（1 以上の整数）が `max_parallel` より優先する。クラウドのセッションなど、リポジトリの設定を変えずに並列数を決めるため。出どころは `conductor asks` の `parallel` に出る
+  - `conductor slots` を足した。今起動するビルド（`launch`）と、走っているビルド（このサイクルのビルドのブランチを持つ worktree から導く `inFlight`）を返す。答えを待つビルドは選ばず（`--answered` で答えを受け取ったビルドを先に選ぶ）、差し戻しの再設計の間は新しく起動しない。事後同意が有効なら、最後のビルドになりうるビルドをほかの子と並べない（並べるとどちらも最後のビルドにならず、同意ゲートが手順から消えるため）
+  - 監督は、ほかのビルドを先に取り込んだあとで取り込むビルドについて、マージ後 push の前に conductor ブランチでテストを再実行する
 - **`hikyaku config validate` を足した**: リポジトリルートと、`cycles.md` にある各サイクルの `.hikyaku.config` を1つずつ読み、存在しないキー（綴りの近いキーがあれば「もしかして」で候補を添える）・型の誤りと範囲外の値・廃止キー・その設定ファイルには書けないキーを、設定ファイルごとにまとめて示す。ほかに問題が無ければ実際に読み込んで、キー同士の関係（`[context]` の `merge_ratio` < `estimate_ratio` など）も確かめる。読み取り専用で、ルートと進行中のサイクルの設定に問題があれば終了コード 2、閉じたサイクルの設定の問題は警告にとどめる（[#147](https://github.com/tak-solder/hikyaku/issues/147)）
 
 ### Changed
 
+- `conductor asks` / `launch` / `parse` の設定のダイジェストに含める設定ファイルのパスを、リポジトリからの相対パスにした。worktree で読んでも同じ設定なら同じ値になるようにするため。値が変わるので、更新の前に合意した監督のセッションは起動し直す
 - **設定のキー・型・値の範囲を `scripts/lib/config.mts` の1か所の宣言にまとめ、すべてのテーブルで知らないキーをエラーにした**: これまで未知のキーを検査していたのは `[review]`・`[conductor]`・`[app]`・`[boundaries]`・`[consent]` などの一部のテーブルだけで、トップレベル・`[branch]`・`[pr]`・`[session]`・`[external]`・`[diff]`・`[context]`・`[data_integrity]`・`[rules]`・`[areas]`・`[metrics]` のタイプミスは黙って無視されていた。読み込みはルートとサイクルの設定をそれぞれこの宣言で検査し、エラーにはどの設定ファイルかと近いキーの候補、`config validate` の案内を添える。閉じたサイクルの設定は、`cycle list`・`cycle status`・`validate` のような読むだけの操作では知らないキーで止めずに読み飛ばす（[#147](https://github.com/tak-solder/hikyaku/issues/147)）
 
 - **builder はセキュリティレビューの起動を尋ねる前に、コードレビューを起動する**: `skills/builder/steps/review.md` の手順を、code のレビュー（`review run code`）をバックグラウンドで起動 → `security_review = "recommended"` で判定基準に該当すれば `AskUserQuestion` で起動を確認（ask: security-review）→ 起動するなら security のレビューを並列に起動、の順にした。これまでは確認の答えを待ってから2つを起動していたため、答えるまでコードレビューも始まらなかった。conductor の子では従来どおり1つずつ前景で実行し、問いで止まるのは code のレビューを終えたあと
@@ -33,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **`conductor launch` のコマンドが、ドキュメントの案内どおりの許可（`Bash(claude -p:*)`）だけでは起動できなかったのを直した**: 子の環境変数をコマンドの前の `VAR=…` で渡していたこと、結果を一時ディレクトリへ `> <file>` でリダイレクトしていたことが、どちらも許可の確認にかかっていた（実際の `claude -p` で確かめた）。環境変数は子の `--settings` の `env` で渡し、結果はリダイレクトせずにバックグラウンドの実行の出力ファイルを `conductor parse` に渡す（`--out` を渡したときだけリダイレクトする）。`conductor parse` は、出力の前後に混ざった標準エラーの行を読み飛ばす
 - **差分の基準が古いローカルのブランチにならないようにした**: `scripts/lib/stack.mts` の `resolvableRef` は、ローカルのブランチが追跡参照（`origin/<branch>`）より遅れているだけなら追跡参照を返す。これまではローカルのブランチがあれば常にそれを使っていたため、fetch しても古いローカルの main を基準に merge-base を取り、`diff facts`・`review`・`pr body` などの差分に他の PR の変更が混ざった。ローカルにしか無いコミットがあるときは従来どおりローカルを使う（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
 - planner の G1 で未決事項の答えを記録するコマンドに `--decision decided` を足した。`ledger decide` は `--decision` を必須にしているため、書かれていたとおりに打つと失敗していた（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
 - **前のフェーズが記録した `phase:<フェーズ>` の未決事項を、そのフェーズの最初の手から示す**: `scripts/lib/ledger.mts` の期限の判定は、現在地のあるフェーズ（進行中のフェーズ）の `phase:` の事項を「来た」とする。これまでは記録のあとにそのフェーズの報告が1つあるまで「まだ」のままで、planner が `phase:architect` で残した事項が architect の回の始めの notices に出なかった。`ledger list` と `cycle status` の表示も同じ判定で変わる（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
@@ -41,6 +54,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
+- conductor の子は worktree で動くようになったので、テストに依存関係のインストールが要るリポジトリでは `[conductor] worktree_setup`（`"npm ci"` など）を書いてコミットする。書かないと、子は依存関係の無い worktree でテストを実行することになる。初期化済みのリポジトリの `.hikyaku.config` には、雛形の `[conductor]` の節は足されないので、手で書く
+- `max_parallel` の既定は `1` で、従来どおり1件ずつ進む
+- 更新の前に起動していた conductor の監督は、設定のダイジェストの値が変わるので起動し直す。途中のフェーズは、新しい監督が worktree を作って続きから進める（監督の作業ツリーに残ったフェーズのブランチは、worktree に checkout できるよう conductor ブランチへ切り替えておく）
 - ルートか進行中のサイクルの `.hikyaku.config` に、Hikyaku が知らないキー（タイプミスや、どの版にも無いキー）があると、設定を読むコマンドが止まるようになった。`hikyaku config validate` で問題を確かめ、キーを直すか消す。閉じたサイクルの設定は直さなくてよい
 
 ## [3.1.1]

@@ -427,6 +427,8 @@ budget_per_run = 0   # 子の呼び出し1回ごとの費用の上限（USD）�
 require_approval = false  # true なら、PR を conductor ブランチに取り込む条件に承認（Approve）を加える
 phase_reviewers = []      # conductor ブランチ向けのフェーズの PR にアサインするレビュアー
 review_timeout = 15       # レビューの依頼や CI を待つ上限（分）。0 なら待たずにその場で判定する
+max_parallel = 1          # 同時に走らせるビルドの子の数（1 以上、上限なし）。環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が優先する
+# worktree_setup = "npm ci"  # 子の worktree を作った直後に、その中で実行するコマンド（依存関係のインストールなど）
 # model = "sonnet"   # 子のモデル（全フェーズの既定）。未指定なら Claude Code の既定
 
 [conductor.models]   # フェーズごとのモデル。model より優先する
@@ -446,6 +448,12 @@ review_timeout = 15       # レビューの依頼や CI を待つ上限（分）
 `require_approval` を `true` にすると、監督がフェーズの PR を取り込む条件に、1人以上の承認があり、変更の要求が残っていないことが加わります。承認の有無は、レビュアーごとに承認・変更の要求・取り下げのうち最新のもので判定します。コメントだけのレビューは判定を変えません。子の PR はあなたの `gh` の認証で作られるので、承認できるのはあなた以外のレビュアーです。
 
 `model` と `[conductor.models]` の値は、`claude --model` に渡すモデル名（`opus` / `sonnet` のような別名か、正式なモデル名）です。`[conductor.models]` のキーは `architect` / `builder` / `close-cycle` だけで、それ以外はエラーになります。`models = "opus"` のようにテーブル以外で書いた場合もエラーになります。効くのは子のセッション本体だけです。子の中で起動されるサブエージェントは、環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` を設定していればそのモデルで、していなければ子のセッションと同じモデルで動きます。ただし cycle-scanner だけは haiku に固定しています。
+
+`max_parallel` は、監督が同時に走らせるビルドの子の数です。既定の 1 ではビルドを1件ずつ進め、2 以上にすると依存し合わないビルドをその数まで並べます（[ビルドを並列に進める](../workflow/conductor.md#ビルドを並列に進める)）。上限はありませんが、監督は子の結果を1件ずつ読んで判断するので、並べるほど監督のセッションのコンテキスト、取り込みの衝突とテストの再実行、利用上限への当たりやすさが増えます。1 未満や整数でない値はエラーになります。
+
+環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL`（1 以上の整数）を設定すると、設定ファイルの `max_parallel` より優先されます。Claude Code のクラウドのセッションのように、マシンの資源や利用上限がリポジトリの設定と合わない場所で、設定ファイルを変えずに並列数を決めるためのものです。クラウドの環境なら、環境の設定の環境変数に書いておきます。空の値は設定していないものとして扱い、それ以外の不正な値はエラーで止まります。どちらから来た値かは `hikyaku conductor asks` に表示されます。
+
+`worktree_setup` は、監督が子の worktree を作った直後に、その worktree の中でシェルから実行するコマンドです。子は並列数に関わらず作業単位ごとの worktree で動き、新しい worktree には `node_modules` のような gitignore されたファイルが無いので、テストに要る依存関係のインストールをここに書きます（[子の作業場所](../workflow/conductor.md#子の作業場所)）。失敗すると worktree を残したまま止まり、子は起動しません。空の文字列はエラーになります。設定のコマンドを実行するので、変わっていれば起動時に合意した設定のダイジェストと食い違って止まります。
 
 `[conductor]` に書けるのは上のキーだけで、知らないキーはエラーになります。v2 の `provider`・`[conductor.claude]`・`[conductor.codex]` は廃止したので、書いてあると移行先を示して止まります。`hikyaku config migrate` で移せます（[v2 → v3 移行ガイド](../migration/v2-to-v3.md#conductor-のモデル設定)）。
 

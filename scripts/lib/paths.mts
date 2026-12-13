@@ -7,7 +7,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HikyakuError } from "./errors.mts";
 
@@ -85,4 +85,19 @@ export function assertHikyakuRoot(root: string): void {
       "/hikyaku:init を実行してください。",
     );
   }
+}
+
+/** CLI を起動したときの作業ディレクトリ（--cwd で移る前）。ファイルの引数はここから解決する */
+let invocationCwd: string | undefined;
+
+export function setInvocationCwd(path: string): void {
+  invocationCwd = path;
+}
+
+/**
+ * ファイルの引数（相対パス）を、CLI を起動した場所から解決する。--cwd で作業ディレクトリを移しても、
+ * 監督が手元に書いた回答や結果のファイルを指せるようにするため
+ */
+export function fromInvocation(path: string): string {
+  return isAbsolute(path) ? path : resolve(invocationCwd ?? process.cwd(), path);
 }
