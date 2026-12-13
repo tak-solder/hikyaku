@@ -85,19 +85,21 @@ test("planner: planning/ に記録し、user-stories → レビュー → G1 →
   assert.equal(next(directory, "plan").step, "retrospective", "呼び出し元が報告するまで planner は進まない");
 
   assert.equal(report(directory, "plan", "retrospective", "--result", "done").step, "pr");
-  const noPr = cli(directory, "step", "report", "plan", "pr", "001", "--result", "done");
-  assert.equal(noPr.status, 1, "PR を添えない done は受け付けない");
-  assert.equal(report(directory, "plan", "pr", "--result", "done", "--pr", "https://github.com/o/r/pull/1").step, "publish");
-  assert.equal(report(directory, "plan", "publish", "--result", "done").kind, "done");
+  // 完了の記録は PR を作る前に報告する（PR は publish で作る）
+  assert.equal(report(directory, "plan", "pr", "--result", "done").step, "publish");
+  assert.equal(report(directory, "plan", "publish", "--result", "done", "--pr", "https://github.com/o/r/pull/1").kind, "done");
 
   const log = events(join(directory, PLANNING, "progress.jsonl"));
   assert.deepEqual(
     log.map((event) => `${String(event["skill"])}:${String(event["step"])}`),
     [
       "planner:inputs", "planner:scope", "planner:user-stories", "planner:review", "planner:G1",
-      "retrospective:analyze", "retrospective:write", "planner:retrospective", "planner:pr", "planner:publish",
+      "retrospective:analyze", "retrospective:write", "planner:retrospective", "planner:pr",
     ],
+    "publish はコミットしないローカルの記録に書く",
   );
+  const local = events(join(directory, PLANNING, "progress.local.jsonl"));
+  assert.deepEqual(local.map((event) => [event["step"], event["pr"]]), [["publish", "https://github.com/o/r/pull/1"]]);
 });
 
 test("planner: G1 の承認は、承認後に user-stories.md を直しても自動では取り直しにならない", (t) => {

@@ -140,6 +140,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next architect {cycle}
   手元に無ければ、そのステップを `done` で報告し直してやり直す
 - 報告したら、成果物と `cycles/{cycle}/design/progress.jsonl`（build-manager の記録も同じファイルに入る）を
   コミット & push する。指示ファイルにコミット・push の時機の定めがあれば（resolve-return / pr）、そちらに従う
+- publish（PR の作成と公開）の記録はコミットしないローカルの記録に入る。publish では何もコミット・push しない
 - 迷ったら `step next` を呼び直す。同じ状態なら同じ1手が返る
 
 ### 完了の案内

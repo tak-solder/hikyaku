@@ -173,8 +173,10 @@ export const BUILDER_STEPS: SkillSteps = {
     {
       id: "pr",
       kind: "run",
-      title: "PR の作成と完了の記録",
-      recordsPr: true,
+      title: "完了の記録（PR は publish で作る）",
+      // 完了の記録は PR を作る前に報告する（PR は publish で作る）。--pr は以前の版との互換のために受け付ける
+      recordsPr: "optional",
+      prHint: "通常は添えない。PR はこのあとの publish で作る",
       accepts: consentProblem("builder"),
       args: declarationArgs,
     },

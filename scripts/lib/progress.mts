@@ -8,12 +8,21 @@
  *
  * ファイルは作業単位のディレクトリ（build-NN/ など）に置き、成果物と一緒にコミットする。
  * 別のセッション・別のマシンから再開したときも、ここから続きを導出できる。
+ *
+ * PR を作ったあとの記録（publish）だけは、同じディレクトリのローカルの記録（progress.local.jsonl）に書き、
+ * コミットしない。完了の記録（pr の done）は PR を作る前にコミットして1回だけ push し、PR を作ったあとに
+ * 記録だけのコミットと push を足さないため。ローカルの記録は git の除外（.git/info/exclude）に入れる。
+ * 別のマシンでは読めないが、publish は何度実行しても同じ結果になる操作だけなので、やり直せば足りる
  */
 
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { appendJsonl, parseJsonl, readJsonl } from "./jsonl.mts";
 
 export const PROGRESS_FILE = "progress.jsonl";
+/** コミットしない記録（publish）。git の除外に入れる */
+export const LOCAL_PROGRESS_FILE = "progress.local.jsonl";
 
 /**
  * handover は、ビルドの途中でセッションを切り替えたこと（builder の implement に入る前）。
@@ -88,7 +97,13 @@ export function progressPath(unitDirectory: string): string {
  * 1行の欠けが「そのステップは未実施」と読まれ、手順が巻き戻るため
  */
 export function readProgress(unitDirectory: string): ProgressEvent[] {
-  return readJsonl(progressPath(unitDirectory), isEvent, PROGRESS_LABELS);
+  const committed = readJsonl(progressPath(unitDirectory), isEvent, PROGRESS_LABELS);
+  const local = readJsonl(join(unitDirectory, LOCAL_PROGRESS_FILE), isEvent, PROGRESS_LABELS);
+  if (local.length === 0) return committed;
+  // ローカルの記録は時刻の順に重ねる（同じ時刻ならコミットした記録を先に置く）
+  return [...committed.map((event, index) => ({ event, key: 0, index })), ...local.map((event, index) => ({ event, key: 1, index }))]
+    .sort((a, b) => a.event.at.localeCompare(b.event.at) || a.key - b.key || a.index - b.index)
+    .map(({ event }) => event);
 }
 
 /** git show などで読んだログの中身を読む（readProgress と同じく、壊れた行はエラー） */
@@ -112,6 +127,30 @@ function isEvent(value: unknown): value is ProgressEvent {
   );
 }
 
-export function appendProgress(unitDirectory: string, event: ProgressEvent): void {
+export function appendProgress(unitDirectory: string, event: ProgressEvent, options: { local?: boolean } = {}): void {
+  if (options.local === true) {
+    excludeLocalProgress(unitDirectory);
+    appendJsonl(join(unitDirectory, LOCAL_PROGRESS_FILE), event);
+    return;
+  }
   appendJsonl(progressPath(unitDirectory), event);
+}
+
+/**
+ * ローカルの記録を git の除外（共通の .git/info/exclude。worktree にも効く）に入れる。
+ * 未追跡のファイルとして残ると、コミットを促されたり、conductor の子の worktree を外せなくなったりする。
+ * git を実行できなければ何もしない（記録は書く）
+ */
+function excludeLocalProgress(unitDirectory: string): void {
+  try {
+    mkdirSync(unitDirectory, { recursive: true });
+    const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: unitDirectory, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const path = join(isAbsolute(common) ? common : join(unitDirectory, common), "info", "exclude");
+    const current = existsSync(path) ? readFileSync(path, "utf8") : "";
+    if (current.split("\n").some((line) => line.trim() === LOCAL_PROGRESS_FILE)) return;
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, `${current === "" || current.endsWith("\n") ? "" : "\n"}${LOCAL_PROGRESS_FILE}\n`, "utf8");
+  } catch {
+    // git の外（テストの一時ディレクトリなど）では除外を足せない
+  }
 }

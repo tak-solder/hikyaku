@@ -46,6 +46,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **builder が分割を尋ねる基準を、見積もりの上限（limit × estimate_ratio、既定 540k）から上限（`[context] limit`、既定 600k）にした**: `split` は、見積もり直した予測ピークが `limit` を超えたときだけ返る。builder の段階では plan.md まで具体化しており、G8 と実装開始前の区切りが実測のコンテキストに誤差を足して `limit` と比べ直すので、バッファを重ねない。architect のビルド分割（build-manager）の基準と `tokens estimate` の判定は変わらない
 - **上限超えに一度合意したら、同じ予測ピークで尋ね直さない**: `split` を見送ったときの予測ピーク、または architect の G6 でユーザー自身が承認したビルド分割の予測ピーク（tasklist.md の値が `limit` を超えるとき）を、記録から「合意したピーク」として導く（`scripts/lib/peak-acceptance.mts`）。合意したピーク以下なら、G8 の差し戻しで plan をやり直しても `split` は返らず、区切りの推奨が「分割」でも directive に `合意済み` の行（JSON の `context.peakAccepted`）を添えて、分割の検討も確認もさせない。合意より大きく見積もり直したときだけ、合意した値を理由に添えて尋ね直す。G6 は、最後の承認が監督の答え（`ledger conductor-answer` の記録）なら数えない
 
+- **完了の記録を PR を作る前に書き、フェーズの終盤の push を1回にした**: planner・architect・builder・close-cycle の `pr` は、PR の本文の下書き（`.tmp/hikyaku-pr-<phase>.md`）を作って完了を記録（`--pr` は添えない）し、ここまでを1回だけ push するステップになった。PR はこのあとの `publish` で作り（`pr create`）、Ready にしてレビュアーを依頼する。`publish` の記録は、コミットしないローカルの記録 `progress.local.jsonl`（作業単位のディレクトリ。`.git/info/exclude` に入れる）に書くので、PR を作ったあとに記録だけのコミットと push は無い（PR の CI が記録のためだけに走らない）。`publish` の操作はどれも何度実行しても同じ結果になるので、別のマシンで再開したらやり直すだけ。patch は実装の前に PR を作るので `pr` は従来どおりで、最後の `publish` の記録だけをローカルにした
+  - 完了の記録は PR の URL を持たない。`cycle close` は、記録の行を取り込んだマージのメッセージ（`Merge pull request #N`・squash の件名の `(#N)`・conductor の取り込みの PR の URL）から PR を導き、読めなければ gh でコミットに紐づく PR を引いて、tasklist.md の PR 列を埋め、出力（JSON の `prs`）にもビルドごとの PR を並べる。conductor のサイクルでは、最後の PR ではなくフェーズの PR が並ぶ
+  - サイクルの途中の `tasklist read` などは、このマシンの `publish` に記録した PR があればそれを、無ければ「（完了の記録）」を表示する
+
 ### Fixed
 
 - **`conductor launch` のコマンドが、ドキュメントの案内どおりの許可（`Bash(claude -p:*)`）だけでは起動できなかったのを直した**: 子の環境変数をコマンドの前の `VAR=…` で渡していたこと、結果を一時ディレクトリへ `> <file>` でリダイレクトしていたことが、どちらも許可の確認にかかっていた（実際の `claude -p` で確かめた）。環境変数は子の `--settings` の `env` で渡し、結果はリダイレクトせずにバックグラウンドの実行の出力ファイルを `conductor parse` に渡す（`--out` を渡したときだけリダイレクトする）。`conductor parse` は、出力の前後に混ざった標準エラーの行を読み飛ばす
@@ -71,6 +75,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - 更新の前に起動していた conductor の監督は、設定のダイジェストの値が変わるので起動し直す。途中のフェーズは、新しい監督が worktree を作って続きから進める（監督の作業ツリーに残ったフェーズのブランチは、worktree に checkout できるよう conductor ブランチへ切り替えておく）
 - ルートか進行中のサイクルの `.hikyaku.config` に、Hikyaku が知らないキー（タイプミスや、どの版にも無いキー）があると、設定を読むコマンドが止まるようになった。`hikyaku config validate` で問題を確かめ、キーを直すか消す。閉じたサイクルの設定は直さなくてよい
 - builder は、見積もり直した予測ピークが `[context] limit`（既定 600k）以下なら分割を尋ねなくなった。540k〜600k のビルドもそのまま進む。従来の基準で止めたいなら、`[context] limit` を下げる（architect の分割の基準も一緒に下がる）
+- フェーズの終盤の手順が変わった（完了の記録 → push 1回 → `publish` で PR を作成）。`pr` の `done` に `--pr` を添えた以前の記録もそのまま完了として読むので、進行中のサイクルに移行は要らない。`pr` まで報告済みで PR を作っていない作業単位は、`publish` で PR を作る
 
 ## [3.1.1]
 

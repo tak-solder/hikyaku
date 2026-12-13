@@ -116,7 +116,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 |---|---|
 | `tasklist add` | ビルドを追加するとき（通常は `build-manager` が呼ぶ） |
 | `tasklist update` | 既存ビルドのタイトル・予測ピーク・依存を変えるとき |
-| `tasklist done --id <n>` | builder が pr の `done`（`--pr`）で完了を記録したあと、依存グラフを描き直すとき。当該ビルドの PR に同梱する。`PR` 列は `cycle close` がまとめて埋める |
+| `tasklist done --id <n>` | builder が pr の `done` で完了を記録したあと、依存グラフを描き直すとき。当該ビルドの PR に同梱する。`PR` 列は `cycle close` が履歴から PR を導いてまとめて埋める |
 
 ビルドの分割に専用コマンドはありません。「元ビルドの `update` + 新ビルドの `add`」で表現します。
 

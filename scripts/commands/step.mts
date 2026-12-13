@@ -166,7 +166,10 @@ register({
       emit({ dryRun: true, event, ...(deferred === undefined ? {} : { deferredRisk: deferred.record }) }, () => [...lines, ...notes].join("\n"));
       return;
     }
-    appendProgress(opened.ctx.unitDirectory, event);
+    appendProgress(opened.ctx.unitDirectory, event, { local: evaluated.definition.localRecord === true });
+    if (evaluated.definition.localRecord === true) {
+      notes.push("この記録はコミットしません（progress.local.jsonl。git の除外に入れてあります）。記録だけのコミットと push は要りません");
+    }
     if (deferred !== undefined) {
       // 進捗を書いたあとに積む（事項の at が done より後になり、G3・G4 の consent がこの回の事項として数える）
       const record = { ...deferred.record, at: new Date().toISOString() };

@@ -149,7 +149,15 @@ export const CLOSE_CYCLE_STEPS: SkillSteps = {
     },
     { id: "close", kind: "run", title: "サイクルの終了（cycle close）", evidence: cycleClosed },
     // merge@close の who=user の事項が決定なしで PR になるのを防ぐ（同意ゲートは置かない）
-    { id: "pr", kind: "run", title: "PR の作成", recordsPr: true, accepts: consentProblem("close-cycle"), args: declarationArgs },
+    {
+      id: "pr",
+      kind: "run",
+      title: "完了の記録（PR は publish で作る）",
+      recordsPr: "optional",
+      prHint: "通常は添えない。PR はこのあとの publish で作る",
+      accepts: consentProblem("close-cycle"),
+      args: declarationArgs,
+    },
     publicationStep("close-cycle"),
     {
       id: "followups",

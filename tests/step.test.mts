@@ -518,7 +518,7 @@ test("review findings: 件数のある回だけから採用率を出し、件数
   assert.equal(cli(directory, "review", "findings", "999").status, 1);
 });
 
-test("step: 振り返りを PR 前に終え、PR の URL を添えるまで完了にしない", (t) => {
+test("step: 振り返りを PR 前に終え、完了の記録のあと PR の作成と公開を終えるまで完了にしない", (t) => {
   const directory = built(t);
   configure(directory, 'retrospective = "auto"');
   upToG8(directory);
@@ -538,21 +538,24 @@ test("step: 振り返りを PR 前に終え、PR の URL を添えるまで完�
   write(directory, `${BUILD}/retrospective.md`, "# 振り返り\n");
   assert.equal(report(directory, "write", "--skill", "retrospective", "--result", "done").kind, "done");
   assert.equal(report(directory, "retrospective", "--result", "done").step, "pr");
-  assert.match(next(directory).report?.["done"] ?? "", / --pr <PR の URL>$/);
-  const noPr = cli(directory, "step", "report", "build-01", "pr", "001", "--result", "done");
-  assert.equal(noPr.status, 1, "PR を添えない done は受け付けない");
-  assert.match(noPr.stderr, /--pr/);
+  assert.match(next(directory).report?.["done"] ?? "", / \[--pr <通常は添えない。PR はこのあとの publish で作る>\]$/);
   const invalid = cli(directory, "step", "report", "build-01", "pr", "001", "--result", "done", "--pr", "あとで");
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /URL か番号/);
   const misplaced = cli(directory, "step", "report", "build-01", "handoff", "001", "--result", "done", "--pr", "1");
   assert.equal(misplaced.status, 1);
   assert.match(misplaced.stderr, /--pr を添えられません/);
-  assert.equal(report(directory, "pr", "--result", "done", "--pr", "https://github.com/o/r/pull/1").step, "publish");
-  assert.equal(next(directory).step, "publish", "PR の URL があっても公開の処理が残っている");
+  assert.equal(report(directory, "pr", "--result", "done").step, "publish", "完了の記録は PR を作る前に報告する");
+  assert.equal(next(directory).step, "publish", "PR の作成と公開の処理が残っている");
   assert.equal(report(directory, "publish", "--result", "failed", "--reason", "Ready にできなかった").step, "publish", "失敗を報告しても公開は未完了のまま");
-  assert.equal(report(directory, "publish", "--result", "done").kind, "done", "公開を再実行してから完了になる");
-  assert.equal(events(directory).findLast((e) => e["step"] === "pr")?.["pr"], "https://github.com/o/r/pull/1");
+  assert.equal(report(directory, "publish", "--result", "done", "--pr", "https://github.com/o/r/pull/1").kind, "done", "公開を再実行してから完了になる");
+  // publish はコミットしないローカルの記録に書き、完了の記録（progress.jsonl）には PR を持たない
+  assert.deepEqual(events(directory).map((e) => e["step"]).filter((step) => step === "pr" || step === "publish"), ["pr"]);
+  const local = readFileSync(join(directory, BUILD, "progress.local.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  assert.deepEqual(local.map((e) => [e.step, e.result]), [["publish", "failed"], ["publish", "done"]]);
+  const exclude = readFileSync(join(directory, ".git", "info", "exclude"), "utf8");
+  assert.match(exclude, /^progress\.local\.jsonl$/m, "ローカルの記録は git の除外に入れる");
+  assert.equal(cli(directory, "tasklist", "read", "001").stdout.includes("[#1](https://github.com/o/r/pull/1)"), true, "このマシンでは publish の PR を表示に使う");
 });
 
 test("engine: PR を作るステップは、記録に PR の無い done を完了とみなさない", () => {
