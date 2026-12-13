@@ -25,7 +25,7 @@ import "../scripts/lib/steps/index.mts";
 import { ARCHITECT_STEPS } from "../scripts/lib/steps/architect.mts";
 import { conductorConsentMode, consentGateSlot, consentProblem, consentTargets, isLastBuild } from "../scripts/lib/steps/consent.mts";
 import type { StepContext } from "../scripts/lib/steps/engine.mts";
-import { cli, cliWith, recordBuildPr, repository, snapshot, succeeds, temporaryDirectory, testEnvironment, write } from "./helpers.mts";
+import { cli, cliWith, recordBuildPr, repository, snapshot, succeeds, temporaryDirectory, testEnvironment, write, cliLaunch } from "./helpers.mts";
 
 // 単体テストはこのプロセスの環境で評価する。conductor の子の中で npm test を走らせても持ち込まない
 delete process.env["HIKYAKU_CONDUCTOR_CHILD"];
@@ -734,7 +734,7 @@ function digestOf(directory: string): string {
 }
 
 function launch(directory: string, phase: string, build: string | undefined, ...args: string[]) {
-  return cli(directory, "conductor", "launch", phase, "001", ...(build === undefined ? [] : [build]), ...args, "--expect-digest", digestOf(directory), "--json");
+  return cliLaunch(directory, "conductor", "launch", phase, "001", ...(build === undefined ? [] : [build]), ...args, "--expect-digest", digestOf(directory), "--json");
 }
 
 test("CLI: launch は事後同意が有効で、子に同意ゲートの置き場があり、前提が宣言だけなら上限を超える申告を受け付けて DEFER を渡す", (t) => {

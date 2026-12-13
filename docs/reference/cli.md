@@ -35,7 +35,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | オプション | 意味 |
 |---|---|
 | `--root <path>` | HIKYAKU_ROOT を明示指定する |
-| `--cwd <path>` | そのディレクトリで実行したものとして扱う（conductor の監督が、自分の作業ディレクトリを動かさずにビルドの worktree を読むとき） |
+| `--cwd <path>` | そのディレクトリで実行したものとして扱う（conductor の監督が、自分の作業ディレクトリを動かさずに子の worktree を読むとき） |
 | `--profile <name>` | profile を上書きする（what-if の確認用） |
 | `--json` | 機械可読な JSON で出力する |
 | `--dry-run` | 書き込みを行わず、何が起きるかだけを表示する |
@@ -263,10 +263,10 @@ conductor（`pr title conductor`・`session title conductor`）は `--build-titl
 | コマンド | いつ使うか |
 |---|---|
 | `conductor asks [<cycle>]` | 子の問いのうち、どれを監督が答え、どれをユーザーに上げるかを確認するとき |
-| `conductor launch <phase> [<cycle>] [<build>\|add]` | 子セッションの起動・再開コマンドを組み立てるとき（通常は `/hikyaku:conductor` が呼ぶ） |
+| `conductor launch <phase> [<cycle>] [<build>\|add]` | 子セッションの起動・再開コマンドを組み立てるとき。子の作業単位の worktree の中（`--cwd`）でだけ組み立てる（通常は `/hikyaku:conductor` が呼ぶ） |
 | `conductor parse <result.json> [<cycle>]` | 子の結果から gate / done / blocked を取り出すとき |
-| `conductor slots [<cycle>]` | ビルドの並列数が 2 以上のとき、conductor ブランチの上で、今起動するビルドと走っているビルド（このサイクルのビルドのブランチを持つ worktree）を確かめるとき。答えを受け取ったビルドは `--answered` に並べると先に選ばれる（通常は `/hikyaku:conductor` が呼ぶ） |
-| `conductor worktree <add\|remove> <build> [<cycle>]` | ビルドの並列数が 2 以上のとき、ビルドの子を動かす worktree（`.claude/worktrees/hikyaku-<cycle>-build-NN`）を用意する・外すとき。外してもブランチは消さない |
+| `conductor slots [<cycle>]` | conductor ブランチの上で、今起動するビルドと走っているビルド（このサイクルのビルドのブランチを持つ worktree）を確かめるとき。答えを受け取ったビルドは `--answered` に並べると先に選ばれる（通常は `/hikyaku:conductor` が呼ぶ） |
+| `conductor worktree <add\|setup\|remove> <architect\|build-NN\|close> [<cycle>]` | conductor の子を動かす作業単位の worktree（`.claude/worktrees/hikyaku-<cycle>-<作業単位>`）を用意する・外すとき。add は作った直後に `[conductor] worktree_setup` を実行し、setup はそれをやり直す。外してもブランチは消さない |
 | `conductor waiting [<cycle>]` | ユーザーの答えを待っている問いと、それを待っているビルドを確かめるとき（監督が、着手できるビルドが無くなったときに呼ぶ） |
 | `conductor check-pr <pr> [<cycle>]` | フェーズの PR を conductor ブランチに取り込む前に、マージ先・Draft・レビューの依頼・未解決の指摘・CI（と、設定すれば承認）を確かめるとき。`--wait` で待てる問題が解消するまで確かめ直す（通常は `/hikyaku:conductor` が呼ぶ）（GraphQL が使えない環境では REST に切り替える。[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
 | `conductor lint` | プラグイン本体の開発用。スキルに付けた問いの ID と、CLI の ID の表の食い違いを検出する |

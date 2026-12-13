@@ -1,9 +1,10 @@
 /**
- * conductor がビルドの子を並列に走らせるときの判定（conductor slots / conductor worktree）。
+ * conductor の子を動かす worktree と、ビルドの子を並列に走らせるときの判定（conductor worktree / slots）。
  *
- * 並列のビルドは、ビルドごとの git worktree で子を動かす。監督の作業ツリーは conductor ブランチに
- * 置いたまま、取り込みと次の着手判定に使う。走っているビルド（in flight）は保存せず、このサイクルの
- * ビルドのブランチを持つ worktree から毎回導く。監督が落ちても、残った worktree から続きを導ける。
+ * conductor の子は、並列数に関わらず常に作業単位（architect / build-NN / close）ごとの git worktree で動く。
+ * 監督の作業ツリーは conductor ブランチに置いたまま、取り込みと次の着手判定に使う。手順を1本にして、
+ * 並列でも逐次でも同じ経路を通すため。走っている作業単位は保存せず、その作業単位のブランチを持つ
+ * worktree から毎回導く。監督が落ちても、残った worktree から続きを導ける。
  *
  * 何を今起動してよいかはここで決め、監督（LLM）には選ばせない。
  */
@@ -11,7 +12,7 @@
 import { join } from "node:path";
 import type { ResolvedConfig } from "./config.mts";
 import { MAX_PARALLEL_ENV } from "./conductor.mts";
-import { buildDirName } from "./tasklist.mts";
+import { buildDirName, normalizeBuildId } from "./tasklist.mts";
 
 /**
  * worktree を置くディレクトリ（メインの作業ツリーからの相対）。Claude Code が自分の worktree を置く場所と
@@ -24,9 +25,18 @@ export const WORKTREE_DIRECTORY = ".claude/worktrees";
 /** git の除外（.git/info/exclude）に足す行。worktree が監督の作業ツリーの未追跡に見えないように */
 export const WORKTREE_EXCLUDE_LINE = `/${WORKTREE_DIRECTORY}/`;
 
-/** ビルドの worktree のパス。名前にサイクルを含め、並行する別のサイクルの worktree と重ならないようにする */
-export function worktreePathFor(mainRoot: string, cycle: string, buildId: string): string {
-  return join(mainRoot, WORKTREE_DIRECTORY, `hikyaku-${cycle}-${buildDirName(buildId)}`);
+/** conductor の子が動く作業単位。ビルドは build-NN */
+export type WorktreeUnit = "architect" | "close" | `build-${string}`;
+
+/** 作業単位の指定（architect / close / build-NN / NN）を読む。ビルドは build-NN にそろえる */
+export function parseWorktreeUnit(raw: string): WorktreeUnit {
+  if (raw === "architect" || raw === "close") return raw;
+  return buildDirName(normalizeBuildId(raw)) as WorktreeUnit;
+}
+
+/** 作業単位の worktree のパス。名前にサイクルを含め、並行する別のサイクルの worktree と重ならないようにする */
+export function worktreePathFor(mainRoot: string, cycle: string, unit: WorktreeUnit): string {
+  return join(mainRoot, WORKTREE_DIRECTORY, `hikyaku-${cycle}-${unit}`);
 }
 
 export interface WorktreeEntry {

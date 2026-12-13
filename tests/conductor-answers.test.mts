@@ -18,7 +18,7 @@ import {
   type AskSettings,
 } from "../scripts/lib/conductor.mts";
 import { answerProblem, childAnswer } from "../scripts/lib/ledger.mts";
-import { cli, cliWith, ESCALATION_BODY, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
+import { cli, cliWith, ESCALATION_BODY, succeeds, temporaryDirectory, testEnvironment, workspace, write, cliLaunch, succeedsLaunch } from "./helpers.mts";
 
 const settings: AskSettings = {
   gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
@@ -68,7 +68,7 @@ function openQuestion(directory: string, ...extra: string[]): string {
 }
 
 function launch(directory: string, ...args: string[]) {
-  return cli(directory, "conductor", "launch", "builder", "001", "1", ...args, "--expect-digest", digest(directory));
+  return cliLaunch(directory, "conductor", "launch", "builder", "001", "1", ...args, "--expect-digest", digest(directory));
 }
 
 function launched(directory: string, ...args: string[]) {
@@ -267,7 +267,7 @@ test("CLI: conductor launch --from user は --closes の未決の事項だけを
   const q3 = openQuestion(directory);
   const q4 = openQuestion(directory);
   const output = launched(directory, ...RESUME, "--from", "user", "--closes", `${q3},${q4}`);
-  assert.match(output.command, /^HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 HIKYAKU_ANSWER_FROM=user HIKYAKU_ANSWER_ITEMS=/);
+  assert.match(output.command, /^\(cd \S+ && HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 HIKYAKU_ANSWER_FROM=user HIKYAKU_ANSWER_ITEMS=/);
   assert.ok(output.command.includes(`${q3},${q4}`));
   assert.ok(output.argv[2]?.startsWith("次の事項はユーザーの答えで閉じます"));
   assert.ok(output.argv[2]?.includes(`ledger decide build-01 ${q3} 001-test --decision decided --by user --input='既存の API は残す'`));
@@ -349,7 +349,7 @@ test("CLI: conductor launch は handler が user の問い・中止・同意に�
   assert.equal(launch(directory, ...RESUME, "--from", "supervisor", "--ask", "abandon").status, 1);
   // 回で同意になるゲート（G10・G3）は、子の位置を確かめられなければ同意に倒す
   const close = (ask: string, choice: string) =>
-    cli(directory, "conductor", "launch", ask === "G10" ? "close-cycle" : "architect", "001", "--resume", "s-unknown", "--message", "answer.txt",
+    cliLaunch(directory, "conductor", "launch", ask === "G10" ? "close-cycle" : "architect", "001", "--resume", "s-unknown", "--message", "answer.txt",
       "--from", "supervisor", "--ask", ask, "--choice", choice, "--expect-digest", digest(directory));
   assert.equal(close("G10", "approved").status, 1);
   assert.equal(close("G3", "recommended").status, 1);
@@ -389,7 +389,7 @@ test("CLI: conductor launch はリスクを受け入れうる答えに申告を�
   assert.equal(run("--ask", "review-findings", "--choice", "fix").status, 0);
 
   const first = launched(directory, ...RESUME, "--from", "supervisor", "--ask", "questions", "--no-risk");
-  assert.match(first.command, /^HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 HIKYAKU_ANSWER_FROM=supervisor HIKYAKU_ANSWER_ASK=questions HIKYAKU_ANSWER_RISK=none HIKYAKU_ANSWER_TOKEN=/);
+  assert.match(first.command, /^\(cd \S+ && HIKYAKU_CONDUCTOR_CHILD=1 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 HIKYAKU_ANSWER_FROM=supervisor HIKYAKU_ANSWER_ASK=questions HIKYAKU_ANSWER_RISK=none HIKYAKU_ANSWER_TOKEN=/);
   assert.equal(typeof first.answerToken, "string");
   assert.ok(first.command.includes(`HIKYAKU_ANSWER_TOKEN=${first.answerToken}`));
   const second = launched(directory, ...RESUME, "--from", "supervisor", "--ask", "questions", "--no-risk");
@@ -440,7 +440,7 @@ test("CLI: conductor launch --escalate はユーザーに上げる問いを記�
   assert.deepEqual(answerVars(output.command), []);
 
   const other = (phase: string, ask: string) =>
-    JSON.parse(succeeds(directory, "conductor", "launch", phase, "001", "--resume", "s-1", "--escalate", "--ask", ask, "--expect-digest", digest(directory), "--json")).argv[2] as string;
+    JSON.parse(succeedsLaunch(directory, "conductor", "launch", phase, "001", "--resume", "s-1", "--escalate", "--ask", ask, "--expect-digest", digest(directory), "--json")).argv[2] as string;
   assert.ok(other("architect", "G3").includes("ledger open architect 001-test"));
   assert.ok(other("close-cycle", "G10").includes("ledger open close 001-test"));
   assert.equal(launch(directory, "--resume", "s-1", "--escalate", "--message", "answer.txt", "--ask", "G8").status, 1);
@@ -474,7 +474,7 @@ test("CLI: conductor launch は子が G3 の確認の回で止まっていれば
   }
   assert.deepEqual([directive["step"], directive["approval"]], ["G3", "confirm"]);
   const run = (choice: string) =>
-    cli(directory, "conductor", "launch", "architect", "001", "--resume", SESSION, "--message", "answer.txt",
+    cliLaunch(directory, "conductor", "launch", "architect", "001", "--resume", SESSION, "--message", "answer.txt",
       "--from", "supervisor", "--ask", "G3", "--choice", choice, "--expect-digest", digest(directory), "--json");
   const accepted = run("recommended");
   assert.equal(accepted.status, 0, accepted.stderr);
@@ -489,7 +489,7 @@ test("CLI: conductor launch は子が G10 の確認の回で止まっていれ�
   const gate = reportAs(t, directory, "close", "collect", "--result", "done");
   assert.deepEqual([gate["step"], gate["approval"]], ["G10", "confirm"]);
   const run = () =>
-    cli(directory, "conductor", "launch", "close-cycle", "001", "--resume", SESSION, "--message", "answer.txt",
+    cliLaunch(directory, "conductor", "launch", "close-cycle", "001", "--resume", SESSION, "--message", "answer.txt",
       "--from", "supervisor", "--ask", "G10", "--choice", "approved", "--expect-digest", digest(directory), "--json");
   assert.equal(run().status, 0, run().stderr);
 

@@ -590,6 +590,7 @@ const CONDUCTOR_KEYS = [
   "model",
   "models",
   "max_parallel",
+  "worktree_setup",
 ];
 
 /**
@@ -628,9 +629,19 @@ function readConductor(table: TomlTable | undefined, env: NodeJS.ProcessEnv = pr
     model: readModel(table, "model", where),
     models: readConductorModels(readConductorModelsTable(table, where)),
     ...readMaxParallel(table, where, env),
+    worktreeSetup: readWorktreeSetup(table, where),
   };
   checkConductorAsks(conductor, where);
   return conductor;
+}
+
+/** 子の worktree の準備のコマンド。空文字は「書いたのに何もしない」と区別できないので止める */
+function readWorktreeSetup(table: TomlTable | undefined, where: string): string | undefined {
+  const value = readString(table, "worktree_setup", where);
+  if (value !== undefined && value.trim() === "") {
+    throw new HikyakuError(`${where}.worktree_setup に空文字は指定できません`, "準備が要らなければ、キーごと消してください。");
+  }
+  return value;
 }
 
 /**

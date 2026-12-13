@@ -10,12 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- **conductor がビルドを並列に走らせられるようにした**: `[conductor] max_parallel`（1 以上の整数、既定 `1`、上限なし）を足した。2 以上にすると、監督は依存し合わないビルドの子をその数まで同時に走らせ、ビルドごとの git worktree（`.claude/worktrees/hikyaku-<cycle>-build-NN`）で動かす。監督の作業ツリーは conductor ブランチに置いたまま取り込みを行う。ARCHITECT と CLOSE は従来どおり1つずつ（`skills/conductor/SKILL.md` の「並列実行」）
+- **conductor の子を、常に作業単位ごとの git worktree で動かすようにした**: architect・ビルド・close の子は、メインの作業ツリーの `.claude/worktrees/hikyaku-<cycle>-<作業単位>` で動く。監督の作業ツリーは conductor ブランチに置いたまま、取り込みと次の着手判定に使う。並列数に関わらず手順を1本にするため（`skills/conductor/SKILL.md` の Step 1〜3 を書き直した）
+  - `conductor worktree <add|setup|remove> <architect|build-NN|close>` を足した。add は作業単位のブランチ（ローカル → origin → architect / build は conductor ブランチ、close はベースブランチから作る、の順）を worktree に checkout し、`.git/info/exclude` に `/.claude/worktrees/` を足す。remove はブランチを消さずに外し、未コミットの変更があれば止まる
+  - `[conductor] worktree_setup` を足した。add が worktree を作った直後に、その中で実行するコマンド（依存関係のインストールなど。新しい worktree には gitignore されたファイルが無いため）。失敗したら worktree を残して止まり、`setup` でやり直す。add と setup は `--expect-digest` が要る
+  - `conductor launch` は、子の作業単位の worktree の中（`--cwd`）でしか組み立てず、`(cd <worktree> && …)` のサブシェルで子を起動するコマンドを返す（JSON の `worktree`）。`conductor asks` に `worktreeSetup` を足した
+  - `conductor parse` は、子の手順の記録が作業ディレクトリに無く別の worktree にあれば、`--cwd` を案内する
+  - グローバルオプション `--cwd <path>` を足した。監督が自分の作業ディレクトリを動かさずに、worktree の中で CLI を実行するため
+- **conductor がビルドを並列に走らせられるようにした**: `[conductor] max_parallel`（1 以上の整数、既定 `1`、上限なし）を足した。2 以上にすると、監督は依存し合わないビルドの子をその数まで同時に走らせる。ARCHITECT と CLOSE は従来どおり1つずつ
   - 環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL`（1 以上の整数）が `max_parallel` より優先する。クラウドのセッションなど、リポジトリの設定を変えずに並列数を決めるため。出どころは `conductor asks` の `parallel` に出る
   - `conductor slots` を足した。今起動するビルド（`launch`）と、走っているビルド（このサイクルのビルドのブランチを持つ worktree から導く `inFlight`）を返す。答えを待つビルドは選ばず（`--answered` で答えを受け取ったビルドを先に選ぶ）、差し戻しの再設計の間は新しく起動しない。事後同意が有効なら、最後のビルドになりうるビルドをほかの子と並べない（並べるとどちらも最後のビルドにならず、同意ゲートが手順から消えるため）
-  - `conductor worktree <add|remove>` を足した。add はビルドのブランチ（ローカル → origin → conductor ブランチから作る、の順）を worktree に checkout し、`.git/info/exclude` に `/.claude/worktrees/` を足す。remove はブランチを消さずに外し、未コミットの変更があれば止まる
-  - グローバルオプション `--cwd <path>` を足した。監督が自分の作業ディレクトリを動かさずに、worktree の中で `conductor launch` / `parse`・`cycle status` などを実行するため
-  - `conductor launch` は、worktree の中で組み立てると、`(cd <worktree> && …)` のサブシェルで子を起動するコマンドを返す（JSON の `worktree`）
+  - 監督は、ほかのビルドを先に取り込んだあとで取り込むビルドについて、マージ後 push の前に conductor ブランチでテストを再実行する
 
 ### Changed
 
@@ -46,7 +50,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
-- 対応は不要。`max_parallel` の既定は `1` で、従来どおり1件ずつ進む。更新の前に起動していた conductor の監督は、設定のダイジェストの値が変わるので起動し直す
+- conductor の子は worktree で動くようになったので、テストに依存関係のインストールが要るリポジトリでは `[conductor] worktree_setup`（`"npm ci"` など）を書いてコミットする。書かないと、子は依存関係の無い worktree でテストを実行することになる
+- `max_parallel` の既定は `1` で、従来どおり1件ずつ進む
+- 更新の前に起動していた conductor の監督は、設定のダイジェストの値が変わるので起動し直す。途中のフェーズは、新しい監督が worktree を作って続きから進める（監督の作業ツリーに残ったフェーズのブランチは、worktree に checkout できるよう conductor ブランチへ切り替えておく）
 
 ## [3.1.1]
 

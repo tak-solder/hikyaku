@@ -178,6 +178,8 @@ export interface ConductorConfig {
   maxParallel: number;
   /** maxParallel がどこから来たか。env は環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL */
   maxParallelSource: "default" | "config" | "env";
+  /** 子の worktree を作った直後に、その中で実行するコマンド（依存関係のインストールなど）。未指定なら何もしない */
+  worktreeSetup: string | undefined;
 }
 
 /**
@@ -198,6 +200,7 @@ export const DEFAULT_CONDUCTOR: ConductorConfig = {
   models: {},
   maxParallel: 1,
   maxParallelSource: "default",
+  worktreeSetup: undefined,
 };
 
 /** そのフェーズの子に渡すモデル。undefined なら --model を渡さない */

@@ -36,12 +36,12 @@ import {
   type ResolvedAsk,
 } from "../lib/conductor.mts";
 import { branchName } from "../lib/branch.mts";
-import { mainWorktreeRoot } from "../lib/git.mts";
+import { gitSync, mainWorktreeRoot } from "../lib/git.mts";
 import { fetchPrGraphql, fetchPrViewRest, isGraphqlUnavailable, parsePrView, PR_VIEW_FIELDS, run } from "../lib/github.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit, table } from "../lib/output.mts";
 import { writeProtocol } from "../lib/headless.mts";
-import { describeParallelSource } from "../lib/parallel.mts";
+import { describeParallelSource, parseWorktreeList, parseWorktreeUnit, worktreePathFor, type WorktreeUnit } from "../lib/parallel.mts";
 import { pluginRoot } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
 import type { Directive } from "../lib/steps/directive.mts";
@@ -102,8 +102,9 @@ register({
     "JSON の deferredConsent（{ requested, effective, reason }）は、事後同意（[consent] deferred）を選んだか・有効か・その理由です。",
     "有効なら、上限を超える受け入れは最後のビルドの同意ゲートで一覧にしてユーザーに尋ねます。",
     "JSON の parallel（{ maxParallel, source }）は、同時に走らせるビルドの子の数と、その出どころ（default | config | env）です。",
-    "環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が [conductor] max_parallel より優先します。2 以上なら、ビルドはそれぞれの worktree で",
-    "走らせます（hikyaku conductor slots / worktree）。",
+    "環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が [conductor] max_parallel より優先します。子は並列数に関わらず、",
+    "作業単位ごとの worktree で走らせます（hikyaku conductor slots / worktree）。JSON の worktreeSetup は、",
+    "worktree を作った直後に実行する [conductor] worktree_setup（無ければ null）です。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const { config, context } = openCycle(args, operands[0]);
@@ -130,7 +131,8 @@ register({
         ? "有効（上限を超える受け入れは、最後のビルドの同意ゲートで一覧にしてユーザーに尋ねる）"
         : `無効（${judged.reason}）`;
     const parallel = { maxParallel: config.conductor.maxParallel, source: config.conductor.maxParallelSource };
-    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, models, review, parallel, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
+    const worktreeSetup = config.conductor.worktreeSetup ?? null;
+    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, models, review, parallel, worktreeSetup, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
       // profile で出ない問いでも、回によって同意になるゲートは条件を添える（その回は出てユーザーに上がる）
       const ids = (filter: (ask: ResolvedAsk) => boolean): string =>
         asks
@@ -150,7 +152,8 @@ register({
         `事後同意: ${deferredLine}`,
         `子に許可するツール: ${allowedTools.join(" ")}`,
         `子のモデル: ${CONDUCTOR_PHASES.map((phase) => `${phase}=${models[phase] ?? "既定"}`).join(" / ")}`,
-        `ビルドの並列数: ${parallel.maxParallel}（${describeParallelSource(config)}）${parallel.maxParallel > 1 ? "。ビルドはそれぞれの worktree で走らせる" : "。逐次"}`,
+        `ビルドの並列数: ${parallel.maxParallel}（${describeParallelSource(config)}）`,
+        `子の作業場所: 作業単位ごとの worktree（.claude/worktrees/）。作った直後の準備: ${worktreeSetup ?? "なし"}`,
         `フェーズの PR のレビュアー: ${review.phaseReviewers.length === 0 ? "なし" : review.phaseReviewers.join(", ")}（待つ上限 ${review.timeoutMinutes} 分、承認${review.requireApproval ? "必須" : "不問"}）`,
         `最後の PR のレビュアー: ${review.finalReviewers.length === 0 || review.skipped.includes("conductor") ? "なし" : review.finalReviewers.join(", ")}`,
         `設定のダイジェスト: ${digest}`,
@@ -243,9 +246,10 @@ register({
     "--model も入ります。どちらも無ければ Claude Code の既定のモデルで動きます。",
     "--out を省くと、一時ディレクトリに session-id 入りの名前で書きます。",
     "",
-    "作業ディレクトリがビルドの worktree（並列実行。--cwd <worktree> で組み立てる）なら、command は",
-    "( cd <worktree> && … ) のサブシェルで子を起動します。監督の Bash の作業ディレクトリは動きません。",
-    "JSON の worktree にそのパスが入ります（メインの作業ツリーなら null）。",
+    "子は常に作業単位の worktree（conductor worktree add が作る。architect・指摘からの追加設計は architect、",
+    "builder と差し戻しの再設計は build-NN、close-cycle は close）で起動します。作業ディレクトリ（--cwd）が",
+    "その worktree でなければエラーにします。command は ( cd <worktree> && … ) のサブシェルで子を起動するので、",
+    "監督の Bash の作業ディレクトリは動きません。JSON の worktree にそのパスが入ります。",
     "",
     "--expect-digest には、監督が起動時にユーザーと合意したときの conductor asks の digest を",
     "渡します。設定が変わっていればエラーで止まります。子は .hikyaku.config を書き換えられる",
@@ -257,6 +261,7 @@ register({
     requireDigest(args, config);
     const prompt = buildPrompt(phase, context, operands[2]);
     const adding = phase === "architect" && operands[2] === "add";
+    const worktree = await requireUnitWorktree(config, context, launchUnit(phase, operands[2]));
 
     const resume = flagString(args, "resume");
     const messageFile = flagString(args, "message");
@@ -420,13 +425,10 @@ register({
     // 子ではバックグラウンドの実行を無効にする。非対話の子はターンを終えると完了の通知を待てず、
     // サブエージェント（doc-reviewer・test-spec）やレビューの結果を受け取れずに止まるため
     const envPrefix = [["HIKYAKU_CONDUCTOR_CHILD", "1"], ...CHILD_ENV, ...answerEnv].map(([key, value]) => `${key}=${shellQuote(value as string)}`).join(" ");
-    // ビルドの worktree（並列実行）で組み立てたなら、子をその worktree で起動する。サブシェルで cd するのは、
-    // 監督の Bash の作業ディレクトリを動かさないため（取り込みの git はメインの作業ツリーで行う）
-    const worktree = await linkedWorktreeRoot(config.repoRoot);
+    // 子はその作業単位の worktree で起動する。サブシェルで cd するのは、監督の Bash の作業ディレクトリを
+    // 動かさないため（取り込みの git はメインの作業ツリーで行う）
     const child = `${envPrefix} ${argv.map(shellQuote).join(" ")}`;
-    const command = worktree === undefined
-      ? `${child} < /dev/null > ${shellQuote(out)}`
-      : `(cd ${shellQuote(worktree)} && ${child}) < /dev/null > ${shellQuote(out)}`;
+    const command = `(cd ${shellQuote(worktree)} && ${child}) < /dev/null > ${shellQuote(out)}`;
 
     emit(
       {
@@ -443,14 +445,14 @@ register({
         model: model ?? null,
         allowedTools,
         argv,
-        worktree: worktree ?? null,
+        worktree,
         command,
       },
       () =>
         [
           `${resume === undefined ? "起動" : "再開"}: ${prompt}`,
           `session-id: ${sessionId}`,
-          ...(worktree === undefined ? [] : [`worktree: ${worktree}`]),
+          `worktree: ${worktree}`,
           `結果: ${out}`,
           "",
           command,
@@ -610,6 +612,23 @@ interface ChildStep {
  * 子のブロックと手順の位置が食い違っていれば problems に入れる。監督は子の報告をそのまま
  * 信じず、done は手順を終えたこと、ゲートの gate はそのゲートで止まっていることを確かめる
  */
+/** 作業ディレクトリ以外の worktree のうち、子のセッションの手順の記録があるもの */
+function worktreeWithSession(config: ResolvedConfig, context: CycleContext, sessionId: string): string | undefined {
+  const listed = gitSync(config.repoRoot, ["worktree", "list", "--porcelain"]);
+  if (listed === undefined) return undefined;
+  const hikyaku = relative(config.repoRoot, config.hikyakuRoot);
+  const here = realpathSync(config.repoRoot);
+  for (const { path } of parseWorktreeList(listed)) {
+    if (!existsSync(path) || realpathSync(path) === here) continue;
+    try {
+      if (locateSession(join(path, hikyaku), { records: [context.record], explicit: true }, sessionId) !== undefined) return path;
+    } catch {
+      // 読めない worktree は示さない（もとの問題をそのまま返す）
+    }
+  }
+  return undefined;
+}
+
 /** 子の起動に添える環境変数（監督の答えとは別に、常に添える） */
 export const CHILD_ENV: [string, string][] = [["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"]];
 
@@ -625,6 +644,11 @@ function childStep(
   // 終えたサイクルも見る（close-cycle は cycle close のあとに pr を行う）
   const located = locateSession(config.hikyakuRoot, { records: [context.record], explicit: true }, parsed.sessionId);
   if (located === undefined) {
+    // 子は作業単位の worktree で動く。監督が --cwd を付け忘れたなら、記録のある worktree を示す
+    const elsewhere = worktreeWithSession(config, context, parsed.sessionId);
+    if (elsewhere !== undefined) {
+      return { position: null, problems: [`子のセッションの記録は ${elsewhere} の worktree にあります。--cwd ${elsewhere} を付けて読み直してください`] };
+    }
     const problems: string[] = [];
     if (parsed.outcome === "done") {
       problems.push("子は done を出しましたが、このサイクルに子のセッションの手順の記録がありません（hikyaku step where で確かめてください）");
@@ -1017,14 +1041,30 @@ register({
   },
 });
 
+/** 子が動く作業単位（差し戻しの再設計はビルドの worktree、指摘からの追加設計は architect の worktree） */
+function launchUnit(phase: ConductorPhase, operand: string | undefined): WorktreeUnit {
+  if (phase === "close-cycle") return "close";
+  if (phase === "architect" && (operand === undefined || operand === "add")) return "architect";
+  return parseWorktreeUnit(operand as string);
+}
+
 /**
- * 作業ディレクトリが、メインでない worktree（並列実行のビルド）ならそのルート。メインの作業ツリーなら undefined。
- * 監督は worktree のビルドの launch を --cwd <worktree> で組み立てる
+ * conductor の子は、常にその作業単位の worktree で起動する。作業ディレクトリ（--cwd）がその worktree でなければ止める。
+ * 監督が --cwd を付け忘れると、子は監督の作業ツリー（conductor ブランチ）で動き、ブランチの問いで止まるか、
+ * 別の作業単位の記録を読む。起動する前にここで食い違いを見つける
  */
-async function linkedWorktreeRoot(root: string): Promise<string | undefined> {
-  const main = await mainWorktreeRoot(root);
-  if (main === undefined) return undefined;
-  return realpathSync(main) === realpathSync(root) ? undefined : root;
+async function requireUnitWorktree(config: ResolvedConfig, context: CycleContext, unit: WorktreeUnit): Promise<string> {
+  const main = (await mainWorktreeRoot(config.repoRoot)) ?? config.repoRoot;
+  const expected = worktreePathFor(main, context.name, unit);
+  if (!existsSync(expected) || realpathSync(expected) !== realpathSync(config.repoRoot)) {
+    throw new HikyakuError(
+      `conductor の子は ${unit} の worktree で起動します（期待: ${expected} / 作業ディレクトリ: ${config.repoRoot}）`,
+      existsSync(expected)
+        ? `--cwd ${expected} を付けて組み立て直してください。`
+        : `hikyaku conductor worktree add ${unit} ${context.name} で用意してから、--cwd ${expected} を付けて組み立ててください。`,
+    );
+  }
+  return expected;
 }
 
 function allowedToolsOf(config: ResolvedConfig): string[] {
@@ -1037,7 +1077,7 @@ function digestOf(config: ResolvedConfig): string {
   return settingsDigest(config.profile, config, config.conductor, files);
 }
 
-function requireDigest(args: ParsedArgs, config: ResolvedConfig): void {
+export function requireDigest(args: ParsedArgs, config: ResolvedConfig): void {
   const expected = flagString(args, "expect-digest");
   if (expected === undefined) {
     throw new HikyakuError(

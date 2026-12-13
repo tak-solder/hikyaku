@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -178,6 +178,8 @@ export function snapshot(directory: string): Record<string, string> {
   const visit = (relative: string): void => {
     for (const entry of readdirSync(join(directory, relative), { withFileTypes: true })) {
       if (relative === "" && entry.name === ".git") continue;
+      // conductor の子の worktree（テストでは launchIn が写す）は、メインの作業ツリーの内容に数えない
+      if (relative === ".claude" && entry.name === "worktrees") continue;
       const path = join(relative, entry.name);
       if (entry.isDirectory()) visit(path);
       else files[path] = readFileSync(join(directory, path), "utf8");
@@ -215,4 +217,71 @@ export function recordBuildPr(directory: string, id: number | string, pr: string
   const previous = existsSync(path) ? readFileSync(path, "utf8") : "";
   const event = { at: new Date().toISOString(), skill: "builder", step: "pr", result: "done", pr };
   writeFileSync(path, `${previous}${JSON.stringify(event)}\n`, "utf8");
+}
+
+function gitIn(directory: string, ...args: string[]): string {
+  const run = spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", ...args], {
+    cwd: directory, encoding: "utf8", env: testEnvironment(), timeout: 10_000,
+  });
+  assert.equal(run.status, 0, `git ${args.join(" ")}: ${run.stderr}`);
+  return run.stdout.trim();
+}
+
+/** conductor launch の引数から、子が動く作業単位（launch が求める worktree）を導く */
+function launchUnit(args: string[]): string {
+  const at = args.indexOf("launch");
+  const phase = args[at + 1];
+  const operand = args[at + 3];
+  const given = operand !== undefined && !operand.startsWith("--") ? operand : undefined;
+  if (phase === "close-cycle") return "close";
+  if (phase === "architect" && (given === undefined || given === "add")) return "architect";
+  return `build-${(given ?? "").replace(/^build-/, "").padStart(2, "0")}`;
+}
+
+/**
+ * conductor の子は作業単位の worktree でしか launch できないので、テストではメインの作業ツリーを写した worktree を作る。
+ * メインの履歴には触らない（同じブランチを -f で checkout し、作業ツリーのファイルをそのまま写す）。
+ * 一度もコミットの無いリポジトリだけは、ファイルを含まない空のコミットを1つ作る（worktree はコミットが要る）
+ */
+export function launchIn(directory: string, unit: string, cycle = "001-test"): string {
+  const exclude = join(directory, ".git", "info", "exclude");
+  mkdirSync(dirname(exclude), { recursive: true });
+  if (!existsSync(exclude) || !readFileSync(exclude, "utf8").split("\n").includes("/.claude/worktrees/")) {
+    appendFileSync(exclude, "\n/.claude/worktrees/\n");
+  }
+  const born = spawnSync("git", ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: directory, env: testEnvironment() }).status === 0;
+  if (!born) {
+    const empty = gitIn(directory, "mktree");
+    const commit = gitIn(directory, "commit-tree", empty, "-m", "empty");
+    gitIn(directory, "update-ref", "HEAD", commit);
+    gitIn(directory, "reset", "-q");
+  }
+  const path = join(directory, ".claude", "worktrees", `hikyaku-${cycle}-${unit}`);
+  if (existsSync(path)) gitIn(directory, "worktree", "remove", "--force", path);
+  const branch = gitIn(directory, "branch", "--show-current");
+  gitIn(directory, "worktree", "add", "-q", "-f", ...(branch === "" ? ["--detach", path, "HEAD"] : [path, branch]));
+  for (const entry of readdirSync(path)) if (entry !== ".git") rmSync(join(path, entry), { recursive: true, force: true });
+  // .claude は worktree の置き場を含むので、中身を1つずつ写す（自分の中へは cpSync で写せない）
+  for (const entry of readdirSync(directory)) {
+    if (entry === ".git") continue;
+    if (entry !== ".claude") {
+      cpSync(join(directory, entry), join(path, entry), { recursive: true });
+      continue;
+    }
+    for (const inner of readdirSync(join(directory, entry))) {
+      if (inner !== "worktrees") cpSync(join(directory, entry, inner), join(path, entry, inner), { recursive: true });
+    }
+  }
+  return path;
+}
+
+/** conductor launch を、その作業単位の worktree（launchIn）で実行する */
+export function cliLaunch(directory: string, ...args: string[]) {
+  return cli(launchIn(directory, launchUnit(args)), ...args);
+}
+
+export function succeedsLaunch(directory: string, ...args: string[]): string {
+  const result = cliLaunch(directory, ...args);
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
 }
