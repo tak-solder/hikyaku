@@ -80,14 +80,15 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" branch verify {phase} {cycle} -
 | 状況 | 対応 |
 |---|---|
 | `ok: true` | そのまま続ける |
-| `ok: false` かつ `onBaseBranch: true`（切る元の `startPoint` に居る） | `expected` の名前でブランチを作成して続ける（`git switch -c {expected} {startPointRef}`） |
+| `ok: false` かつ `onBaseBranch: true`（切る元の `startPoint` に居る） | `expected` の名前でブランチを作成して続ける（`git switch --no-track -c {expected} {startPointRef}`） |
 | `ok: false` かつ `onBaseBranch` が `false` / `null` | ユーザーに尋ねる（下記） |
 
 3つ目は、現在のブランチが実行環境に割り当てられたものだと分かっていても、**自分で決めずに
 必ず尋ねる。** 次の3つを、どれが妥当かの示唆を添えずに提示する。
 
-1. Hikyaku の規則に従う — `startPoint` から `expected` の名前でブランチを作成する（`git switch -c {expected} {startPointRef}`。
-   `startPointRef` は追跡参照しか無いときに `origin/...` になる。現在の HEAD から切らない）
+1. Hikyaku の規則に従う — `startPoint` から `expected` の名前でブランチを作成する（`git switch --no-track -c {expected} {startPointRef}`。
+   `startPointRef` は追跡参照しか無いときに `origin/...` になる。現在の HEAD から切らない。`--no-track` は、
+   上流が切る元（`origin/main` など）にならないようにするため）
 2. 現在のブランチで作業する
 3. 別のブランチを指定する
 

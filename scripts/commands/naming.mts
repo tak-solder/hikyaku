@@ -134,9 +134,10 @@ register({
           : `現在のブランチは ${parsed.cycle ?? "-"} の ${parsed.phase} を指しています。`,
         "",
         "hikyaku の規則に従ったブランチで作業してください",
-        // patch は切る元が決まっている（統合ブランチかデフォルトブランチ）。いまの HEAD から切らない
+        // patch は切る元が決まっている（統合ブランチかデフォルトブランチ）。いまの HEAD から切らない。
+        // 切る元は origin/<base> になりうるので、上流が切る元にならないよう --no-track を付ける
         isPatchPhase(phase) && start.ref !== undefined
-          ? `git switch ${expected} || git switch -c ${expected} ${start.ref}`
+          ? `git switch ${expected} || git switch --no-track -c ${expected} ${start.ref}`
           : `git switch ${expected} || git switch -c ${expected}`,
       );
 

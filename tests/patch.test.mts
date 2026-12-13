@@ -146,7 +146,7 @@ test("CLI: 追跡参照しか無い conductor ブランチは、切る元の ref
 
   const verify = cli(directory, "branch", "verify", PHASE, "001");
   assert.equal(verify.status, 2);
-  assert.match(verify.stdout, new RegExp(`git switch -c hikyaku/patch/${MONTH}/list-sort origin/hikyaku/001-test/conductor`));
+  assert.match(verify.stdout, new RegExp(`git switch --no-track -c hikyaku/patch/${MONTH}/list-sort origin/hikyaku/001-test/conductor`));
 });
 
 test("CLI: patch resolve は、ローカルにしか無い同名のブランチも重複として返す", (t) => {
