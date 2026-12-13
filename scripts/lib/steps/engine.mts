@@ -149,6 +149,12 @@ export interface StepDefinition {
    * optional は --pr を受け付けるが必須にしない（作ったときだけ記録する PR）
    */
   recordsPr?: boolean | "optional";
+  /**
+   * 報告をコミットしないローカルの記録（progress.local.jsonl）に書く。PR を作ったあとの公開（publish）のように、
+   * 記録だけのコミットと push を足したくないステップに使う。別のマシンでは記録が無いので、何度実行しても
+   * 同じ結果になる操作だけにする
+   */
+  localRecord?: boolean;
   /** recordsPr が optional のとき、報告の案内に出す --pr の説明（どの PR を添えるか） */
   prHint?: string;
   /**

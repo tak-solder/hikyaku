@@ -644,6 +644,19 @@ test("conductor: マージ先が conductor ブランチでなければ取り込�
   assert.match(verdict.problems[0] ?? "", /期待: hikyaku\/001-test\/conductor \/ 実際: main/);
 });
 
+test("conductor: conductor ブランチと衝突している PR は取り込まず、計算中なら待つ", () => {
+  const conflicting = judgePr(prView({ mergeable: "CONFLICTING" }), CONDUCTOR);
+  assert.equal(conflicting.ok, false);
+  assert.equal(conflicting.waiting, false, "衝突は待っても解消しない");
+  assert.match(conflicting.problems.join("\n"), /衝突しています/);
+  const unknown = judgePr(prView({ mergeable: "UNKNOWN" }), CONDUCTOR);
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.waiting, true);
+  assert.equal(judgePr(prView({ mergeable: "MERGEABLE" }), CONDUCTOR).ok, true);
+  assert.equal(parsePrView({ ...prView(), mergeable: "CONFLICTING" }).mergeable, "CONFLICTING");
+  assert.equal(parsePrView({ ...prView(), mergeable: "SOMETHING" }).mergeable, undefined, "知らない値は確かめない");
+});
+
 test("conductor: Draft の PR は取り込めない", () => {
   const verdict = judgePr(prView({ isDraft: true }), CONDUCTOR);
   assert.equal(verdict.ok, false);

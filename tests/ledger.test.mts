@@ -231,6 +231,10 @@ test("timingOf: phase の来た・過ぎた", () => {
   assert.equal(timing("phase:patch-202611-fix-typo", timeline({ "patch-202611-fix-typo": [ev("11:00", "patch", "start"), ev("12:00", "patch", "publish")] })), "due");
   assert.equal(timing("phase:close", timeline({ close: [ev("11:00", "close-cycle", "collect")] })), "due");
   assert.equal(timing("phase:close", timeline({ close: [ev("11:00", "close-cycle", "collect")] }, { active: false })), "overdue");
+  // close の最初の手（collect）では、close の記録がまだ無くても来た
+  assert.equal(timing("close", timeline({ close: [] }, { current: { close: "collect" } })), "due");
+  assert.equal(timing("phase:close", timeline({ close: [] }, { current: { close: "collect" } })), "due");
+  assert.equal(timing("close", timeline({ close: [] })), "pending");
   // 記録した単位自身の記録では過ぎない（build-02 で記録した phase:architect）
   assert.equal(timing("phase:architect", timeline({ "build-02": [ev("11:00", "builder", "plan")] })), "pending");
   // 記録した時点でフェーズが終わっていたら過ぎた

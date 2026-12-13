@@ -489,6 +489,20 @@ test("diff facts: G8 の承認後の test-spec.md と plan.md の書き換え（
   assert.equal(plan?.uncommitted, false);
 });
 
+test("diff facts: plan.md の実装ステップのチェックボックスを付けただけなら、書き換えに並べない", (t) => {
+  const directory = branched(t);
+  write(directory, `${BUILD}/plan.md`, "# plan\n\n## 実装ステップ\n\n- [ ] Step 1: 作る\n- [ ] Step 2: 確かめる\n");
+  commitAll(directory, "plan");
+  approveG8(directory, "2026-11-16T10:00:00+09:00");
+  commitAll(directory, "G8");
+  write(directory, `${BUILD}/plan.md`, "# plan\n\n## 実装ステップ\n\n- [x] Step 1: 作る\n- [X] Step 2: 確かめる\n");
+  commitAll(directory, "check steps");
+  assert.deepEqual(facts(directory).afterG8.files, []);
+  // 印のほかに中身も変えたら並べる
+  write(directory, `${BUILD}/plan.md`, "# plan\n\n## 実装ステップ\n\n- [x] Step 1: 作る\n- [x] Step 2: 別のことを確かめる\n");
+  assert.equal(facts(directory).afterG8.files.length, 1);
+});
+
 test("diff facts: 承認の記録と同じコミットに入った書き換え（G8 の差し戻しで直したもの）は並べない", (t) => {
   const directory = branched(t);
   write(directory, `${BUILD}/plan.md`, "# v1\n");

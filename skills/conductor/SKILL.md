@@ -370,6 +370,10 @@ git merge-base --is-ancestor {conductor} {headSha}
   - `merge-base --is-ancestor` が偽（終了コード 1）なら、そのフェーズを切ったあとにほかのビルドを conductor ブランチへ
     取り込んでいる（並列実行）。下のマージのあと、push の前に conductor ブランチでテストを再実行する。並べたビルド同士の
     組み合わせは、どちらの PR の CI も確かめていない。失敗したら push せずにユーザーに上げる
+  - マージが衝突したら、`git merge --abort` で取り込みをやめ、push せずに、衝突したファイルを示してユーザーに上げる。
+    再実行したテストが、どちらかのビルドの途中の形（両方が触る行の完全一致など）を期待して落ちたときも同じ。
+    衝突の解消もテストの期待値の変更も成果物の書き換えなので、監督は行わない（issue.md が「後からマージする側が解消する」と
+    書いていても、並列では後のビルドの子はもう終わっている）
 
 ```bash
 git pull --ff-only
@@ -407,7 +411,7 @@ git ls-remote --heads origin {フェーズのブランチ}
   **新しい session で**起動し直す（Step 3。`--resume` は付けない）。新しい子は `step next` で implement から続ける
 - 本文が PR の作成の代行を頼んでいれば（子が `pr create` で PR を作れなかった）、子が書いた `{path}/.tmp/hikyaku-pr-{phase}.md` を
   本文にして、子が push したブランチから PR を Draft で作る（`pr create` を `--cwd {path}` で実行するか、GitHub の MCP ツールで作る）。
-  作れたら同じ session-id で `--notice` で再開し、「PR を作りました: {URL}。この URL で pr の done を報告して続けてください」と
+  作れたら同じ session-id で `--notice` で再開し、「PR を作りました: {URL}。この URL で publish を続け、`--pr` に添えて done を報告してください」と
   伝える。作れなければユーザーに上げる
 - それ以外は、`body` を示してユーザーに上げる。指示があればそれに従い、無ければ**終了**する
 

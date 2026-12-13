@@ -116,7 +116,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 |---|---|
 | `tasklist add` | ビルドを追加するとき（通常は `build-manager` が呼ぶ） |
 | `tasklist update` | 既存ビルドのタイトル・予測ピーク・依存を変えるとき |
-| `tasklist done --id <n>` | builder が pr の `done`（`--pr`）で完了を記録したあと、依存グラフを描き直すとき。当該ビルドの PR に同梱する。`PR` 列は `cycle close` がまとめて埋める |
+| `tasklist done --id <n>` | builder が pr の `done` で完了を記録したあと、依存グラフを描き直すとき。当該ビルドの PR に同梱する。`PR` 列は `cycle close` が履歴から PR を導いてまとめて埋める |
 
 ビルドの分割に専用コマンドはありません。「元ビルドの `update` + 新ビルドの `add`」で表現します。
 
@@ -130,6 +130,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `step next <phase> [<cycle>]` | フェーズの中の次の1手を知りたいとき（スキルの転送ループが呼ぶ） |
 | `step report <phase> <step> [<cycle>] --result <結果>` | 1手の結果を記録するとき。記録したあと次の1手を返す |
 | `step status <phase> [<cycle>]` | 手順の一覧と、それぞれが完了・スキップ・未完了・対象外のどれかを見たいとき |
+| `step feedback <phase> [<cycle>] --summary <指摘と直したこと> [--source <URL>,...]` | PR を出したあとに、レビューの指摘などで直したことを `progress.jsonl` に記録するとき。手順の現在地は変えない。修正と同じコミットに入れ、修正ごとに1回だけ push する。記録は `step status` に並ぶ |
 | `step restart <phase> [<cycle>] [--round <回の種類>] --reason <理由>` | 同じ作業単位で手順を最初から回し直すとき（architect の再設計・追加設計、token-guide の新しい回、内部スキルの呼び直し） |
 | `step where [<cycle>]` | このチェックアウトで、どの作業単位の手順が途中かを知りたいとき（navigator が呼ぶ） |
 | `step hook stop` | Claude Code の Stop フックとして呼ばれる。手で実行するものではない |
@@ -214,8 +215,9 @@ build-manager や retrospective のような内部スキルは、`--skill` を�
 | `pr base <phase> [<cycle>]` | PR のマージ先を決めるとき。PR を作る直前。`--ref` でローカルに解決できる ref（レビューの差分基準）を返す |
 | `session title <phase> [<cycle>]` | セッション名を生成するとき |
 | `pr body <phase> [<cycle>]` | PR を作る直前（通常は各スキルが呼ぶ）。本文にそのまま貼る節（差分の事実・宣言の変更・未決事項・サイクルの issue への参照）をまとめて出す。マージの前にユーザーが同意する項目に決定が足りなければ、本文を出さずに終了コード 2 で止まる |
-| `pr create <phase> [<cycle>] --base <branch> --body-file <path>` | フェーズの Draft PR を作るとき（通常は各スキルが呼ぶ）。タイトルは `pr title` と同じ規則で付く。同じ向きで開いている PR があれば作らずに返す。Draft に対応していないリポジトリでは Draft を外して作る。REST だけを使うので、GraphQL が使えない環境でも動く |
+| `pr create <phase> [<cycle>] --base <branch> --body-file <path>` | フェーズの Draft PR を作るとき（通常は各スキルが呼ぶ）。タイトルは `pr title` と同じ規則で付く。同じ向きで開いている PR があれば作らずに返す。Draft に対応していないリポジトリでは Draft を外して作る。REST だけを使うので、GraphQL が使えない環境でも動く。本文が各スキルの書く下書き（`.tmp/hikyaku-pr-<phase>.md`）なら、PR を作ったあとに消す（コミットしない下書きが次のビルドの差分の事実に並んだり、conductor の子の worktree を外せなくしたりしないように） |
 | `pr update-body --pr <PR> --body-file <path>` | PR の本文を丸ごと差し替えるとき（conductor の最後の PR の一覧への追記など）。REST だけを使う |
+| `pr update-body <phase> [<cycle>] --pr <PR> --facts` | PR を出したあとに直したとき、本文のうち `pr body` が出した事実の節（目印 `<!-- hikyaku:facts -->` の間）だけを、いまの差分で作り直すとき。人が書いた部分は残る。コミットも push もしない |
 | `pr ready` | 設定と実行元に従って Draft PR を公開するとき。conductor は取り込み前の公開にも使う。`gh` が使えなくても止めず、代わりに行うことを示す（取り込み前の `--for-merge` だけは止める）（GraphQL が使えない環境では REST に切り替える。[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
 | `pr request-reviewers <phase> [<cycle>] --pr <PR>` | PR を作った直後に、設定のレビュアーをアサインするとき（通常は各スキルが呼ぶ）。`gh` が使えなくても止めず、代わりに依頼するレビュアーを示す（GraphQL が使えない環境では REST に切り替える。[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
 
@@ -269,7 +271,7 @@ conductor（`pr title conductor`・`session title conductor`）は `--build-titl
 | `conductor slots [<cycle>]` | conductor ブランチの上で、今起動するビルドと走っているビルド（このサイクルのビルドのブランチを持つ worktree）を確かめるとき。答えを受け取ったビルドは `--answered` に並べると先に選ばれる（通常は `/hikyaku:conductor` が呼ぶ） |
 | `conductor worktree <add\|setup\|remove> <architect\|build-NN\|close> [<cycle>]` | conductor の子を動かす作業単位の worktree（`.claude/worktrees/hikyaku-<cycle>-<作業単位>`）を用意する・外すとき。add は作った直後に `[conductor] worktree_setup` を実行し、setup はそれをやり直す。外してもブランチは消さない |
 | `conductor waiting [<cycle>]` | ユーザーの答えを待っている問いと、それを待っているビルドを確かめるとき（監督が、着手できるビルドが無くなったときに呼ぶ） |
-| `conductor check-pr <pr> [<cycle>]` | フェーズの PR を conductor ブランチに取り込む前に、マージ先・Draft・レビューの依頼・未解決の指摘・CI（と、設定すれば承認）を確かめるとき。`--wait` で待てる問題が解消するまで確かめ直す（通常は `/hikyaku:conductor` が呼ぶ）（GraphQL が使えない環境では REST に切り替える。[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
+| `conductor check-pr <pr> [<cycle>]` | フェーズの PR を conductor ブランチに取り込む前に、マージ先・Draft・conductor ブランチとの衝突・レビューの依頼・未解決の指摘・CI（と、設定すれば承認）を確かめるとき。`--wait` で待てる問題が解消するまで確かめ直す（通常は `/hikyaku:conductor` が呼ぶ）（GraphQL が使えない環境では REST に切り替える。[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
 | `conductor lint` | プラグイン本体の開発用。スキルに付けた問いの ID と、CLI の ID の表の食い違いを検出する |
 
 `asks` は、子に許可するツールの一覧と、設定のダイジェスト（profile と `.hikyaku.config` の内容から作る）も返します。監督は起動時にユーザーと合意したときのダイジェストを、以後の `launch` / `parse` に渡します。設定が変わっていれば両者はエラーで止まります。子が `.hikyaku.config` を書き換えて、合意していない権限や振り分けが効くのを防ぐためです。

@@ -23,6 +23,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - 監督は、ほかのビルドを先に取り込んだあとで取り込むビルドについて、マージ後 push の前に conductor ブランチでテストを再実行する
 - **`hikyaku config validate` を足した**: リポジトリルートと、`cycles.md` にある各サイクルの `.hikyaku.config` を1つずつ読み、存在しないキー（綴りの近いキーがあれば「もしかして」で候補を添える）・型の誤りと範囲外の値・廃止キー・その設定ファイルには書けないキーを、設定ファイルごとにまとめて示す。ほかに問題が無ければ実際に読み込んで、キー同士の関係（`[context]` の `merge_ratio` < `estimate_ratio` など）も確かめる。読み取り専用で、ルートと進行中のサイクルの設定に問題があれば終了コード 2、閉じたサイクルの設定の問題は警告にとどめる（[#147](https://github.com/tak-solder/hikyaku/issues/147)）
 
+- **PR を出したあとの修正を、本文の事実と記録に残すようにした**
+  - `pr body` の出力を目印（`<!-- hikyaku:facts -->` と `<!-- /hikyaku:facts -->`）で囲む。`pr update-body <phase> [<cycle>] --pr <PR> --facts` を足し、いまの PR の本文のうち目印の間だけを、いまの差分で作り直す（人が書いた部分は残す。目印の無い以前の PR では末尾に足す）。レビュー対応でテストを消したり期待値を緩めたりしても、差分の事実が PR を作ったときのまま残っていたため。GitHub の API で本文を変えるだけで、コミットも push もしない
+  - `step feedback <phase> [<cycle>] --summary <指摘と直したこと> [--source <URL>,...]` を足した。PR を出したあと（pr の done のあと）の修正を `progress.jsonl` に `pr-feedback` として記録し、`step status` に並べる。手順の現在地は変えない
+  - builder の `references/pr-feedback.md` と patch の「PR レビュー指摘への対応」を、修正・ドキュメント・振り返りの追記・修正の記録（と同意の決定）を1つのコミットにして修正ごとに1回だけ push し、そのあと `pr update-body --facts` で本文の事実の節を作り直す手順にした
+
 ### Changed
 
 - `conductor asks` / `launch` / `parse` の設定のダイジェストに含める設定ファイルのパスを、リポジトリからの相対パスにした。worktree で読んでも同じ設定なら同じ値になるようにするため。値が変わるので、更新の前に合意した監督のセッションは起動し直す
@@ -43,6 +48,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - survey で、調査結果が述べる経路のファイルが Key Files に入っているかを見て、確かめた経路だけを codebase-survey.md に書く
   （[#156](https://github.com/tak-solder/hikyaku/issues/156)）
 
+- **builder が分割を尋ねる基準を、見積もりの上限（limit × estimate_ratio、既定 540k）から上限（`[context] limit`、既定 600k）にした**: `split` は、見積もり直した予測ピークが `limit` を超えたときだけ返る。builder の段階では plan.md まで具体化しており、G8 と実装開始前の区切りが実測のコンテキストに誤差を足して `limit` と比べ直すので、バッファを重ねない。architect のビルド分割（build-manager）の基準と `tokens estimate` の判定は変わらない
+- **上限超えに一度合意したら、同じ予測ピークで尋ね直さない**: `split` を見送ったときの予測ピーク、または architect の G6 でユーザー自身が承認したビルド分割の予測ピーク（tasklist.md の値が `limit` を超えるとき）を、記録から「合意したピーク」として導く（`scripts/lib/peak-acceptance.mts`）。合意したピーク以下なら、G8 の差し戻しで plan をやり直しても `split` は返らず、区切りの推奨が「分割」でも directive に `合意済み` の行（JSON の `context.peakAccepted`）を添えて、分割の検討も確認もさせない。合意より大きく見積もり直したときだけ、合意した値を理由に添えて尋ね直す。G6 は、最後の承認が監督の答え（`ledger conductor-answer` の記録）なら数えない
+
+- **完了の記録を PR を作る前に書き、フェーズの終盤の push を1回にした**: planner・architect・builder・close-cycle の `pr` は、PR の本文の下書き（`.tmp/hikyaku-pr-<phase>.md`）を作って完了を記録（`--pr` は添えない）し、ここまでを1回だけ push するステップになった。PR はこのあとの `publish` で作り（`pr create`）、Ready にしてレビュアーを依頼する。`publish` の記録は、コミットしないローカルの記録 `progress.local.jsonl`（作業単位のディレクトリ。`.git/info/exclude` に入れる）に書くので、PR を作ったあとに記録だけのコミットと push は無い（PR の CI が記録のためだけに走らない）。`publish` の操作はどれも何度実行しても同じ結果になるので、別のマシンで再開したらやり直すだけ。patch は実装の前に PR を作るので `pr` は従来どおりで、最後の `publish` の記録だけをローカルにした
+  - 完了の記録は PR の URL を持たない。`cycle close` は、記録の行を取り込んだマージのメッセージ（`Merge pull request #N`・squash の件名の `(#N)`・conductor の取り込みの PR の URL）から PR を導き、読めなければ gh でコミットに紐づく PR を引いて、tasklist.md の PR 列を埋め、出力（JSON の `prs`）にもビルドごとの PR を並べる。conductor のサイクルでは、最後の PR ではなくフェーズの PR が並ぶ
+  - サイクルの途中の `tasklist read` などは、このマシンの `publish` に記録した PR があればそれを、無ければ「（完了の記録）」を表示する
+
 ### Fixed
 
 - **`conductor launch` のコマンドが、ドキュメントの案内どおりの許可（`Bash(claude -p:*)`）だけでは起動できなかったのを直した**: 子の環境変数をコマンドの前の `VAR=…` で渡していたこと、結果を一時ディレクトリへ `> <file>` でリダイレクトしていたことが、どちらも許可の確認にかかっていた（実際の `claude -p` で確かめた）。環境変数は子の `--settings` の `env` で渡し、結果はリダイレクトせずにバックグラウンドの実行の出力ファイルを `conductor parse` に渡す（`--out` を渡したときだけリダイレクトする）。`conductor parse` は、出力の前後に混ざった標準エラーの行を読み飛ばす
@@ -52,12 +64,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **`tasklist add / update / done` の出力の文言を直した**: 書き込んだときの見出しを「追加しました」「更新しました」にし、`--dry-run` の出力に「いまの tasklist.md にこの1件だけを反映したもので、同じ回のほかの操作は反映されず、add の ID は書き込む順で決まる」と添えた。build-manager の `dry-run.md` にも、複数の操作の `--dry-run` が積み重ならないことを書いた。add を続けて dry-run すると同じ ID が出て、新しいビルド同士の依存は自分自身への依存として拒まれていた（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
 - conductor が取り込んだフェーズのブランチをリモートから消したあと、`git ls-remote --heads` で消えたことを確かめ、残っていればユーザーに上げるようにした。削除が何も消さずに終わることがあり、残ったブランチが次の `pr base` の候補に混ざっていた（[#142](https://github.com/tak-solder/hikyaku/issues/142)）
 
+- **`pr create` が、PR を作ったあとに手順の下書き（`.tmp/hikyaku-pr-<phase>.md`）を消す**: コミットしない下書きが残り、次のビルドの `diff facts` に「追加・実装・未追跡」として並んでいた。conductor の子の worktree でも未追跡のファイルになり、取り込みのあとの `conductor worktree remove` が毎回止まっていた。`.tmp/` のほかのファイルは消さない
+- **`conductor check-pr` が、conductor ブランチと衝突している PR を不合格にする**（GitHub の `mergeable`。計算中なら待つ）。並列のビルドを先に取り込むと、後のビルドの PR は衝突しうるのに合格していた。conductor の手順に、取り込みが衝突したとき・取り込み後のテストが途中の形を期待して落ちたときは、取り込まずにユーザーに上げることを足した
+- `when: close`（と `phase:close`）の未決事項を、close の最初の手（collect）から期限が来たものとして示す。v3.2 で `phase:` に入れた判定を close にも当てた
+- `step next` の報告の行で、`approved` / `rejected` とコマンドが空白なしで連結して表示されていたのを直した
+- `diff facts` は、G8 の承認のあとに plan.md の実装ステップのチェックボックスを付けただけの変更を「合意の文書の書き換え」に並べない（implement の手順どおりに進めると、毎回 PR の本文に出ていた）
+- 設定のダイジェストの食い違いが、監督のシェルの環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL` の違いだけによるときは、そう示す（これまでは「子が .hikyaku.config を書き換えた可能性」と案内していた）
+- builder の G8 の手順に、承認を報告したらコミット & push することを足した。agreement-review の `diff facts` が承認の記録のコミットを基準にするため、コミットしないと取り直しになっていた
+- build-manager の SKILL.md・scope のステップと doc-reviewer が「完了判定は PR 列が非空」と書いていたのを、完了の記録から導く v3 の判定に合わせた
+
 ### Migration
 
 - conductor の子は worktree で動くようになったので、テストに依存関係のインストールが要るリポジトリでは `[conductor] worktree_setup`（`"npm ci"` など）を書いてコミットする。書かないと、子は依存関係の無い worktree でテストを実行することになる。初期化済みのリポジトリの `.hikyaku.config` には、雛形の `[conductor]` の節は足されないので、手で書く
 - `max_parallel` の既定は `1` で、従来どおり1件ずつ進む
 - 更新の前に起動していた conductor の監督は、設定のダイジェストの値が変わるので起動し直す。途中のフェーズは、新しい監督が worktree を作って続きから進める（監督の作業ツリーに残ったフェーズのブランチは、worktree に checkout できるよう conductor ブランチへ切り替えておく）
 - ルートか進行中のサイクルの `.hikyaku.config` に、Hikyaku が知らないキー（タイプミスや、どの版にも無いキー）があると、設定を読むコマンドが止まるようになった。`hikyaku config validate` で問題を確かめ、キーを直すか消す。閉じたサイクルの設定は直さなくてよい
+- builder は、見積もり直した予測ピークが `[context] limit`（既定 600k）以下なら分割を尋ねなくなった。540k〜600k のビルドもそのまま進む。従来の基準で止めたいなら、`[context] limit` を下げる（architect の分割の基準も一緒に下がる）
+- フェーズの終盤の手順が変わった（完了の記録 → push 1回 → `publish` で PR を作成）。`pr` の `done` に `--pr` を添えた以前の記録もそのまま完了として読むので、進行中のサイクルに移行は要らない。`pr` まで報告済みで PR を作っていない作業単位は、`publish` で PR を作る
 
 ## [3.1.1]
 

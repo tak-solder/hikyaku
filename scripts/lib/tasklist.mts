@@ -121,12 +121,21 @@ export function completionRecordPath(id: string): string {
 }
 
 /**
- * 完了の記録から読んだ PR（`[#12](URL)` の形）。builder の pr の done のうち、--pr を添えた最後のもの。
- * step restart より前の記録も数える（PR 列と同じく、一度作った PR は完了のまま）。無ければ undefined
+ * PR の URL を持たない完了の記録の印。builder は PR を作る前に完了の記録（pr の done）を報告するので、
+ * 記録に URL が無い。完了の判定（isComplete）はこの印も完了として読む。PR 列は cycle close が履歴から PR を導いて埋める
+ */
+export const RECORDED_WITHOUT_PR = "（完了の記録）";
+
+/**
+ * 完了の記録から読んだ PR（`[#12](URL)` の形）。builder の pr の done があれば完了で、PR はその記録か、
+ * このマシンのローカルの記録（publish の --pr）の最後のもの。どちらにも無ければ RECORDED_WITHOUT_PR。
+ * step restart より前の記録も数える（PR 列と同じく、一度作った PR は完了のまま）。完了の記録が無ければ undefined
  */
 export function recordedPr(events: ProgressEvent[]): string | undefined {
-  const done = events.findLast((event) => event.skill === "builder" && event.step === "pr" && event.result === "done" && event.pr !== undefined);
-  return done?.pr === undefined ? undefined : formatRef(done.pr, "PR");
+  const builder = events.filter((event) => event.skill === "builder" && event.result === "done");
+  if (!builder.some((event) => event.step === "pr")) return undefined;
+  const pr = builder.findLast((event) => (event.step === "pr" || event.step === "publish") && event.pr !== undefined)?.pr;
+  return pr === undefined ? RECORDED_WITHOUT_PR : formatRef(pr, "PR");
 }
 
 /** PR 列が空のビルドに、完了の記録の PR を補う。eventsOf はそのビルドの記録を返す（読めなければ投げる） */

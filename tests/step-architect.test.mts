@@ -246,10 +246,8 @@ test("architect: 振り返りと PR まで進むと done", (t) => {
   assert.equal(retrospective.kind, "call");
   assert.equal(retrospective.call, "retrospective");
   assert.equal(report(directory, "retrospective", "--result", "done").step, "pr");
-  const noPr = cli(directory, "step", "report", "architect", "pr", "001", "--result", "done");
-  assert.equal(noPr.status, 1, "PR を添えない done は受け付けない");
-  assert.equal(report(directory, "pr", "--result", "done", "--pr", "https://github.com/o/r/pull/9").step, "publish");
-  assert.equal(report(directory, "publish", "--result", "done").kind, "done");
+  assert.equal(report(directory, "pr", "--result", "done").step, "publish", "完了の記録は PR を作る前に報告する");
+  assert.equal(report(directory, "publish", "--result", "done", "--pr", "https://github.com/o/r/pull/9").kind, "done");
 });
 
 test("build-manager: [external] target が github でも、書き込みのあとに投影の手順は無い", (t) => {
@@ -268,7 +266,7 @@ test("build-manager: builder の分割の検討から呼ぶと、ビルドの pr
   write(directory, `${build}/issue.md`);
   write(directory, `${build}/plan.md`);
   succeeds(directory, "step", "report", "build-01", "plan", "001", "--result", "done", "--peak", "400k");
-  const call = parse(succeeds(directory, "step", "report", "build-01", "plan-review", "001", "--result", "done", "--findings", "0", "--adopted", "0", "--peak", "600k", "--json"));
+  const call = parse(succeeds(directory, "step", "report", "build-01", "plan-review", "001", "--result", "done", "--findings", "0", "--adopted", "0", "--peak", "650k", "--json"));
   assert.equal(call.step, "split");
   assert.match(call.callNext ?? "", /step next build-01 001-test --skill build-manager/);
 
