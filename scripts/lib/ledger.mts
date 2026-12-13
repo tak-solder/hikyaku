@@ -895,7 +895,10 @@ function phaseTiming(phase: string, item: OpenRecord, timeline: CycleTimeline): 
 
 function closeTiming(at: string, timeline: CycleTimeline): Timing {
   if (!timeline.active) return "overdue";
-  return eventsAfter("close", at, timeline).some((event) => event.skill === "close-cycle") ? "due" : "pending";
+  if (eventsAfter("close", at, timeline).some((event) => event.skill === "close-cycle")) return "due";
+  // phase: と同じく、進行中の close（step next の評価で現在地がある）は最初の手（collect）から来たとする
+  const current = timeline.current.get("close");
+  return current === undefined || current === null ? "pending" : "due";
 }
 
 function gateTiming(gate: string, unit: string, at: string, timeline: CycleTimeline): Timing {

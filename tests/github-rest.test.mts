@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { cliWith, workspace, write } from "./helpers.mts";
@@ -217,6 +217,27 @@ test("pr create: 開いている PR が無ければ Draft で作り、あれば�
   const dry = gh.run("pr", "create", "build-01", "001", "--base", CONDUCTOR, "--dry-run", "--json");
   assert.equal(dry.status, 0, dry.stderr);
   assert.equal(JSON.parse(dry.stdout).pr, 9);
+});
+
+test("pr create: 作ったあと、手順の下書き（.tmp/hikyaku-pr-*.md）だけを消す", (t) => {
+  const directory = workspace(t, true);
+  onBranch(directory, "hikyaku/001-test/build-01");
+  write(directory, ".tmp/hikyaku-pr-build-01.md", "本文\n");
+  write(directory, ".tmp/keep.md", "ほかのファイル\n");
+  write(directory, "body.md", "本文\n");
+  const gh = cloudGh(t, directory, {
+    "GET repos/{owner}/{repo}/pulls": { stdout: [] },
+    "POST repos/{owner}/{repo}/pulls": { stdout: { number: 12, html_url: "https://github.com/o/r/pull/12", draft: true } },
+  });
+  const result = gh.run("pr", "create", "build-01", "001", "--base", CONDUCTOR, "--body-file", ".tmp/hikyaku-pr-build-01.md", "--json");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).draftRemoved, true);
+  assert.equal(existsSync(join(directory, ".tmp/hikyaku-pr-build-01.md")), false);
+  assert.equal(existsSync(join(directory, ".tmp/keep.md")), true, "手順の下書き以外は消さない");
+
+  const other = gh.run("pr", "create", "build-01", "001", "--base", CONDUCTOR, "--body-file", "body.md", "--json");
+  assert.equal(JSON.parse(other.stdout).draftRemoved, false);
+  assert.equal(existsSync(join(directory, "body.md")), true);
 });
 
 test("pr create: Draft に対応していなければ Draft を外して作り直す。別のブランチでは作らない", (t) => {

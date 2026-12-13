@@ -151,7 +151,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next build-{NN} {cycle}
 - 再開したとき、前のステップで会話の中に作った成果（提示する案・指摘の統合など）が手元に無ければ、
   そのステップを `done` で報告し直してやり直す
 - 報告したら、成果物と `cycles/{cycle}/build-{NN}/progress.jsonl` をコミット & push する。
-  指示ファイルにコミット・push の時機の定めがあれば（implement / verify / agreement-review / review / retrospective / pr）、そちらに従う
+  指示ファイルにコミット・push の時機の定めがあれば（G8 / implement / verify / agreement-review / review / retrospective / pr）、そちらに従う
 - 迷ったら `step next` を呼び直す。同じ状態なら同じ1手が返る
 - `context` が付いた1手は、コンテキストの区切り（G8・実装開始前・レビュー前）。スクリプトが完了時点の
   見込みを `[context] limit` と比べ、継続・切り替え・分割のどれかを推奨する。止まらずに推奨に従い、

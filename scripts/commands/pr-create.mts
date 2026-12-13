@@ -1,6 +1,7 @@
 /** pr create / pr update-body — フェーズの PR を REST で作る・本文を差し替える */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
 import { branchName, defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
 import { HikyakuError } from "../lib/errors.mts";
@@ -20,6 +21,22 @@ function readBody(path: string | undefined): string {
   if (path === undefined) throw new HikyakuError("--body-file に PR の本文のファイルを指定してください");
   if (!existsSync(path)) throw new HikyakuError(`--body-file のファイルがありません: ${path}`);
   return readFileSync(path, "utf8");
+}
+
+/**
+ * 各フェーズの手順が PR の本文を書かせる下書き（.tmp/hikyaku-pr-<phase>.md）を、PR を作ったあとに消す。
+ * コミットしない・gitignore もされないので、残ると次のビルドの diff facts に「追加・未追跡」として並び、
+ * conductor の子の worktree も未追跡のファイルで外せなくなる。手順の下書き以外のファイルは消さない
+ */
+function removeDraft(path: string | undefined, repoRoot: string): boolean {
+  if (path === undefined) return false;
+  const absolute = resolve(path);
+  const directory = dirname(absolute);
+  if (directory !== resolve(repoRoot, ".tmp") || !/^hikyaku-pr-.+\.md$/.test(basename(absolute)) || !existsSync(absolute)) return false;
+  rmSync(absolute);
+  // 空になった .tmp も残さない（ほかのファイルがあれば残す）
+  if (readdirSync(directory).length === 0) rmdirSync(directory);
+  return true;
 }
 
 register({
@@ -42,6 +59,10 @@ register({
     "--dry-run は、作る PR（タイトル・base・head）と、開いている PR があればそれを返し、作りません。",
     "--dry-run では --body-file を省けます（作る前に、開いている PR があるかだけを確かめるとき）。",
     "作成に失敗したら終了コード 1 で止まります。",
+    "",
+    "--body-file がリポジトリの .tmp/hikyaku-pr-<phase>.md（各フェーズの手順が書かせる下書き）なら、PR を作ったあと",
+    "（開いている PR を返したときも）そのファイルを消します（draftRemoved: true）。コミットしない下書きが残ると、",
+    "次のビルドの diff facts に並び、conductor の子の worktree を外せなくなるためです。PR を作れなかったときは残します。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
@@ -79,7 +100,8 @@ register({
     }
     const existing = (Array.isArray(open) ? open : []).find((pull) => pull?.head?.ref === head);
     if (existing !== undefined) {
-      const found = { pr: existing.number, url: existing.html_url, base, head, title: existing.title, draft: existing.draft === true, created: false, dryRun };
+      const draftRemoved = dryRun ? false : removeDraft(bodyFile, cwd);
+      const found = { pr: existing.number, url: existing.html_url, base, head, title: existing.title, draft: existing.draft === true, created: false, dryRun, draftRemoved };
       emit(found, () => `同じ向きの PR が開いています（作りません）: ${found.url}`);
       return;
     }
@@ -111,7 +133,8 @@ register({
     if (!Number.isInteger(created?.number) || typeof created?.html_url !== "string") {
       throw new HikyakuError("PR の作成の応答を読めません", "GitHub の PR の一覧で、作られたかを確かめてください。");
     }
-    const result = { pr: created.number, url: created.html_url, base, head, title, draft, created: true, dryRun };
+    const draftRemoved = removeDraft(bodyFile, cwd);
+    const result = { pr: created.number, url: created.html_url, base, head, title, draft, created: true, dryRun, draftRemoved };
     emit(result, () =>
       [`PR を作りました: ${result.url}`, ...(draft ? [] : ["このリポジトリは Draft に対応していないので、通常の PR で作りました"])].join("\n"),
     );

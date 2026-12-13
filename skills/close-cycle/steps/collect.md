@@ -31,7 +31,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" rules candidates {cycle}
 候補の `approval`（`promotions --json`）は、`decisions`・`constraints` 宛てなら `consent`（同意が要る変更）。
 G10 はこの区分で提示を分ける。
 
-- [ ] 未決事項を集める。期限が来た・過ぎた事項（とくに いつ が `close` のもの）と未解決の退けを、G10 で示す
+- [ ] 未決事項を集める。期限が来た・過ぎた事項と、いつ が `close` の事項（collect の時点の `ledger list` では、close の記録が
+  まだ無いので「期限が来た」に数えられないことがある）と、未解決の退けを、G10 で示す
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" ledger list {cycle}

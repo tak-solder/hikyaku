@@ -14,6 +14,7 @@ import { declarationArgs } from "../premises.mts";
 import { describeEscalationProblems } from "../escalation.mts";
 import { readReturn, RETURN_FILE } from "../phase.mts";
 import { buildDirName, normalizeBuildId } from "../tasklist.mts";
+import { acceptedPeakOf, ACCEPTANCE_LABELS } from "../peak-acceptance.mts";
 import { formatK } from "../tokens.mts";
 import { currentEvents, latestPeak, type SkillSteps, type StepContext } from "./engine.mts";
 
@@ -27,10 +28,24 @@ function reportedPeak(ctx: StepContext): number | undefined {
   return latestPeak(ctx.events.filter((event) => event.skill === "builder"));
 }
 
-/** 見積もり直した予測ピークが見積もりの上限（[context] limit × estimate_ratio）を超えたら、分割を検討する（build-manager） */
+/**
+ * 見積もり直した予測ピークが上限（[context] limit。バッファなし）を超えたら、分割を検討するかを尋ねる（build-manager）。
+ * architect の分割は見積もりの上限（limit × estimate_ratio）で判定するが、builder の段階では plan.md まで具体化しており、
+ * 区切り（G8・実装開始前）が実測のコンテキストに誤差を足して limit と比べ直すので、ここでバッファを重ねない。
+ * ユーザーが上限を超えたまま進めると合意したピーク（split の見送り・ユーザー自身の G6 の承認）以下なら、尋ね直さない。
+ * 合意より大きく見積もり直したときだけ、前提が変わったとして尋ね直す
+ */
 function needsSplit(ctx: StepContext): boolean {
   const peak = reportedPeak(ctx);
-  return peak !== undefined && peak > ctx.config.peakBands.estimateLimit;
+  if (peak === undefined || peak <= ctx.config.context.limit) return false;
+  const accepted = acceptedPeakOf(ctx);
+  return accepted === undefined || peak > accepted.peak;
+}
+
+function splitReason(ctx: StepContext): string {
+  const base = `見積もり直した予測ピークが ${formatK(reportedPeak(ctx))} で、上限（[context] limit: ${formatK(ctx.config.context.limit)}）を超えています`;
+  const accepted = acceptedPeakOf(ctx);
+  return accepted === undefined ? base : `${base}。${ACCEPTANCE_LABELS[accepted.source]}に合意した ${formatK(accepted.peak)} より大きくなりました`;
 }
 
 /** このビルドで最後に記録した設計と要件の衝突（ask: design-conflict）の時刻 */
@@ -94,8 +109,7 @@ export const BUILDER_STEPS: SkillSteps = {
       when: needsSplit,
       // 分割の検討に進むかは、上限を超えたことを伝えてユーザーが決める。見送ったら skipped
       skippable: true,
-      reason: (ctx) =>
-        `見積もり直した予測ピークが ${formatK(reportedPeak(ctx))} で、見積もりの上限（${formatK(ctx.config.peakBands.estimateLimit)}）を超えています`,
+      reason: splitReason,
     },
     {
       id: "G7",

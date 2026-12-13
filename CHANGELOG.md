@@ -43,6 +43,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - survey で、調査結果が述べる経路のファイルが Key Files に入っているかを見て、確かめた経路だけを codebase-survey.md に書く
   （[#156](https://github.com/tak-solder/hikyaku/issues/156)）
 
+- **builder が分割を尋ねる基準を、見積もりの上限（limit × estimate_ratio、既定 540k）から上限（`[context] limit`、既定 600k）にした**: `split` は、見積もり直した予測ピークが `limit` を超えたときだけ返る。builder の段階では plan.md まで具体化しており、G8 と実装開始前の区切りが実測のコンテキストに誤差を足して `limit` と比べ直すので、バッファを重ねない。architect のビルド分割（build-manager）の基準と `tokens estimate` の判定は変わらない
+- **上限超えに一度合意したら、同じ予測ピークで尋ね直さない**: `split` を見送ったときの予測ピーク、または architect の G6 でユーザー自身が承認したビルド分割の予測ピーク（tasklist.md の値が `limit` を超えるとき）を、記録から「合意したピーク」として導く（`scripts/lib/peak-acceptance.mts`）。合意したピーク以下なら、G8 の差し戻しで plan をやり直しても `split` は返らず、区切りの推奨が「分割」でも directive に `合意済み` の行（JSON の `context.peakAccepted`）を添えて、分割の検討も確認もさせない。合意より大きく見積もり直したときだけ、合意した値を理由に添えて尋ね直す。G6 は、最後の承認が監督の答え（`ledger conductor-answer` の記録）なら数えない
+
 ### Fixed
 
 - **`conductor launch` のコマンドが、ドキュメントの案内どおりの許可（`Bash(claude -p:*)`）だけでは起動できなかったのを直した**: 子の環境変数をコマンドの前の `VAR=…` で渡していたこと、結果を一時ディレクトリへ `> <file>` でリダイレクトしていたことが、どちらも許可の確認にかかっていた（実際の `claude -p` で確かめた）。環境変数は子の `--settings` の `env` で渡し、結果はリダイレクトせずにバックグラウンドの実行の出力ファイルを `conductor parse` に渡す（`--out` を渡したときだけリダイレクトする）。`conductor parse` は、出力の前後に混ざった標準エラーの行を読み飛ばす
@@ -52,12 +55,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **`tasklist add / update / done` の出力の文言を直した**: 書き込んだときの見出しを「追加しました」「更新しました」にし、`--dry-run` の出力に「いまの tasklist.md にこの1件だけを反映したもので、同じ回のほかの操作は反映されず、add の ID は書き込む順で決まる」と添えた。build-manager の `dry-run.md` にも、複数の操作の `--dry-run` が積み重ならないことを書いた。add を続けて dry-run すると同じ ID が出て、新しいビルド同士の依存は自分自身への依存として拒まれていた（[#156](https://github.com/tak-solder/hikyaku/issues/156)）
 - conductor が取り込んだフェーズのブランチをリモートから消したあと、`git ls-remote --heads` で消えたことを確かめ、残っていればユーザーに上げるようにした。削除が何も消さずに終わることがあり、残ったブランチが次の `pr base` の候補に混ざっていた（[#142](https://github.com/tak-solder/hikyaku/issues/142)）
 
+- **`pr create` が、PR を作ったあとに手順の下書き（`.tmp/hikyaku-pr-<phase>.md`）を消す**: コミットしない下書きが残り、次のビルドの `diff facts` に「追加・実装・未追跡」として並んでいた。conductor の子の worktree でも未追跡のファイルになり、取り込みのあとの `conductor worktree remove` が毎回止まっていた。`.tmp/` のほかのファイルは消さない
+- **`conductor check-pr` が、conductor ブランチと衝突している PR を不合格にする**（GitHub の `mergeable`。計算中なら待つ）。並列のビルドを先に取り込むと、後のビルドの PR は衝突しうるのに合格していた。conductor の手順に、取り込みが衝突したとき・取り込み後のテストが途中の形を期待して落ちたときは、取り込まずにユーザーに上げることを足した
+- `when: close`（と `phase:close`）の未決事項を、close の最初の手（collect）から期限が来たものとして示す。v3.2 で `phase:` に入れた判定を close にも当てた
+- `step next` の報告の行で、`approved` / `rejected` とコマンドが空白なしで連結して表示されていたのを直した
+- `diff facts` は、G8 の承認のあとに plan.md の実装ステップのチェックボックスを付けただけの変更を「合意の文書の書き換え」に並べない（implement の手順どおりに進めると、毎回 PR の本文に出ていた）
+- 設定のダイジェストの食い違いが、監督のシェルの環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL` の違いだけによるときは、そう示す（これまでは「子が .hikyaku.config を書き換えた可能性」と案内していた）
+- builder の G8 の手順に、承認を報告したらコミット & push することを足した。agreement-review の `diff facts` が承認の記録のコミットを基準にするため、コミットしないと取り直しになっていた
+- build-manager の SKILL.md・scope のステップと doc-reviewer が「完了判定は PR 列が非空」と書いていたのを、完了の記録から導く v3 の判定に合わせた
+
 ### Migration
 
 - conductor の子は worktree で動くようになったので、テストに依存関係のインストールが要るリポジトリでは `[conductor] worktree_setup`（`"npm ci"` など）を書いてコミットする。書かないと、子は依存関係の無い worktree でテストを実行することになる。初期化済みのリポジトリの `.hikyaku.config` には、雛形の `[conductor]` の節は足されないので、手で書く
 - `max_parallel` の既定は `1` で、従来どおり1件ずつ進む
 - 更新の前に起動していた conductor の監督は、設定のダイジェストの値が変わるので起動し直す。途中のフェーズは、新しい監督が worktree を作って続きから進める（監督の作業ツリーに残ったフェーズのブランチは、worktree に checkout できるよう conductor ブランチへ切り替えておく）
 - ルートか進行中のサイクルの `.hikyaku.config` に、Hikyaku が知らないキー（タイプミスや、どの版にも無いキー）があると、設定を読むコマンドが止まるようになった。`hikyaku config validate` で問題を確かめ、キーを直すか消す。閉じたサイクルの設定は直さなくてよい
+- builder は、見積もり直した予測ピークが `[context] limit`（既定 600k）以下なら分割を尋ねなくなった。540k〜600k のビルドもそのまま進む。従来の基準で止めたいなら、`[context] limit` を下げる（architect の分割の基準も一緒に下がる）
 
 ## [3.1.1]
 

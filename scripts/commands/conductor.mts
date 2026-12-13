@@ -23,6 +23,7 @@ import {
   defaultAllowedTools,
   judgePr,
   lintTags,
+  MAX_PARALLEL_ENV,
   modelFor,
   parseResultJson,
   resolveAllAsks,
@@ -1079,10 +1080,13 @@ function allowedToolsOf(config: ResolvedConfig): string[] {
   return [...defaultAllowedTools(pluginRoot()), ...config.conductor.allowedTools];
 }
 
-function digestOf(config: ResolvedConfig): string {
-  // パスはリポジトリからの相対にする。並列実行のビルドは worktree で読むので、絶対パスでは同じ設定でも値が変わる
-  const files = config.sources.map((path) => `${relative(config.repoRoot, path).split("\\").join("/")}\n${readFileSync(path, "utf8")}`);
+function digestOf(config: ResolvedConfig, files: string[] = configFilesOf(config)): string {
   return settingsDigest(config.profile, config, config.conductor, files);
+}
+
+function configFilesOf(config: ResolvedConfig): string[] {
+  // パスはリポジトリからの相対にする。並列実行のビルドは worktree で読むので、絶対パスでは同じ設定でも値が変わる
+  return config.sources.map((path) => `${relative(config.repoRoot, path).split("\\").join("/")}\n${readFileSync(path, "utf8")}`);
 }
 
 export function requireDigest(args: ParsedArgs, config: ResolvedConfig): void {
@@ -1095,6 +1099,19 @@ export function requireDigest(args: ParsedArgs, config: ResolvedConfig): void {
   }
   const actual = digestOf(config);
   if (expected !== actual) {
+    const parallel = parallelAtAgreement(config, expected);
+    if (parallel !== undefined) {
+      const { maxParallel, maxParallelSource } = config.conductor;
+      throw new HikyakuError(
+        `ビルドの並列数が、合意したときから変わっています（合意時: ${parallel.maxParallel}・${PARALLEL_SOURCE_LABELS[parallel.maxParallelSource]} / ` +
+          `現在: ${maxParallel}・${PARALLEL_SOURCE_LABELS[maxParallelSource]}）`,
+        [
+          `設定ファイルは変わっていません。監督のシェルの環境変数 ${MAX_PARALLEL_ENV} が、合意したときと違います`,
+          "（新しいシェルで起動し直したときなど）。合意したときと同じ値を設定してから、もう一度実行してください。",
+          "並列数を変えるなら、conductor asks を実行し直して、ユーザーに委任の範囲を確認し直してください。",
+        ].join("\n"),
+      );
+    }
     throw new HikyakuError(
       `委任の範囲を決める設定が、合意したときから変わっています（合意時: ${expected} / 現在: ${actual}）`,
       [
@@ -1104,6 +1121,27 @@ export function requireDigest(args: ParsedArgs, config: ResolvedConfig): void {
       ].join("\n"),
     );
   }
+}
+
+const PARALLEL_SOURCE_LABELS: Record<ResolvedConfig["conductor"]["maxParallelSource"], string> = {
+  default: "既定",
+  config: "設定ファイル",
+  env: `環境変数 ${MAX_PARALLEL_ENV}`,
+};
+
+/** 並列数（とその出どころ）だけを変えれば合意時のダイジェストになるなら、そのときの並列数 */
+function parallelAtAgreement(
+  config: ResolvedConfig,
+  expected: string,
+): Pick<ResolvedConfig["conductor"], "maxParallel" | "maxParallelSource"> | undefined {
+  const files = configFilesOf(config);
+  for (const maxParallelSource of ["default", "config", "env"] as const) {
+    for (let maxParallel = 1; maxParallel <= 64; maxParallel += 1) {
+      const variant = { ...config, conductor: { ...config.conductor, maxParallel, maxParallelSource } };
+      if (digestOf(variant, files) === expected) return { maxParallel, maxParallelSource };
+    }
+  }
+  return undefined;
 }
 
 function requireConductorPhase(raw: string | undefined): ConductorPhase {

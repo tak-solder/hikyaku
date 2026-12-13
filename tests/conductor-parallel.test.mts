@@ -350,3 +350,19 @@ test("CLI: conductor slots は事後同意が有効でなくても、走って�
   assert.deepEqual(output.launch.map((entry) => entry.id), ["1"]);
   assert.match(output.held.find((entry) => entry.id === "2")?.reason ?? "", /上限（1）/);
 });
+
+test("CLI: 合意したときと環境変数の並列数だけが違えば、設定の書き換えではなく環境変数の違いとして止める", (t) => {
+  const directory = conductorWorkspace(t);
+  const env = { HIKYAKU_CONDUCTOR_MAX_PARALLEL: "3" };
+  const digest = JSON.parse(cliWith(directory, env, "conductor", "asks", "001", "--json").stdout).digest as string;
+  // --dry-run はダイジェストを確かめないので、確かめに失敗して何も作らない本番の呼び出しで見る
+  const missing = cli(directory, "conductor", "worktree", "add", "build-01", "001", "--expect-digest", digest);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /ビルドの並列数が、合意したときから変わっています（合意時: 3・環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL \/ 現在: 2・設定ファイル）/);
+  assert.doesNotMatch(missing.stderr, /子が \.hikyaku\.config を/);
+  // 設定ファイルが変われば、従来どおり設定の変化として止める
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[conductor]\nmax_parallel = 2\nreview_timeout = 5\n');
+  const changed = cliWith(directory, env, "conductor", "worktree", "add", "build-01", "001", "--expect-digest", digest);
+  assert.equal(changed.status, 1);
+  assert.match(changed.stderr, /子が \.hikyaku\.config を/);
+});

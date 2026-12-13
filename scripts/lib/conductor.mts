@@ -88,7 +88,7 @@ export const ASKS: AskDefinition[] = [
     where: "builder: セキュリティレビューを起動するか（recommended で判定基準に該当したとき）",
     enabledWhen: (s) => s.reviews.security === "recommended",
   },
-  { id: "split-check", category: "confirm", where: "builder: 予測ピークが見積もりの上限を超えたとき、分割の検討に進むか" },
+  { id: "split-check", category: "confirm", where: "builder: 予測ピークが上限（[context] limit）を超えたとき、分割の検討に進むか" },
   { id: "docs-link", category: "confirm", where: "close-cycle: AGENTS.md の索引の更新" },
   { id: "G6", category: "confirm", where: "build-manager: tasklist / issue の変更" },
   { id: "G8", category: "confirm", where: "builder: plan + test-spec の承認" },
@@ -741,6 +741,11 @@ export interface PrView {
   reviewRequests: unknown[];
   /** PR の全てのレビュー（古い順） */
   reviews: unknown[];
+  /**
+   * ベースブランチへそのままマージできるか（GitHub の mergeable）。並列のビルドを先に取り込むと、後のビルドの PR は
+   * conductor ブランチと衝突しうる。取得していなければ undefined（確かめない）
+   */
+  mergeable?: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
   /** 未解決のレビュースレッド。取得していなければ undefined（確かめない） */
   reviewThreads?: { unresolved: ReviewThread[]; truncated: boolean };
   /**
@@ -905,6 +910,10 @@ export function judgePr(
     blocks.push(`PR のマージ先が conductor ブランチではありません（期待: ${conductorBranch} / 実際: ${view.baseRefName}）`);
   }
   if (!stateOk) blocks.push(`PR が開いていません（${view.state}）`);
+  // 衝突は待っても解消しない。監督は成果物を書き換えないので、取り込まずにユーザーに上げる
+  if (view.mergeable === "CONFLICTING") {
+    blocks.push(`PR が conductor ブランチと衝突しています（先に取り込んだフェーズとの衝突）。取り込まずにユーザーに上げてください`);
+  }
   if (status === "fail") blocks.push(`CI が失敗しています: ${failing.join(", ")}`);
   if (!threadsOk) {
     const where = unresolved.slice(0, 5).map((t) => `${t.path}${t.line === null ? "" : `:${t.line}`}（${t.author}）`);
@@ -925,6 +934,7 @@ export function judgePr(
     waits.push(`Bot への依頼が残っているかを REST では確かめられないので、レビューが付くまで待ちます: ${unverified.join(", ")}`);
   }
   if (status === "pending") waits.push(`CI がまだ終わっていません: ${pending.join(", ")}`);
+  if (view.mergeable === "UNKNOWN") waits.push("GitHub が衝突の有無をまだ計算しています");
   if (awaitingChecks) waits.push("CI のチェックがまだ登録されていません");
   const problems = [...blocks, ...waits];
 

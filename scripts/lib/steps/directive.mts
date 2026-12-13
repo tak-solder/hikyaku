@@ -20,6 +20,7 @@ import { requirePhase, scopeFor } from "../stack.mts";
 import type { CycleContext } from "../workspace.mts";
 import { CHECKPOINT_LABELS, type CheckpointKey } from "./checkpoints.mts";
 import { forecastFor, overrunsOf, type Forecast } from "../forecast.mts";
+import { ACCEPTANCE_LABELS, acceptedPeakOf, type PeakAcceptance } from "../peak-acceptance.mts";
 import { allowedResults, consentOf, type Evaluation, type SkillSteps, type StepContext } from "./engine.mts";
 import { instructionPath, ownerOf, SKILL_STEPS, stepsOf } from "./index.mts";
 
@@ -123,6 +124,11 @@ export interface ContextCheck {
   tokens: number | null;
   forecast: Forecast | null;
   unavailable: string | null;
+  /**
+   * 推奨が分割でも、見込みに使った予測ピークでユーザーが上限超えに合意済み（split の見送り・ユーザー自身の G6）なら、
+   * その合意。分割の検討も、進めるかの確認も繰り返さない
+   */
+  peakAccepted: PeakAcceptance | null;
 }
 
 export interface Directive {
@@ -248,13 +254,16 @@ function progressOf(evaluation: Evaluation): { complete: number; total: number }
 
 function checkContext(opened: Opened, checkpoint: CheckpointKey, measured: CurrentContext): ContextCheck {
   const { ctx } = opened;
+  const forecast = measured.tokens === undefined ? null : forecastFor(ctx.config, ctx.unitDirectory, ctx.events, checkpoint, measured.tokens);
+  const accepted = forecast?.recommendation === "split" && !forecast.peakAssumed ? acceptedPeakOf(ctx) : undefined;
   return {
     checkpoint,
     label: CHECKPOINT_LABELS[checkpoint],
     limit: ctx.config.context.limit,
     tokens: measured.tokens ?? null,
-    forecast: measured.tokens === undefined ? null : forecastFor(ctx.config, ctx.unitDirectory, ctx.events, checkpoint, measured.tokens),
+    forecast,
     unavailable: measured.tokens === undefined ? (measured.reason ?? "理由不明") : null,
+    peakAccepted: accepted !== undefined && forecast !== null && forecast.peak <= accepted.peak ? accepted : null,
   };
 }
 
@@ -413,7 +422,10 @@ export function renderDirective(directive: Directive): string {
   appendOverruns(lines, directive.overruns, "レビュー結果の提示で伝えてください。指摘が0件なら完了の案内で伝えます");
   for (const notice of directive.notices) lines.push(`注意: ${notice}`);
   lines.push("", "報告:");
-  for (const [result, command] of Object.entries(directive.report ?? {})) lines.push(`  ${result.padEnd(8)}${command}`);
+  // 結果名とコマンドの間に必ず空白を置く（approved / rejected は8文字あり、固定幅だと連結して読めなくなる）
+  const reports = Object.entries(directive.report ?? {});
+  const width = Math.max(8, ...reports.map(([result]) => result.length + 1));
+  for (const [result, command] of reports) lines.push(`  ${result.padEnd(width)}${command}`);
   return lines.join("\n");
 }
 
@@ -442,6 +454,12 @@ function appendContext(lines: string[], c: ContextCheck): void {
     `  残りの見込み ${formatTokens(f.remaining)}（予測ピーク ${formatTokens(f.peak)}${f.peakAssumed ? "。報告が無いので見積もりの上限で代えた" : ""}、${basis}）`,
     `  推奨: ${RECOMMENDATION_LABELS[f.recommendation]}`,
   );
+  if (c.peakAccepted !== null) {
+    lines.push(
+      `  合意済み: ${ACCEPTANCE_LABELS[c.peakAccepted.source]}に、予測ピーク ${formatTokens(c.peakAccepted.peak)} のまま進めると合意しています。` +
+        "分割の検討も、進めるかの確認もせずに、見込みの値を1行添えて進めてください",
+    );
+  }
 }
 
 function appendOverruns(lines: string[], overruns: Forecast[] | undefined, how: string): void {

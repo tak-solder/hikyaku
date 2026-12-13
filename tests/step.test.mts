@@ -157,37 +157,116 @@ test("step: test-spec のスキップは理由が必須で、スキップする�
   assert.equal(directive.step, "G8");
 });
 
-test("step: 見積もり直した予測ピークが見積もりの上限を超えたら build-manager を呼ぶ", (t) => {
+test("step: 見積もり直した予測ピークが上限（[context] limit）を超えたら build-manager を呼ぶ", (t) => {
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`);
   report(directory, "plan", "--result", "done", "--peak", "400k");
-  const directive = report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0", "--peak", "600k");
+  const directive = report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0", "--peak", "650k");
   assert.equal(directive.kind, "call");
   assert.equal(directive.step, "split");
   assert.equal(directive.call, "build-manager");
   assert.equal(report(directory, "split", "--result", "done").step, "test-spec");
 });
 
+test("step: 見積もりの上限（limit × estimate_ratio）を超えても、limit 以下なら builder は分割を尋ねない", (t) => {
+  const directory = built(t);
+  write(directory, `${BUILD}/plan.md`);
+  report(directory, "plan", "--result", "done", "--peak", "580k");
+  assert.equal(report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "test-spec");
+});
+
 test("step: 分割の検討を見送ったら、split を skipped で報告して先へ進める", (t) => {
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`);
-  report(directory, "plan", "--result", "done", "--peak", "600k");
+  report(directory, "plan", "--result", "done", "--peak", "650k");
   assert.equal(report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "split");
   assert.equal(report(directory, "split", "--result", "skipped", "--reason", "ユーザーが分割せずに進めると判断").step, "test-spec");
 });
 
-test("step: 見積もりの上限をわずかに超えた予測ピークも、表の値のまま渡せば分割の検討になる", (t) => {
+test("step: 分割の検討を見送ったら、同じ予測ピークで plan をやり直しても尋ね直さない", (t) => {
+  const directory = built(t);
+  write(directory, `${BUILD}/plan.md`);
+  report(directory, "plan", "--result", "done", "--peak", "650k");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "split", "--result", "skipped", "--reason", "ユーザーが分割せずに進めると判断");
+  write(directory, `${BUILD}/test-spec.md`);
+  report(directory, "test-spec", "--result", "done");
+  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "G8", "--result", "rejected", "--input", "異常系を足して");
+  report(directory, "plan", "--result", "done", "--peak", "650k");
+  assert.equal(report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "test-spec", "合意した 650k 以下");
+});
+
+test("step: 合意した予測ピークより大きく見積もり直したら、理由を添えて尋ね直す", (t) => {
+  const directory = built(t);
+  write(directory, `${BUILD}/plan.md`);
+  report(directory, "plan", "--result", "done", "--peak", "650k");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "split", "--result", "skipped", "--reason", "ユーザーが分割せずに進めると判断");
+  write(directory, `${BUILD}/test-spec.md`);
+  report(directory, "test-spec", "--result", "done");
+  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "G8", "--result", "rejected", "--input", "範囲を広げて");
+  report(directory, "plan", "--result", "done", "--peak", "700k");
+  const result = cli(directory, "step", "report", "build-01", "plan-review", "001", "--result", "done", "--findings", "0", "--adopted", "0");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /call: split/);
+  assert.match(result.stdout, /分割の検討を見送ったときに合意した 650k より大きくなりました/);
+});
+
+/** architect の G6 の承認を記録する（監督の答えなら、その答えの記録も足す） */
+function approveG6(directory: string, by: "user" | "supervisor"): void {
+  const design = "docs/hikyaku/cycles/001-test/design";
+  write(directory, `${design}/progress.jsonl`, `${JSON.stringify({ at: "2026-12-01T00:00:10Z", skill: "build-manager", step: "G6", result: "approved", input: "承認" })}\n`);
+  if (by === "supervisor") {
+    const open = { record: "open", at: "2026-12-01T00:00:05Z", id: "architect.1-aaaa", unit: "architect", step: "G6", type: "provisional",
+      summary: "監督の答え: G6 / 承認する", when: "now", who: "supervisor", ask: "G6" };
+    const decide = { record: "decide", at: "2026-12-01T00:00:05Z", id: "architect.1-aaaa", unit: "architect", decision: "decided",
+      by: "supervisor", input: "承認", from: "supervisor", ask: "G6", choice: "approved" };
+    write(directory, `${design}/decisions.jsonl`, `${JSON.stringify(open)}\n${JSON.stringify(decide)}\n`);
+  }
+}
+
+test("step: tasklist の予測ピークが上限を超えたまま、ユーザー自身が G6 で承認していれば尋ねない", (t) => {
+  const directory = workspace(t, true);
+  succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "650k");
+  write(directory, `${BUILD}/issue.md`);
+  approveG6(directory, "user");
+  write(directory, `${BUILD}/plan.md`);
+  report(directory, "plan", "--result", "done", "--peak", "620k");
+  assert.equal(report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "test-spec");
+});
+
+test("step: G6 の承認が監督の答えなら、合意として数えずに尋ねる", (t) => {
+  const directory = workspace(t, true);
+  succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "650k");
+  write(directory, `${BUILD}/issue.md`);
+  approveG6(directory, "supervisor");
+  write(directory, `${BUILD}/plan.md`);
+  report(directory, "plan", "--result", "done", "--peak", "620k");
+  assert.equal(report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "split");
+});
+
+test("step: 上限をわずかに超えた予測ピークも、表の値のまま渡せば分割の検討になる", (t) => {
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`);
   const estimate = JSON.parse(succeeds(directory, "tokens", "estimate", "001",
-    "--fixed", "90k", "--reading", "130.4k", "--implementation", "100k", "--tests", "60k", "--unknown", "160k", "--json"));
-  assert.equal(estimate.peak, 540_400);
+    "--fixed", "90k", "--reading", "190.4k", "--implementation", "100k", "--tests", "60k", "--unknown", "160k", "--json"));
+  assert.equal(estimate.peak, 600_400);
   assert.equal(estimate.verdict, "split");
   const shown = /\*\*予測ピーク\*\* \| \*\*([^*]+)\*\*/.exec(estimate.markdown)?.[1];
-  assert.equal(shown, "540.4k", "表の予測ピークは丸めない");
+  assert.equal(shown, "600.4k", "表の予測ピークは丸めない");
   report(directory, "plan", "--result", "done", "--peak", shown ?? "");
-  assert.equal(events(directory).at(-1)?.["peak"], 540_400);
+  assert.equal(events(directory).at(-1)?.["peak"], 600_400);
   assert.equal(report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "split");
+});
+
+test("step next: 報告の行は、8文字の結果名（approved / rejected）でもコマンドとの間に空白を置く", (t) => {
+  const directory = built(t);
+  upToG8(directory);
+  const text = cli(directory, "step", "next", "build-01", "001").stdout;
+  assert.match(text, /^ {2}approved +node /m);
+  assert.match(text, /^ {2}rejected +node /m);
 });
 
 test("step: G8 の承認は、差し戻しと報告し直しでだけ取り直しになる", (t) => {
@@ -511,6 +590,7 @@ test("step: 区切りでは現在のセッションのコンテキストから�
   assert.equal(gate.context?.forecast?.continueAt, 420_000 + remaining);
   assert.equal(gate.context?.forecast?.over, true);
   assert.equal(gate.context?.forecast?.recommendation, "split", "plan.md に内訳が無ければ切り替えを見込めない");
+  assert.equal((gate.context as { peakAccepted?: unknown } | undefined)?.peakAccepted, null, "合意が無ければ添えない");
   const text = cliWith(directory, env, "step", "next", "build-01", "001").stdout;
   assert.match(text, /続けた場合の完了時点の見込み/);
   assert.match(text, /推奨: 分割/);
@@ -528,6 +608,27 @@ test("step: 区切りでは現在のセッションのコンテキストから�
   const review = reportWith(directory, env, "agreement-review", "--result", "done");
   assert.equal(review.step, "review");
   assert.deepEqual(review.overruns?.map((entry) => entry.checkpoint), ["approval", "implement"]);
+});
+
+test("step: 区切りの推奨が分割でも、その予測ピークで合意済みなら合意を添えて返す", (t) => {
+  const directory = built(t);
+  write(directory, `${BUILD}/plan.md`, "# plan\n");
+  report(directory, "plan", "--result", "done", "--peak", "650k");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "split", "--result", "skipped", "--reason", "ユーザーが分割せずに進めると判断");
+  write(directory, `${BUILD}/test-spec.md`, "# test-spec\n");
+  report(directory, "test-spec", "--result", "done");
+  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  const home = temporaryDirectory(t);
+  write(home, "projects/-repo/s-1.jsonl", `${JSON.stringify({
+    type: "assistant", sessionId: "s-1", cwd: "/repo", isSidechain: false, timestamp: "2026-10-23T00:00:00Z",
+    message: { id: "a", model: "claude-opus-5-5", usage: { input_tokens: 420_000, output_tokens: 10 } },
+  })}\n`);
+  const env = { CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_SESSION_ID: "s-1" };
+  const gate = next(directory, env) as Directive & { context?: { peakAccepted?: { peak: number; source: string } | null } };
+  assert.equal(gate.context?.forecast?.recommendation, "split");
+  assert.deepEqual(gate.context?.peakAccepted, { peak: 650_000, source: "split" });
+  assert.match(cliWith(directory, env, "step", "next", "build-01", "001").stdout, /合意済み: 分割の検討を見送ったときに、予測ピーク 650,000 のまま/);
 });
 
 test("step: 計測できないときは推測せず、理由を返す", (t) => {
