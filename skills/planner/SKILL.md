@@ -97,11 +97,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context plan {cycle}
 ないため、返るのは `constraints`（確定済みの非機能要件を再度質問しないため）と
 `glossary`（語を既存の定義に揃えるため）だけ。
 
-インストラクションは次の優先順で適用する。上位が下位と矛盾する場合は上位を優先する。
-
-1. リポジトリ全体のインストラクション（AGENTS.md, CLAUDE.md 等）
-2. ワークフロー独自のインストラクション（`{HIKYAKU_ROOT}/instructions.md`）
-3. このスキルの説明（SKILL.md と、step が返す指示ファイル）
+指示の優先順は、出力の「指示の優先順」の行に従う。
 
 → Step 1 へ。
 

@@ -441,7 +441,7 @@ test("conductor asks: G3・G4 が再設計の回に同意になることを示�
   assert.equal(typeof json.consentWhen.G4, "string");
   const text = succeeds(directory, "conductor", "asks", "001");
   assert.match(text, /ユーザーに上げる同意ゲート: delegation/);
-  assert.match(text, /G10（decisions・constraints の変更を含む回は同意/);
+  assert.match(text, /G10（decisions・constraints の変更を含む回と、ユーザーが決める未決の事項がある回は同意/);
   assert.match(text, /この profile では出ない問い: .*G3（差し戻しからの再設計の回と、\[app\] の宣言があって options の申告が上限を超える/);
   assert.doesNotMatch(text, /人間/);
 });

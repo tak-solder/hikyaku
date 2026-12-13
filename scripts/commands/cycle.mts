@@ -33,7 +33,7 @@ import { emit, table } from "../lib/output.mts";
 import { pluginVersion } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
 import { formatRef } from "../lib/refs.mts";
-import { cycleTimeline, itemJson, itemLine, readLedger, summarize, type LedgerSummary } from "../lib/ledger.mts";
+import { closingUserItems, cycleTimeline, itemJson, itemLine, readLedger, summarize, whoLabel, type LedgerSummary } from "../lib/ledger.mts";
 import { buildDirName, fillPrColumn, isComplete, isLegacyTasklist, loadTasklist, normalizeBuildId, RECORDED_WITHOUT_PR, renderTasklistFile, tasklistPath, type BuildRecord } from "../lib/tasklist.mts";
 import { prOfRecord } from "../lib/pr-history.mts";
 import { readProgress } from "../lib/progress.mts";
@@ -718,6 +718,11 @@ register({
     "全ビルドが完了していない場合は警告しますが、中止（abandoned）にする場合も",
     "あるため実行は止めません。--status abandoned で中止として記録できます。",
     "",
+    "closed にするときは、ユーザーが決める事項（未決事項の記録の who=user）に決定の無いものがあれば止めます",
+    "（--dry-run も止めます。いつ が merge@close の事項は close の PR の前に確かめるので数えません）。",
+    "close-cycle の G10 で事項ごとにユーザーの決定を hikyaku ledger decide で記録してから実行し直します。",
+    "次のサイクルへ持ち越すことも、ユーザーの決定として記録すれば通ります。--status abandoned では止めません。",
+    "",
     "tasklist.md の PR 列も、各ビルドの完了の記録（build-NN/progress.jsonl の pr の done）を取り込んだ履歴から",
     "まとめて埋めます。サイクルの途中は、並行するビルドの PR がコンフリクトしないよう PR 列を書きません。",
     "完了の記録は PR を作る前に書くので、PR は履歴から導きます。記録の行を入れたコミットを最初に取り込んだ",
@@ -737,6 +742,19 @@ register({
     }
 
     const directory = cycleDir(config.hikyakuRoot, record);
+    // ユーザーが決める事項を決めないまま閉じない（#162。原則11）。中止は、事項の前提ごと無くなるので止めない
+    if (status === "closed") {
+      const undecided = closingUserItems(readLedger(directory));
+      if (undecided.length > 0) {
+        throw new HikyakuError(
+          [
+            `${whoLabel("user")}が決める事項に決定がありません（${undecided.length} 件）。決めないまま閉じると、決める場が無くなります`,
+            ...undecided.map((item) => `  ${item.open.id}（いつ: ${item.open.when}・記録: ${item.open.unit}）: ${item.open.summary}`),
+          ].join("\n"),
+          `事項ごとにユーザーの答えを hikyaku ledger decide close <ID> ${cycleDirName(record)} --decision <decided|consented|rejected> --by user --input "<ユーザーの答え>" で記録してから実行し直してください。次のサイクルへ持ち越すなら、そう決めたことを --input に書いて decided で記録します（close-cycle では G10 で尋ねます）`,
+        );
+      }
+    }
     const builds = withHistoryPrs(config.repoRoot, directory, loadTasklist(directory));
     const incomplete = builds.filter((build) => !isComplete(build));
     // 完了の記録から読んだ PR を、締めるときに PR 列へ書く（v2 の形式は書き換えない）

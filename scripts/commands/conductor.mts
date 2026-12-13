@@ -90,7 +90,7 @@ register({
     "  enabled   false なら、この profile ではそのゲートが無効で問いは出ない",
     "",
     "同意ゲート（delegation など）、サイクルの中止（abandon）、ID の無い問い（other）は常にユーザーに上げます。",
-    "G3 / G4 は差し戻しからの再設計の回、G10 は decisions・constraints の変更を含む回が、",
+    "G3 / G4 は差し戻しからの再設計の回、G10 は decisions・constraints の変更か、ユーザーが決める未決の事項がある回が、",
     "同意としてユーザーに上がります（consentWhen）。",
     "回ごとの判定は conductor parse が子の手順の位置から行います。",
     "",

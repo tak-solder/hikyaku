@@ -745,6 +745,16 @@ export function cycleConsentItems(ledger: Ledger): LedgerItem[] {
 }
 
 /**
+ * サイクルを閉じる前にユーザーが決める、決定の無い事項（who=user）。記録順。
+ * close は最後のフェーズなので、この時点で「いつ」が来ていない事項は無い（phase・gate・merge@build・close・now）。
+ * merge@close だけは close の pr / publish の accepts（consentProblem）が扱うので含めない。
+ * close-cycle の G10 の consent（同意で手順に入れる）と cycle close（安全網）が使う（#162）
+ */
+export function closingUserItems(ledger: Ledger): LedgerItem[] {
+  return ledger.items.filter((item) => item.latest === undefined && item.open.who === "user" && item.open.when !== "merge@close");
+}
+
+/**
  * ユーザーの決定があるか。最新の決定が by=user の consented / decided / resolved なら決定とする。
  * rejected は数えない（作り直しのあとユーザーが resolved を記録するまで止める）。高として扱う異議（害が高か、
  * 上限を超える）は受け入れの言葉の無い consented を数えない（objectionSettled と同じ基準。resolved は片づきとして数える）
