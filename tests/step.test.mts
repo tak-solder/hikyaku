@@ -168,6 +168,14 @@ test("step: 見積もり直した予測ピークが見積もりの上限を超�
   assert.equal(report(directory, "split", "--result", "done").step, "test-spec");
 });
 
+test("step: 分割の検討を見送ったら、split を skipped で報告して先へ進める", (t) => {
+  const directory = built(t);
+  write(directory, `${BUILD}/plan.md`);
+  report(directory, "plan", "--result", "done", "--peak", "600k");
+  assert.equal(report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "split");
+  assert.equal(report(directory, "split", "--result", "skipped", "--reason", "ユーザーが分割せずに進めると判断").step, "test-spec");
+});
+
 test("step: 見積もりの上限をわずかに超えた予測ピークも、表の値のまま渡せば分割の検討になる", (t) => {
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`);

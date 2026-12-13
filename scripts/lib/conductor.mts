@@ -88,6 +88,7 @@ export const ASKS: AskDefinition[] = [
     where: "builder: セキュリティレビューを起動するか（recommended で判定基準に該当したとき）",
     enabledWhen: (s) => s.reviews.security === "recommended",
   },
+  { id: "split-check", category: "confirm", where: "builder: 予測ピークが見積もりの上限を超えたとき、分割の検討に進むか" },
   { id: "docs-link", category: "confirm", where: "close-cycle: AGENTS.md の索引の更新" },
   { id: "G6", category: "confirm", where: "build-manager: tasklist / issue の変更" },
   { id: "G8", category: "confirm", where: "builder: plan + test-spec の承認" },
@@ -276,6 +277,11 @@ export const SAFE_ANSWERS: Record<string, SafeAnswer> = {
     choices: { run: "起動する", skip: "起動しない" },
     safe: ["run"],
     default: "run",
+  },
+  "split-check": {
+    choices: { split: "分割を検討する", keep: "分割せずにこのビルドで進める" },
+    safe: ["split"],
+    default: "split",
   },
   "design-conflict": {
     choices: { return: "architect に差し戻す", conform: "設計に合わせて要件を改める", adjust: "ビルドの中で設計を改める" },

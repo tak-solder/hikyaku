@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **builder はセキュリティレビューの起動を尋ねる前に、コードレビューを起動する**: `skills/builder/steps/review.md` の手順を、code のレビュー（`review run code`）をバックグラウンドで起動 → `security_review = "recommended"` で判定基準に該当すれば `AskUserQuestion` で起動を確認（ask: security-review）→ 起動するなら security のレビューを並列に起動、の順にした。これまでは確認の答えを待ってから2つを起動していたため、答えるまでコードレビューも始まらなかった。conductor の子では従来どおり1つずつ前景で実行し、問いで止まるのは code のレビューを終えたあと
 
+- **builder は予測ピークが見積もりの上限を超えたとき、分割の検討の前にユーザーに確かめる**: `split` ステップ（`skills/builder/steps/split.md`）は、上限を超えたことと見積もりの内訳を報告し、分割の検討に進むかを `AskUserQuestion` で尋ねる（ask: split-check）。進むなら従来どおり build-manager を呼び、分割せずに進めるなら `split` を `skipped` で報告して先へ進む（`split` を skippable にした）。conductor の子では監督が答え、安全側は「分割を検討する」だけ
+
 - **architect の手順に、#156 で挙がった抜けを足した**:
   - 移行の段階の例を「… → 旧形式の削除 → 移行用の処理の削除」まで伸ばし、移行のために足す処理（二重書き込み・変換・互換の分岐・フラグ）を消す段まで書くようにした（`design-delta.md`・templates.md）
   - G3 で、どの案を選んでも同じになる判断を trade-off表の前に一覧で示す。分岐の無い判断は ADR に残らないため
