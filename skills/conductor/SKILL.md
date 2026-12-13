@@ -37,7 +37,7 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
 - **子の手順の位置は `conductor parse` の `step` で読む。** 子が最後に進めた作業単位の次の1手
   （`step next` と同じ判定）が入る。progress.jsonl を自分で読んで位置を判断しない
 - **ビルドの並列数は `conductor asks` の `parallel` に従う。** 1 なら `next` が複数のビルドを返しても1件ずつ進める。
-  2 なら「並列実行」の節に従い、ビルドをそれぞれの worktree で走らせる。何を今起動するかは `conductor slots` が
+  2 以上なら「並列実行」の節に従い、ビルドをそれぞれの worktree で走らせる。何を今起動するかは `conductor slots` が
   決め、監督は選ばない。architect・close-cycle は常に1つずつ
 - **走りきる。** ユーザーに上げる問いは、その場で尋ねずに子に記録させ（`--escalate`）、それに依存しない
   ビルドを先に進める。待っている問いは、着手できるビルドが無くなったときにまとめて尋ねる。待ちは
@@ -94,7 +94,7 @@ planning/user-stories.md を承認済みの要件として扱います。
 監督が判断する問い: {asks の出力}
 ユーザーに上げる問い: {asks の出力（同意ゲートを含む）}、回によって同意になるゲート（consentWhen）、およびスコープを広げる回答が要る問い
 子のモデル: {asks の出力の models。null は「既定」と書く}
-ビルドの並列数: {asks の出力の parallel。2 なら「ビルドはそれぞれの worktree（.claude/worktrees/）で走らせる」と添える}
+ビルドの並列数: {asks の出力の parallel。2 以上なら「ビルドはそれぞれの worktree（.claude/worktrees/）で走らせる」と添える}
 フェーズの PR のレビュアーと、待つ上限: {asks の出力の review}
 最後の PR のレビュアー: {asks の出力の review.finalReviewers}
 問いの扱い: {asks の出力の queueing}
@@ -118,7 +118,7 @@ PR を作って止まります。
 |---|---|
 | `architecting` | Step 2 → Step 3（`architect`） |
 | `building` かつ `returned` あり | 差し戻されたビルドのブランチのまま Step 3（`architect {cycle} build-NN`） |
-| `building` | 並列数が 2 なら「並列実行」へ。1 なら下記で着手するビルドを決めて Step 2 → Step 3（`builder {cycle} {NN}`） |
+| `building` | 並列数が 2 以上なら「並列実行」へ。1 なら下記で着手するビルドを決めて Step 2 → Step 3（`builder {cycle} {NN}`） |
 | `completed` | `conductor waiting` に `close` の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2 → Step 3（`close-cycle`） |
 | `closed` | Step 5 へ |
 
@@ -169,7 +169,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle
   [--resume {sessionId}] --message {回答ファイル} --from user --closes {ID,...} --expect-digest {digest} --json
 ```
 
-  - 1件ずつ再開し、結果を Step 3 の解析から処理する（並列数が 2 のビルドの再開は「待っている問いを尋ねる（並列実行）」）。`--closes` に渡せるのは、作業ツリーの
+  - 1件ずつ再開し、結果を Step 3 の解析から処理する（並列数が 2 以上のビルドの再開は「待っている問いを尋ねる（並列実行）」）。`--closes` に渡せるのは、作業ツリーの
     記録にある未決の待ちの事項と、再開する子の同意ゲートの項目だけ（取り込み前のブランチで再開すると拒まれる）
   - `deferred-consent` の待ちは、`--closes` に待ちの ID と同意の項目の ID をすべて渡す。回答ファイルには項目ごとの
     ユーザーの決定を、ID を添えて書く（子が項目ごとに `ledger decide --by user` で記録する）
@@ -397,7 +397,7 @@ git ls-remote --heads origin {フェーズのブランチ}
 子は止まる直前の文脈を持っているので、新しい session で起動し直すより確実に続きから進む。
 `--resume` 自体が失敗したときだけ、新しい session で起動し直す（子は `step next` で progress.jsonl から続きを導く）。
 
-### 並列実行（ビルドの並列数が 2 のとき）
+### 並列実行（ビルドの並列数が 2 以上のとき）
 
 `building` の間は、Step 1〜3 のビルドの扱いをこの節で読み替える（architect・close-cycle・Step 4 は従来どおり）。
 各ビルドの子はそのビルドの worktree で走る。**監督の Bash の作業ディレクトリは、メインの作業ツリー

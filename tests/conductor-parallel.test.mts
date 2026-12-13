@@ -39,6 +39,9 @@ test("planSlots: 空いている枠の分だけ、着手する順に起動する
 
   const sequential = planSlots(slots({ maxParallel: 1, ready: ["1", "2"], unfinished: ["1", "2"] }));
   assert.deepEqual(sequential.launch, ["1"]);
+
+  const wide = planSlots(slots({ maxParallel: 4, ready: ["1", "2", "3"], inFlight: ["4"], unfinished: ["1", "2", "3", "4"] }));
+  assert.deepEqual(wide.launch, ["1", "2", "3"], "上限は設定の値だけで決まる");
 });
 
 test("planSlots: 答えを待つビルドと origin にブランチのあるビルドは選ばず、--answered のビルドを先に選ぶ", () => {
@@ -61,6 +64,10 @@ test("planSlots: 事後同意が有効なら、最後のビルドになりうる
   const two = planSlots(slots({ ready: ["1", "2"], unfinished: ["1", "2"], deferredConsent: true }));
   assert.deepEqual(two.launch, ["1"]);
   assert.match(two.held[0]?.reason ?? "", /最後のビルドになりうる/);
+
+  // 並列数が大きくても、最後になりうるビルドだけは残す
+  const wide = planSlots(slots({ maxParallel: 5, ready: ["1", "2", "3"], unfinished: ["1", "2", "3"], deferredConsent: true }));
+  assert.deepEqual(wide.launch, ["1", "2"]);
 
   // 後ろにまだ起動しないビルド（依存待ちを含む）が残るなら並べられる
   const three = planSlots(slots({ ready: ["1", "2"], unfinished: ["1", "2", "3"], deferredConsent: true }));
@@ -90,7 +97,7 @@ test("parseWorktreeList: worktree list --porcelain のパスとブランチを�
   assert.equal(worktreePathFor("/repo", "001-test", "2"), "/repo/.claude/worktrees/hikyaku-001-test-build-02");
 });
 
-test("CLI: max_parallel は既定 1、設定で 2 まで、環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が優先する", (t) => {
+test("CLI: max_parallel は既定 1・上限なしで、環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が優先する", (t) => {
   const directory = workspace(t, true);
   const parallel = (env: NodeJS.ProcessEnv = {}) => {
     const result = cliWith(directory, env, "conductor", "asks", "001", "--json");
@@ -102,14 +109,19 @@ test("CLI: max_parallel は既定 1、設定で 2 まで、環境変数 HIKYAKU_
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[conductor]\nmax_parallel = 2\n');
   assert.deepEqual(parallel(), { maxParallel: 2, source: "config" });
   assert.deepEqual(parallel({ HIKYAKU_CONDUCTOR_MAX_PARALLEL: "1" }), { maxParallel: 1, source: "env" });
+  assert.deepEqual(parallel({ HIKYAKU_CONDUCTOR_MAX_PARALLEL: "8" }), { maxParallel: 8, source: "env" }, "上限は無い");
   assert.deepEqual(parallel({ HIKYAKU_CONDUCTOR_MAX_PARALLEL: "" }), { maxParallel: 2, source: "config" }, "空は未設定と同じ");
   assert.match(succeeds(directory, "conductor", "asks", "001"), /ビルドの並列数: 2（\[conductor\] max_parallel）/);
 
-  const badEnv = cliWith(directory, { HIKYAKU_CONDUCTOR_MAX_PARALLEL: "3" }, "conductor", "asks", "001");
-  assert.equal(badEnv.status, 1);
-  assert.match(badEnv.stderr, /HIKYAKU_CONDUCTOR_MAX_PARALLEL の値が不正です: 3/);
+  for (const value of ["0", "1.5", "two"]) {
+    const badEnv = cliWith(directory, { HIKYAKU_CONDUCTOR_MAX_PARALLEL: value }, "conductor", "asks", "001");
+    assert.equal(badEnv.status, 1, value);
+    assert.match(badEnv.stderr, /HIKYAKU_CONDUCTOR_MAX_PARALLEL の値が不正です/, value);
+  }
 
-  for (const value of ["3", "0", "1.5"]) {
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[conductor]\nmax_parallel = 5\n');
+  assert.deepEqual(parallel(), { maxParallel: 5, source: "config" });
+  for (const value of ["0", "1.5"]) {
     write(directory, ".hikyaku.config", `hikyaku_root = "docs/hikyaku"\n[conductor]\nmax_parallel = ${value}\n`);
     const rejected = cli(directory, "conductor", "asks", "001");
     assert.equal(rejected.status, 1, value);

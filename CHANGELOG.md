@@ -10,8 +10,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- **conductor がビルドを並列に走らせられるようにした**: `[conductor] max_parallel`（`1` か `2`、既定 `1`）を足した。`2` にすると、監督は依存し合わないビルドの子を2つまで同時に走らせ、ビルドごとの git worktree（`.claude/worktrees/hikyaku-<cycle>-build-NN`）で動かす。監督の作業ツリーは conductor ブランチに置いたまま取り込みを行う。ARCHITECT と CLOSE は従来どおり1つずつ（`skills/conductor/SKILL.md` の「並列実行」）
-  - 環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL`（`1` か `2`）が `max_parallel` より優先する。クラウドのセッションなど、リポジトリの設定を変えずに並列数を決めるため。出どころは `conductor asks` の `parallel` に出る
+- **conductor がビルドを並列に走らせられるようにした**: `[conductor] max_parallel`（1 以上の整数、既定 `1`、上限なし）を足した。2 以上にすると、監督は依存し合わないビルドの子をその数まで同時に走らせ、ビルドごとの git worktree（`.claude/worktrees/hikyaku-<cycle>-build-NN`）で動かす。監督の作業ツリーは conductor ブランチに置いたまま取り込みを行う。ARCHITECT と CLOSE は従来どおり1つずつ（`skills/conductor/SKILL.md` の「並列実行」）
+  - 環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL`（1 以上の整数）が `max_parallel` より優先する。クラウドのセッションなど、リポジトリの設定を変えずに並列数を決めるため。出どころは `conductor asks` の `parallel` に出る
   - `conductor slots` を足した。今起動するビルド（`launch`）と、走っているビルド（このサイクルのビルドのブランチを持つ worktree から導く `inFlight`）を返す。答えを待つビルドは選ばず（`--answered` で答えを受け取ったビルドを先に選ぶ）、差し戻しの再設計の間は新しく起動しない。事後同意が有効なら、最後のビルドになりうるビルドをほかの子と並べない（並べるとどちらも最後のビルドにならず、同意ゲートが手順から消えるため）
   - `conductor worktree <add|remove>` を足した。add はビルドのブランチ（ローカル → origin → conductor ブランチから作る、の順）を worktree に checkout し、`.git/info/exclude` に `/.claude/worktrees/` を足す。remove はブランチを消さずに外し、未コミットの変更があれば止まる
   - グローバルオプション `--cwd <path>` を足した。監督が自分の作業ディレクトリを動かさずに、worktree の中で `conductor launch` / `parse`・`cycle status` などを実行するため

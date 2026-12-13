@@ -63,7 +63,7 @@ register({
   summary: "並列実行で、今起動するビルドと走っているビルドを返す（conductor ブランチの上で実行する）",
   usage: "hikyaku conductor slots [<cycle>] [--answered <build,...>] [--no-fetch] [--root <path>] [--json]",
   details: [
-    "監督が [conductor] max_parallel（環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が優先）が 2 のときに使います。",
+    "監督が [conductor] max_parallel（環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が優先）が 2 以上のときに使います。",
     "走っているビルド（inFlight）は保存せず、このサイクルのビルドのブランチを持つ worktree から導きます。",
     "監督が落ちても、残った worktree から走っていたビルドが分かります。",
     "",

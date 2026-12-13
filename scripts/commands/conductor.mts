@@ -102,7 +102,7 @@ register({
     "JSON の deferredConsent（{ requested, effective, reason }）は、事後同意（[consent] deferred）を選んだか・有効か・その理由です。",
     "有効なら、上限を超える受け入れは最後のビルドの同意ゲートで一覧にしてユーザーに尋ねます。",
     "JSON の parallel（{ maxParallel, source }）は、同時に走らせるビルドの子の数と、その出どころ（default | config | env）です。",
-    "環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が [conductor] max_parallel より優先します。2 なら、ビルドはそれぞれの worktree で",
+    "環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が [conductor] max_parallel より優先します。2 以上なら、ビルドはそれぞれの worktree で",
     "走らせます（hikyaku conductor slots / worktree）。",
   ].join("\n"),
   run: ({ args, operands }) => {

@@ -39,7 +39,6 @@ import {
   CONDUCTOR_PHASES,
   DEFAULT_CONDUCTOR,
   MAX_PARALLEL_ENV,
-  MAX_PARALLEL_LIMIT,
   type ConductorConfig,
   type ConductorPhase,
 } from "./conductor.mts";
@@ -643,18 +642,19 @@ function readMaxParallel(
   where: string,
   env: NodeJS.ProcessEnv,
 ): Pick<ConductorConfig, "maxParallel" | "maxParallelSource"> {
-  const range = `1 以上 ${MAX_PARALLEL_LIMIT} 以下の整数`;
+  // 上限は設けない。並べるほど監督のコンテキスト・取り込みの衝突・利用上限が重くなるのは、選んだ人が引き受ける
+  const range = "1 以上の整数";
   const raw = env[MAX_PARALLEL_ENV]?.trim();
   if (raw !== undefined && raw !== "") {
     const value = Number(raw);
-    if (!/^\d+$/.test(raw) || value < 1 || value > MAX_PARALLEL_LIMIT) {
+    if (!/^\d+$/.test(raw) || value < 1) {
       throw new HikyakuError(`環境変数 ${MAX_PARALLEL_ENV} の値が不正です: ${raw}`, `${range}で指定してください（1 は逐次）。`);
     }
     return { maxParallel: value, maxParallelSource: "env" };
   }
   const value = readInteger(table, "max_parallel", where);
   if (value === undefined) return { maxParallel: DEFAULT_CONDUCTOR.maxParallel, maxParallelSource: "default" };
-  if (value < 1 || value > MAX_PARALLEL_LIMIT) {
+  if (value < 1) {
     throw new HikyakuError(`${where}.max_parallel は${range}で指定してください（1 は逐次）`);
   }
   return { maxParallel: value, maxParallelSource: "config" };
