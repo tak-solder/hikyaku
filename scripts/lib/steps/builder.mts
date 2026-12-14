@@ -16,11 +16,12 @@ import { readReturn, RETURN_FILE } from "../phase.mts";
 import { buildDirName, normalizeBuildId } from "../tasklist.mts";
 import { acceptedPeakOf, ACCEPTANCE_LABELS } from "../peak-acceptance.mts";
 import { formatK } from "../tokens.mts";
+import { isSpikeCycle } from "../spike.mts";
 import { currentEvents, latestPeak, type SkillSteps, type StepContext } from "./engine.mts";
 
-/** スパイクのサイクルか（cycles.md の種類が spike。#151） */
+/** スパイクのサイクルか（サイクルのディレクトリの spike.md。#151） */
 function isSpike(ctx: StepContext): boolean {
-  return ctx.cycle?.record.kind === "spike";
+  return ctx.cycle !== undefined && isSpikeCycle(ctx.cycle.directory);
 }
 
 function testSpecSkipped(ctx: StepContext): boolean {

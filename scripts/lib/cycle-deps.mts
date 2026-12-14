@@ -17,6 +17,7 @@ import { defaultBranch, readFileAtDefaultBranch, readFileAtRef, type FileAtRef }
 import { repoRelative } from "./paths.mts";
 import { buildDirName, isComplete, tasklistPath } from "./tasklist.mts";
 import { buildsAtRef } from "./views.mts";
+import { isSpikeCycle } from "./spike.mts";
 
 export interface CycleDependencyState {
   /** 依存先のサイクルの ID */
@@ -58,7 +59,7 @@ export async function cycleDependencyStates(
       continue;
     }
     const name = cycleDirName(target);
-    const spike = target.kind === "spike";
+    const spike = isSpikeCycle(cycleDir(config.hikyakuRoot, target));
     const unsatisfied = (reason: string): CycleDependencyState => ({ id, name, satisfied: false, spike, reason });
     if (target.status === "abandoned") {
       states.push(unsatisfied(`依存先の ${name} は中止（abandoned）されました。依存を外すか（hikyaku cycle depends --remove）、設計を見直すかをユーザーが決めます`));

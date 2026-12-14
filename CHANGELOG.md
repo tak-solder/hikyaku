@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - `conductor slots` の `cycleDependencies` に、依存先がデフォルトブランチでは満たされているか（`onBase`）と `baseBranch` を返す。監督はすべて満たされていれば、デフォルトブランチを conductor ブランチへ取り込み、テストを再実行してから push する（衝突・失敗はユーザーに上げる）
 
 - **スパイク（マージしない比較の実験）を、専用のサイクルとして扱えるようにした**: 方式を実データや実測で比べないと要件や設計を決められないときは、サイクルの中で実験せず、スパイクのサイクルを分けて元のサイクルをそれに依存させる（[#151](https://github.com/tak-solder/hikyaku/issues/151)）
-  - cycles.md に「種類」列を足した（`spike` か `—`）。`cycle new --spike` でスパイクのサイクルにする。列の無い以前の cycles.md も読め、次の書き込みで列が足される
+  - `cycle new --spike` は、サイクルのディレクトリに印の `spike.md` を書く（このファイルがあるサイクルをスパイクとして扱う）。cycles.md の書式は変えない。印を cycles.md の列にしないのは、3.2 以前の版が cycles.md を知っている列だけで書き直し、列が黙って消えるため
   - スパイクのサイクルに依存するサイクルは、ビルドだけでなく設計（`start architect`）も、スパイクの全ビルドの完了の記録が入るまで止まる。`cycle status` の JSON に `cycleDependencies`（`spike` 付き）を足し、conductor はスパイクを待っているあいだ architect を起動しない
   - `hikyaku spike record <build-NN> <cycle>` を足した。スパイクのビルドで完了を記録したあと、実験のコードを `<ビルドのブランチ>-experiment` に push して残し、ビルドのブランチを PR のマージ先の上にサイクルのディレクトリの変更だけを載せた1コミットに作り直す。その PR をマージすると、実験のコードと履歴を入れずに完了の記録だけがデフォルトブランチに入る
   - builder の handoff と pr の directive に `spike` を足した。スパイクのビルドは `build-NN/results.md` に結果の要約（実データ由来の生の結果は写さない）を書き、pr で `spike record` を実行してから push する

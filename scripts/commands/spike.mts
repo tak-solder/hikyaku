@@ -10,6 +10,7 @@ import { emit } from "../lib/output.mts";
 import { repoRelative } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
 import { requirePhase, resolvePrBase, scopeFor } from "../lib/stack.mts";
+import { isSpikeCycle, SPIKE_FILE } from "../lib/spike.mts";
 
 /** git を実行する。失敗は HikyakuError（標準エラーの先頭行を添える） */
 function git(cwd: string, argv: string[], options: { env?: NodeJS.ProcessEnv; input?: string } = {}): string {
@@ -33,7 +34,7 @@ register({
   usage: "hikyaku spike record <build-NN> [<cycle>] [--no-fetch] [--dry-run] [--json]",
   writes: true,
   details: [
-    "スパイク（cycles.md の種類が spike）のサイクルのビルドで、完了の記録（pr の done）をコミットしたあと、push の前に使います。",
+    "スパイク（サイクルのディレクトリに spike.md がある）のサイクルのビルドで、完了の記録（pr の done）をコミットしたあと、push の前に使います。",
     "",
     "  1. いまのビルドのブランチ（実験のコードを含む）を、origin の <ビルドのブランチ>-experiment に push して残す",
     "  2. ビルドのブランチを、PR のマージ先（pr base）の上に、サイクルのディレクトリの変更だけを載せた1つのコミットに作り直す",
@@ -51,8 +52,8 @@ register({
     const scope = scopeFor(args, phase, operands[1]);
     const { config, context } = scope;
     if (context === undefined) throw new HikyakuError("対象のサイクルを決められません");
-    if (context.record.kind !== "spike") {
-      throw new HikyakuError(`${context.name} はスパイクのサイクルではありません（cycles.md の種類: ${context.record.kind}）`);
+    if (!isSpikeCycle(context.directory)) {
+      throw new HikyakuError(`${context.name} はスパイクのサイクルではありません（サイクルのディレクトリに ${SPIKE_FILE} がありません）`);
     }
     const cwd = config.repoRoot;
     const head = currentBranch(cwd);

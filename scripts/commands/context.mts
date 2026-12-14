@@ -25,6 +25,7 @@ import { emit, table } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { buildDirName, loadTasklist, normalizeBuildId, type BuildRecord } from "../lib/tasklist.mts";
 import { cycleDir, cycleDirName, loadCycles, type CycleRecord } from "../lib/cycles.mts";
+import { isSpikeCycle } from "../lib/spike.mts";
 import { openCycle } from "../lib/workspace.mts";
 
 interface Suggestion {
@@ -274,8 +275,8 @@ function spikeResults(config: ResolvedConfig, record: CycleRecord): Suggestion[]
   if (record.dependsOn.length === 0) return [];
   const found: Suggestion[] = [];
   for (const target of loadCycles(config.hikyakuRoot)) {
-    if (target.kind !== "spike" || !record.dependsOn.includes(target.id)) continue;
     const directory = cycleDir(config.hikyakuRoot, target);
+    if (!record.dependsOn.includes(target.id) || !isSpikeCycle(directory)) continue;
     let builds: BuildRecord[];
     try {
       builds = loadTasklist(directory);

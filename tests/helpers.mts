@@ -196,7 +196,7 @@ export function build(id: string, overrides: Partial<BuildRecord> = {}): BuildRe
 export function cycle(id = "001", overrides: Partial<CycleRecord> = {}): CycleRecord {
   return {
     id, slug: "test", status: "active", profile: "standard", hikyaku: "2.1.0",
-    ticket: "", external: "", dependsOn: [], kind: "normal", started: "2026-10-03", finished: "", summary: "", ...overrides,
+    ticket: "", external: "", dependsOn: [], started: "2026-10-03", finished: "", summary: "", ...overrides,
   };
 }
 

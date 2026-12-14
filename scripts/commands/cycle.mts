@@ -40,6 +40,7 @@ import { readProgress } from "../lib/progress.mts";
 import { resolveViews, sectionNote } from "../lib/views.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
 import { dependencyJson, pendingCycleDependencies } from "../lib/cycle-deps.mts";
+import { SPIKE_FILE, spikeMarker } from "../lib/spike.mts";
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
@@ -223,7 +224,7 @@ register({
     "--depends はサイクルレベルの依存です。ビルドレベルのクロスサイクル依存は",
     "依存グラフが2次元になって破綻するため、扱いません。",
     "",
-    "--spike はスパイク（マージしない比較の実験）のサイクルにします（cycles.md の種類の列が spike）。",
+    "--spike はスパイク（マージしない比較の実験）のサイクルにします（サイクルのディレクトリに spike.md を書きます）。",
     "ビルドの実験のコードはデフォルトブランチに入れず、結果の文書と完了の記録だけを入れます（spike record）。",
     "スパイクのサイクルに依存するサイクルは、ビルドだけでなく設計（start architect）もその完了を待ちます。",
   ].join("\n"),
@@ -279,7 +280,6 @@ register({
       ticket: flagString(args, "ticket") ?? "",
       external: "",
       dependsOn,
-      kind: flagBoolean(args, "spike") ? "spike" : "normal",
       started: today(),
       finished: "",
       summary: flagString(args, "summary") ?? "",
@@ -298,11 +298,13 @@ register({
     const remaining = config.askAtCreate.filter((key) => !ANSWERED[key](decided));
     const cycleConfig = hasAnyDecision(decided) ? renderCycleConfig(name, decided) : undefined;
     const cycleConfigPath = join(directory, ".hikyaku.config");
+    const spike = flagBoolean(args, "spike");
 
     emit(
       {
         cycle: record,
         directory,
+        spike,
         dryRun,
         activeCycles: active.map((r) => cycleDirName(r)),
         askAtCreate: remaining,
@@ -319,6 +321,7 @@ register({
           `  hikyaku   ${record.hikyaku}`,
           `  チケット  ${record.ticket || "—"}`,
           `  依存      ${dependsOn.length > 0 ? dependsOn.join(", ") : "—"}`,
+          ...(spike ? [`  スパイク  ${relative(config.repoRoot, join(directory, SPIKE_FILE))} を書きます（実験のコードはマージしないサイクル）`] : []),
           `  ディレクトリ  ${relative(config.repoRoot, directory)}`,
           `  ブランチ  ${branchName(naming, "create", name)}`,
         ];
@@ -347,6 +350,7 @@ register({
     mkdirSync(join(directory, "planning"), { recursive: true });
     mkdirSync(join(directory, "design"), { recursive: true });
     if (cycleConfig !== undefined) writeFileSync(cycleConfigPath, cycleConfig, "utf8");
+    if (spike) writeFileSync(join(directory, SPIKE_FILE), spikeMarker(name), "utf8");
     writeFileSync(cyclesPath(config.hikyakuRoot), renderCyclesFile([...records, record]), "utf8");
   },
 });

@@ -26,7 +26,6 @@ export const CYCLES_HEADERS = [
   "チケット",
   "外部",
   "依存",
-  "種類",
   "開始",
   "完了",
   "要約",
@@ -52,11 +51,6 @@ export interface CycleRecord {
   external: string;
   /** 依存するサイクルの ID。サイクルレベルに留める（ビルドレベルは持たない） */
   dependsOn: string[];
-  /**
-   * サイクルの種類（#151）。spike はマージしない比較の実験をするサイクルで、ビルドの実験のコードはデフォルトブランチに
-   * 入れず、結果の文書だけを入れる。spike に依存するサイクルは、設計（architect）もその完了を待つ。列が無い・空なら normal
-   */
-  kind: CycleKind;
   started: string;
   finished: string;
   summary: string;
@@ -109,9 +103,6 @@ function cellText(value: string | undefined): string {
   return EMPTY_CELLS.has(trimmed) ? "" : trimmed;
 }
 
-export const CYCLE_KINDS = ["normal", "spike"] as const;
-export type CycleKind = (typeof CYCLE_KINDS)[number];
-
 export function parseCycles(source: string): CycleRecord[] {
   const table = findTableByHeaders(source, CYCLES_MATCH_HEADERS);
   if (!table) {
@@ -138,13 +129,6 @@ export function parseCycles(source: string): CycleRecord[] {
           `使用できる値: ${CYCLE_STATUSES.join(" | ")}`,
         );
       }
-      const rawKind = at(row, "種類");
-      if (rawKind !== "" && !(CYCLE_KINDS as readonly string[]).includes(rawKind)) {
-        throw new HikyakuError(
-          `cycles.md の種類が不正です: ${JSON.stringify(rawKind)}（サイクル ${at(row, "ID")}）`,
-          `使用できる値: ${CYCLE_KINDS.join(" | ")}（normal は空でもよい）`,
-        );
-      }
       return {
         id: at(row, "ID"),
         slug: at(row, "slug"),
@@ -157,7 +141,6 @@ export function parseCycles(source: string): CycleRecord[] {
           .split(/[,、]/)
           .map((item) => item.trim())
           .filter((item) => item !== ""),
-        kind: (rawKind === "" ? "normal" : rawKind) as CycleKind,
         started: at(row, "開始"),
         finished: at(row, "完了"),
         summary: at(row, "要約"),
@@ -188,7 +171,6 @@ function toRow(record: CycleRecord): string[] {
     dash(record.ticket),
     dash(record.external),
     record.dependsOn.length > 0 ? record.dependsOn.join(", ") : "—",
-    record.kind === "normal" ? "—" : record.kind,
     dash(record.started),
     dash(record.finished),
     dash(record.summary),
@@ -212,7 +194,6 @@ export function renderCyclesFile(records: CycleRecord[]): string {
     "| `チケット` | このサイクルの発端になった外部チケット（人が作ったもの） |",
     "| `外部` | Hikyaku が起票したサイクルの GitHub issue。可視化のためのビューで、判定には使わない |",
     "| `依存` | 依存するサイクルの ID。依存が満たされた = 依存先の全ビルドの完了の記録がこのツリーの履歴に在る |",
-    "| `種類` | `spike` はマージしない比較の実験をするサイクル（結果の文書だけをマージする）。`—` は通常のサイクル |",
     "",
     renderTable(CYCLES_HEADERS, sorted.map(toRow)),
     "",

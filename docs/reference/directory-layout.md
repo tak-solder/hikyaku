@@ -81,6 +81,7 @@ cycles/{NNN}-{slug}/
 │   └── retrospective.md
 ├── tasklist.md
 ├── return.md                 # architect への差し戻し中のみ（差し戻し元のビルドのブランチだけにある）
+├── spike.md                  # スパイクのサイクルの印（cycle new --spike が書く。消さない）
 ├── patches/{YYYYMM}/{slug}/  # このサイクルに属す patch
 │   ├── progress.jsonl        # patch の手順の進捗
 │   └── handoff.md            # 永続化すること（あるときだけ。close-cycle が昇格させる）

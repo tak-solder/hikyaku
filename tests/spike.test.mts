@@ -1,16 +1,15 @@
 /**
- * スパイクのサイクル（#151）— 種類の列、設計の待ち、結果の受け渡し、spike record
+ * スパイクのサイクル（#151）— 印（spike.md）、設計の待ち、結果の受け渡し、spike record
  */
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { parseCycles, renderCyclesFile } from "../scripts/lib/cycles.mts";
 import { stepsOf } from "../scripts/lib/steps/index.mts";
 import type { StepDefinition } from "../scripts/lib/steps/engine.mts";
-import { cli, cliWith, cycle, recordBuildPr, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
+import { cli, cliWith, recordBuildPr, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 
 /** spike record はコミットを作るので、git の作者を渡す（テストの git は全体の設定を読まない） */
 const AUTHOR = { GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.com", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.com" };
@@ -37,14 +36,22 @@ function commit(directory: string, message: string): void {
   git(directory, "commit", "-q", "-m", message);
 }
 
-test("cycles.md: 種類の列を読み書きし、列が無い・空なら normal、知らない値は拒む", () => {
-  const rendered = renderCyclesFile([cycle("001", { kind: "spike" }), cycle("002", { slug: "other" })]);
-  assert.match(rendered, /\| 種類 +\|/);
-  assert.deepEqual(parseCycles(rendered).map((record) => record.kind), ["spike", "normal"]);
+/** cycles.md の表の見出し（列の名前の並び） */
+function headerOf(directory: string): string[] {
+  const line = readFileSync(join(directory, "docs/hikyaku/cycles.md"), "utf8").split("\n").find((row) => /^\| *ID *\|/.test(row)) ?? "";
+  return line.split("|").map((cell) => cell.trim()).filter((cell) => cell !== "");
+}
 
-  const legacy = "| ID | slug | status |\n| --- | --- | --- |\n| 001 | test | active |\n";
-  assert.equal(parseCycles(legacy)[0]?.kind, "normal", "列の無い以前の cycles.md も読める");
-  assert.throws(() => parseCycles(rendered.replace("| spike", "| spiky")), /種類が不正です/);
+test("cycle new --spike: サイクルのディレクトリに spike.md を書き、cycles.md の書式は変えない。--dry-run は書かない", (t) => {
+  const directory = workspace(t);
+  const cyclesBefore = headerOf(directory);
+  const dry = JSON.parse(succeeds(directory, "cycle", "new", "compare", "--profile", "standard", "--spike", "--dry-run", "--json"));
+  assert.equal(dry.spike, true);
+  assert.equal(existsSync(join(directory, SPIKE, "spike.md")), false);
+
+  succeeds(directory, "cycle", "new", "compare", "--profile", "standard", "--spike");
+  assert.match(readFileSync(join(directory, SPIKE, "spike.md"), "utf8"), /^# 001-compare はスパイクのサイクル/);
+  assert.deepEqual(headerOf(directory), cyclesBefore, "cycles.md の見出しは変えない（以前の版が書き直しても印が消えない）");
 });
 
 /** スパイクのサイクル 001（ビルド1つ）と、それに依存する 002 を企画まで進めたワークスペース */
@@ -62,7 +69,6 @@ function spikeAndFeature(t: TestContext): string {
 
 test("start architect: 依存先がスパイクなら、その全ビルドの完了の記録が入るまで設計に着手しない（ほかの依存では止めない）", (t) => {
   const directory = spikeAndFeature(t);
-  assert.match(readFileSync(join(directory, "docs/hikyaku/cycles.md"), "utf8"), /\| 001 +\| compare +\|.*\| spike +\|/);
 
   const waiting = JSON.parse(cli(directory, "start", "architect", "002", "--json").stdout);
   assert.equal(waiting.outcome.kind, "stop");
@@ -85,19 +91,19 @@ test("start architect: 依存先がスパイクなら、その全ビルドの完
 
 test("start architect: スパイクでない依存は設計を止めない", (t) => {
   const directory = spikeAndFeature(t);
-  const path = join(directory, "docs/hikyaku/cycles.md");
-  writeFileSync(path, readFileSync(path, "utf8").replace(/\| spike +\|/, "| —     |"));
+  rmSync(join(directory, SPIKE, "spike.md"));
   commit(directory, "スパイクでなくする");
   assert.equal(JSON.parse(cli(directory, "start", "architect", "002", "--dry-run", "--json").stdout).outcome.kind, "continue");
 });
 
-test("builder: スパイクのサイクルでは handoff と pr の args に spike を載せる", () => {
+test("builder: スパイクのサイクルでは handoff の args に spike を載せる", (t) => {
+  const directory = spikeAndFeature(t);
   const builder = stepsOf("builder");
-  const ctxOf = (kind: "spike" | "normal") =>
-    ({ config: {} as never, cycle: { record: cycle("001", { kind }) } as never, unit: "build-01", unitDirectory: "/unused", events: [] }) as Parameters<NonNullable<StepDefinition["args"]>>[0];
-  const argsOf = (id: string, kind: "spike" | "normal") => builder?.steps.find((step) => step.id === id)?.args?.(ctxOf(kind));
-  assert.equal(argsOf("handoff", "spike")?.["spike"], true);
-  assert.equal(argsOf("handoff", "normal")?.["spike"], false);
+  const ctxOf = (cycleDirectory: string) =>
+    ({ config: {} as never, cycle: { directory: cycleDirectory } as never, unit: "build-01", unitDirectory: "/unused", events: [] }) as Parameters<NonNullable<StepDefinition["args"]>>[0];
+  const argsOf = (cycleDirectory: string) => builder?.steps.find((step) => step.id === "handoff")?.args?.(ctxOf(cycleDirectory));
+  assert.equal(argsOf(join(directory, SPIKE))?.["spike"], true);
+  assert.equal(argsOf(join(directory, MAIN))?.["spike"], false);
 });
 
 /** origin（裸のリポジトリ）を持ち、スパイクのビルドのブランチで実験のコードと記録をコミットした状態 */
@@ -156,7 +162,7 @@ test("spike record: スパイクでないサイクル・ほかのブランチ・
 
   const notSpike = cli(directory, "spike", "record", "build-01", "002", "--no-fetch");
   assert.equal(notSpike.status, 1);
-  assert.match(notSpike.stderr, /スパイクのサイクルではありません/);
+  assert.match(notSpike.stderr, /スパイクのサイクルではありません（サイクルのディレクトリに spike\.md がありません）/);
 
   git(directory, "switch", "-q", "main");
   const elsewhere = cli(directory, "spike", "record", "build-01", "001", "--no-fetch");
