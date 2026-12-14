@@ -193,7 +193,7 @@ export function renderCyclesFile(records: CycleRecord[]): string {
     "| `hikyaku` | 作成時の Hikyaku バージョン。ディレクトリ構造の解釈に使う。以後更新しない |",
     "| `チケット` | このサイクルの発端になった外部チケット（人が作ったもの） |",
     "| `外部` | Hikyaku が起票したサイクルの GitHub issue。可視化のためのビューで、判定には使わない |",
-    "| `依存` | 依存するサイクルの ID。依存が満たされた = 依存先の全ビルドの完了の記録がこのツリーの履歴に在る |",
+    "| `依存` | 依存するサイクルの ID。依存が満たされた = 依存先が `closed` か、依存先の全ビルドの完了の記録がこのツリーの履歴に在る |",
     "",
     renderTable(CYCLES_HEADERS, sorted.map(toRow)),
     "",
