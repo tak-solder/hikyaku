@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - `conductor launch builder <cycle> <build> --integrate` を足した。統合の回を始める固定文（子が `step restart --round integrate` を記録してから `step next` で進める）で子を起動する。`--message`・`--from`・`--notice`・`--escalate` とは並べられない
   - builder の publish は、PR が既に開いていれば（統合の回など）`pr update-body --facts` で本文の事実の節を作り直す
 
+### Migration
+
+- 対応は要らない。統合の回は、conductor が取り込みで衝突したときにだけ始まる
+- 統合の回の途中のビルドを 3.2 以前の版で開くと、回の種類を知らないので手順を最初から数え直し、「その後のステップの成果物が先にある」として止まる（記録は壊れない）。3.3 で開き直せば統合の回から続く
+
 ## [3.2.1]
 
 ### Changed
