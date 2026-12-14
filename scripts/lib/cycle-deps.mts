@@ -8,6 +8,9 @@
  * 断面は2つ。着手判定（next・start・conductor slots）は HEAD、conductor が依存先を取り込めるかの判断は
  * デフォルトブランチ（origin/{base}）。依存先の一覧（cycles.md）と所在は作業ツリーから読む。
  *
+ * 依存先が closed なら、ビルドを見ずに満たしたとする。3.2 までの「依存が満たされた = 依存先が closed」と同じ意味を
+ * 保つため（未完了のビルドを残して閉じたサイクルや、ビルドの無いサイクルに依存する既存のサイクルを待たせ続けない）。
+ *
  * 読めないときは満たしていないとする（安全側。手元に無い成果の上に実装を始めない）。
  */
 
@@ -61,6 +64,11 @@ export async function cycleDependencyStates(
     const name = cycleDirName(target);
     const spike = isSpikeCycle(cycleDir(config.hikyakuRoot, target));
     const unsatisfied = (reason: string): CycleDependencyState => ({ id, name, satisfied: false, spike, reason });
+    // closed（永続ドキュメントへの昇格まで終えた）なら満たした。3.2 までの意味と同じ
+    if (target.status === "closed") {
+      states.push({ id, name, satisfied: true, spike, reason: undefined });
+      continue;
+    }
     if (target.status === "abandoned") {
       states.push(unsatisfied(`依存先の ${name} は中止（abandoned）されました。依存を外すか（hikyaku cycle depends --remove）、設計を見直すかをユーザーが決めます`));
       continue;

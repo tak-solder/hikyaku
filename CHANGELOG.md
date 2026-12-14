@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- **サイクルをまたぐ依存で、依存先の成果がこのツリーに入るまでビルドを待たせる**: cycles.md の「依存」列を、表示だけでなく着手の判定に使うようにした。依存先の全ビルドの完了の記録が HEAD に無いあいだ、`next` はどのビルドも着手可能として返さず（JSON の `cycleDependencies` に依存先と理由）、`start build-NN` は止まり、`conductor slots` はビルドを起動しない（`held` に理由）。依存先が closed になるのは待たない（ビルド単位の依存と同じく「成果が履歴に在るか」で判定する）。依存先が中止（abandoned）されたときも待たせ、依存を外すかをユーザーが決める（[#161](https://github.com/tak-solder/hikyaku/issues/161)）
+- **サイクルをまたぐ依存で、依存先の成果がこのツリーに入るまでビルドを待たせる**: cycles.md の「依存」列を、表示だけでなく着手の判定に使うようにした。依存先の全ビルドの完了の記録が HEAD に無いあいだ、`next` はどのビルドも着手可能として返さず（JSON の `cycleDependencies` に依存先と理由）、`start build-NN` は止まり、`conductor slots` はビルドを起動しない（`held` に理由）。依存先が closed になるのは待たない（ビルド単位の依存と同じく「成果が履歴に在るか」で判定する）。依存先が closed なら、これまでどおりビルドを見ずに満たしたとする（未完了のビルドを残して閉じたサイクルや、ビルドの無いサイクルへの依存も待たせない）。依存先が中止（abandoned）されたときも待たせ、依存を外すかをユーザーが決める（[#161](https://github.com/tak-solder/hikyaku/issues/161)）
   - `hikyaku cycle depends <cycle> --on <依存先> | --remove <依存先>` を足した。自分自身・存在しないサイクル・循環になる依存は拒む
   - architect の cycle-scan で、並行するサイクルに寄せる（相手のマージを前提に設計する）と決めたら、`cycle depends` で依存を記録する。issue.md に「着手の条件」を自由文で書かない。conductor の監督も、寄せる答えはこのサイクルを待たせる側なので答えてよい
   - `conductor slots` の `cycleDependencies` に、依存先がデフォルトブランチでは満たされているか（`onBase`）と `baseBranch` を返す。監督はすべて満たされていれば、デフォルトブランチを conductor ブランチへ取り込み、テストを再実行してから push する（衝突・失敗はユーザーに上げる）
@@ -25,7 +25,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
-- cycles.md の「依存」列に値のある進行中のサイクルは、依存先の全ビルドの完了の記録がこのツリーに入るまで、ビルドに着手できなくなる。これまでどおり進めたいなら `hikyaku cycle depends <cycle> --remove <依存先>` で外す
+- cycles.md の「依存」列に値のある進行中のサイクルは、依存先が closed でなく、その全ビルドの完了の記録がこのツリーに入っていなければ、ビルドに着手できなくなる。依存先が中止（abandoned）されたときも待つ。これまでどおり進めたいなら `hikyaku cycle depends <cycle> --remove <依存先>` で外す
+- 3.2 以前の版は依存を見ないので、チームの一部が古い版のままだと、その人の `next`・`start` は依存先を待たずに着手させる
+- スパイクのサイクル（`spike.md`）を 3.2 以前の版で進めると、普通のサイクルとして扱われる（builder は `spike record` を呼ばずに実験のコードを PR にし、依存するサイクルの設計も待たない）。スパイクを使うなら、そのサイクルに関わるメンバーを 3.3 に上げる
 
 ## [3.2.1]
 

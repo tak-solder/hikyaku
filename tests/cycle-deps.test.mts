@@ -110,6 +110,18 @@ test("next: 依存先が中止・未設計なら理由を添えて待たせる",
   assert.match(abandoned[1] ?? "", /中止（abandoned）されました.*cycle depends --remove/);
 });
 
+test("next: 依存先が closed なら、未完了のビルドが残っていても・ビルドが無くても満たしたとする（3.2 までと同じ意味）", (t) => {
+  const directory = twoCycles(t);
+  succeeds(directory, "cycle", "new", "empty", "--profile", "standard");
+  succeeds(directory, "cycle", "depends", "002", "--on", "001,003");
+  succeeds(directory, "cycle", "close", "001", "--summary", "未完了のまま閉じた");
+  succeeds(directory, "cycle", "close", "003", "--summary", "ビルドの無いサイクル");
+  commit(directory, "閉じる");
+  const ready = nextJson(directory, "002");
+  assert.deepEqual(ready["cycleDependencies"], []);
+  assert.deepEqual(ready["available"], ["1"]);
+});
+
 test("planSlots: 依存しているサイクルを待つあいだは、答えを受け取ったビルドも含めて起動しない", () => {
   const plan = planSlots({
     maxParallel: 2,
