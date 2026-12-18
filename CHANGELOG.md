@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **settings の ask / deny の検査が、子が auto の判定で実行する git の操作を見ていなかった**: conductor の子は `git add`・`git commit`・`git push`・`git fetch`・`git merge` などを許可の規則なしで auto の安全判定にかけて実行するが、settings の `ask` と `deny` はその判定より優先する。たとえばユーザーの settings の `ask` に `Bash(git push:*)` があると、子は尋ねられずに拒否されて push できずに止まるのに、`hikyaku doctor` と `conductor asks` は警告していなかった。これらの操作も `ask` と `deny` の両方と比べ、`permissionConflicts` の各件に `via`（`allow` / `auto`）を足した
 - **`spike record` を、記録のあとに実験のコードを足して実行し直すと、ローカルの実験のブランチを上書きしてから push で失敗していた**: ビルドのブランチが origin の `<ブランチ>-experiment` の続きでなければ、どちらのブランチも書き換える前に止まり、追加の実験は実験のブランチで行うよう案内する
+- **`conductor check-pr` が、衝突だけの PR に「CI のチェックがまだ登録されていません」も並べていた**: `--wait` の待ち始めの猶予のあいだに衝突で返ると、猶予の印が不合格の理由に混ざり、「衝突だけなら統合の回」の判断を誤らせていた。待たずに返るときは並べない。JSON に `conflicting` と `conflictOnly`（不合格の理由が衝突だけ）を足し、conductor の SKILL.md は統合の回に進む判断に `conflictOnly` を使う。衝突のメッセージから、3.3.0 の統合の回と食い違う「ユーザーに上げてください」を外した
 - `cycle list --active` で、closed のサイクルしか無いときに「サイクルはまだありません」と出ていたのを「進行中のサイクルはありません」に直した
 
 ### Migration

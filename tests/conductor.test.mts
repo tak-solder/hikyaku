@@ -649,6 +649,12 @@ test("conductor: conductor ブランチと衝突している PR は取り込ま�
   assert.equal(conflicting.ok, false);
   assert.equal(conflicting.waiting, false, "衝突は待っても解消しない");
   assert.match(conflicting.problems.join("\n"), /衝突しています/);
+  assert.equal(conflicting.conflictOnly, true);
+  // 待ち始めの猶予のあいだでも、衝突で待たずに返るなら「CI の未登録」を理由に並べない（統合の回に進む判断を誤らせる）
+  const early = judgePr(prView({ mergeable: "CONFLICTING", statusCheckRollup: [] }), CONDUCTOR, { requireApproval: false, awaitChecks: true });
+  assert.deepEqual(early.problems.length, 1);
+  assert.equal(early.conflictOnly, true);
+  assert.equal(judgePr(prView({ mergeable: "CONFLICTING", isDraft: true }), CONDUCTOR).conflictOnly, false, "ほかの理由もあれば統合の回に進めない");
   const unknown = judgePr(prView({ mergeable: "UNKNOWN" }), CONDUCTOR);
   assert.equal(unknown.ok, false);
   assert.equal(unknown.waiting, true);

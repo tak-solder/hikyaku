@@ -795,6 +795,10 @@ export interface PrVerdict {
   stateOk: boolean;
   /** Draft でないこと */
   readyOk: boolean;
+  /** conductor ブランチと衝突している */
+  conflicting: boolean;
+  /** 不合格の理由が conductor ブランチとの衝突だけ（監督は統合の回に進める） */
+  conflictOnly: boolean;
   /** レビューの依頼が残っていないこと */
   requestsOk: boolean;
   /** まだレビューしていないレビュアー */
@@ -926,9 +930,11 @@ export function judgePr(
     blocks.push(`PR のマージ先が conductor ブランチではありません（期待: ${conductorBranch} / 実際: ${view.baseRefName}）`);
   }
   if (!stateOk) blocks.push(`PR が開いていません（${view.state}）`);
-  // 衝突は待っても解消しない。監督は成果物を書き換えないので、取り込まずにユーザーに上げる
-  if (view.mergeable === "CONFLICTING") {
-    blocks.push(`PR が conductor ブランチと衝突しています（先に取り込んだフェーズとの衝突）。取り込まずにユーザーに上げてください`);
+  // 衝突は待っても解消しない。監督は成果物を書き換えないので取り込まず、ほかに不合格の理由が無ければ（conflictOnly）
+  // そのビルドの子に統合の回で解かせる（#163。統合の回のあとも衝突すればユーザーに上げる）
+  const conflicting = view.mergeable === "CONFLICTING";
+  if (conflicting) {
+    blocks.push("PR が conductor ブランチと衝突しています（先に取り込んだフェーズとの衝突）。取り込みません");
   }
   if (status === "fail") blocks.push(`CI が失敗しています: ${failing.join(", ")}`);
   if (!threadsOk) {
@@ -951,12 +957,17 @@ export function judgePr(
   }
   if (status === "pending") waits.push(`CI がまだ終わっていません: ${pending.join(", ")}`);
   if (view.mergeable === "UNKNOWN") waits.push("GitHub が衝突の有無をまだ計算しています");
-  if (awaitingChecks) waits.push("CI のチェックがまだ登録されていません");
+  // 待ち始めの猶予のあいだだけの印なので、待たずに返る（blocks がある）ときは並べない。衝突だけの PR を
+  // 「衝突と CI の未登録」の2つの理由に見せ、統合の回に進む判断を誤らせていた
+  if (awaitingChecks && blocks.length === 0) waits.push("CI のチェックがまだ登録されていません");
   const problems = [...blocks, ...waits];
 
   return {
     ok: problems.length === 0,
     waiting: blocks.length === 0 && waits.length > 0,
+    conflicting,
+    // 不合格の理由が conductor ブランチとの衝突だけ（統合の回に進める）
+    conflictOnly: conflicting && problems.length === 1,
     threads: { ok: threadsOk, unresolved, truncated },
     baseOk,
     stateOk,
