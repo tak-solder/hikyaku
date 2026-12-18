@@ -6,28 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
-## [3.3.1]
-
-### Changed
-
-- `pr body` は、PR の本文の下書きの置き場（`.tmp/hikyaku-pr-*.md`）を git の除外（`.git/info/exclude`）に足す。下書きは PR を作ると `pr create` が消すが、それまでのあいだに `git add -A` でコミットされ、デフォルトブランチに入ることがあった
-- builder の review の directive に `spike` を載せ、スパイクのサイクルでは「実験のコードが PR に入る」という指摘を採らないようにした（pr の `spike record` が外すため）。スパイクのビルドのコードレビューで、この指摘がノイズになっていた
-
-### Fixed
-
-- **並列のビルドの `pr base` が、相手のビルドを先に conductor ブランチへ取り込んだあと、conductor ブランチを返さなかった**: conductor ブランチを「先端が HEAD の祖先」で見分けていたため、先端が進むと外れ、取り込み済みの architect のブランチ（消し損ねて残っていれば）か、デフォルトブランチを返していた。統合の回の子が、差分の基準とマージ先を取り違える。HEAD と conductor ブランチの分岐点がデフォルトブランチに無ければ、conductor ブランチから切ったとみなす。あわせて、conductor ブランチに取り込み済みのブランチはスタック元に選ばず、取り込んでいないブランチの上に積んだときだけそちらを選ぶようにした
-- **conductor の子が監督に委ねた risk の事項が、誰も決めないまま close を通っていた**: close で決める事項（G10 の `userItems`・`cycle close` の安全網）は who=user だけで、子が `--who supervisor` で記録した事項は数えていなかった。close まで決定の無い who=supervisor の事項も、ユーザーが決める事項として扱う。あわせて、`ledger open --type risk` は `--who user` だけを受け付ける（受け入れたリスクはユーザーが持つ）
-- **settings の ask / deny の検査が、子が auto の判定で実行する git の操作を見ていなかった**: conductor の子は `git add`・`git commit`・`git push`・`git fetch`・`git merge` などを許可の規則なしで auto の安全判定にかけて実行するが、settings の `ask` と `deny` はその判定より優先する。たとえばユーザーの settings の `ask` に `Bash(git push:*)` があると、子は尋ねられずに拒否されて push できずに止まるのに、`hikyaku doctor` と `conductor asks` は警告していなかった。これらの操作も `ask` と `deny` の両方と比べ、`permissionConflicts` の各件に `via`（`allow` / `auto`）を足した
-- **`spike record` を、記録のあとに実験のコードを足して実行し直すと、ローカルの実験のブランチを上書きしてから push で失敗していた**: ビルドのブランチが origin の `<ブランチ>-experiment` の続きでなければ、どちらのブランチも書き換える前に止まり、追加の実験は実験のブランチで行うよう案内する
-- **`conductor check-pr` が、衝突だけの PR に「CI のチェックがまだ登録されていません」も並べていた**: `--wait` の待ち始めの猶予のあいだに衝突で返ると、猶予の印が不合格の理由に混ざり、「衝突だけなら統合の回」の判断を誤らせていた。待たずに返るときは並べない。JSON に `conflicting` と `conflictOnly`（不合格の理由が衝突だけ）を足し、conductor の SKILL.md は統合の回に進む判断に `conflictOnly` を使う。衝突のメッセージから、3.3.0 の統合の回と食い違う「ユーザーに上げてください」を外した
-- **conductor から close の子へ、G10 でユーザーが決める未決の事項の答えを渡せなかった**: `conductor launch --from user --closes` が、close の待ちの事項と同意ゲートの項目しか受け付けず、ほかの作業単位で記録した `who: user` の事項（G10 の `userItems`）を拒んでいた。子はその事項に `ledger decide --by user` を記録できず、`cycle close` で止まっていた。close の子では `userItems` の事項も `--closes` に渡せるようにし、閉じる固定文に事項ごとの決定のひな形を足した。conductor の SKILL.md の「待っている問いを尋ねる」に、その ID も渡すことを書いた
-- `cycle list --active` で、closed のサイクルしか無いときに「サイクルはまだありません」と出ていたのを「進行中のサイクルはありません」に直した
-
-### Migration
-
-- 進行中のサイクルに、決定の無い who=supervisor の事項があると、close-cycle の G10 が同意になり、`cycle close` が止まる。`hikyaku ledger list <cycle>` で確かめ、ユーザーが決めて記録する
-- settings の `ask` / `deny` に git の操作を入れていると、`hikyaku doctor` と conductor の起動前の確認で新たに警告が出る
-
 ## [3.3.0]
 
 ### Added
@@ -54,6 +32,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - init の Step 0 と conductor の Step 0（起動前の確認）で、この警告をユーザーに示す。settings の規則を外すかはユーザーが決める
   - 設定のダイジェストには入れない（settings は委任の範囲ではない）
 
+### Changed
+
+- `pr body` は、PR の本文の下書きの置き場（`.tmp/hikyaku-pr-*.md`）を git の除外（`.git/info/exclude`）に足す。下書きは PR を作ると `pr create` が消すが、それまでのあいだに `git add -A` でコミットされ、デフォルトブランチに入ることがあった
+- builder の review の directive に `spike` を載せ、スパイクのサイクルでは「実験のコードが PR に入る」という指摘を採らないようにした（pr の `spike record` が外すため）。スパイクのビルドのコードレビューで、この指摘がノイズになっていた
+
+### Fixed
+
+- **並列のビルドの `pr base` が、相手のビルドを先に conductor ブランチへ取り込んだあと、conductor ブランチを返さなかった**: conductor ブランチを「先端が HEAD の祖先」で見分けていたため、先端が進むと外れ、取り込み済みの architect のブランチ（消し損ねて残っていれば）か、デフォルトブランチを返していた。統合の回の子が、差分の基準とマージ先を取り違える。HEAD と conductor ブランチの分岐点がデフォルトブランチに無ければ、conductor ブランチから切ったとみなす。あわせて、conductor ブランチに取り込み済みのブランチはスタック元に選ばず、取り込んでいないブランチの上に積んだときだけそちらを選ぶようにした
+- **conductor の子が監督に委ねた risk の事項が、誰も決めないまま close を通っていた**: close で決める事項（G10 の `userItems`・`cycle close` の安全網）は who=user だけで、子が `--who supervisor` で記録した事項は数えていなかった。close まで決定の無い who=supervisor の事項も、ユーザーが決める事項として扱う。あわせて、`ledger open --type risk` は `--who user` だけを受け付ける（受け入れたリスクはユーザーが持つ）
+- **settings の ask / deny の検査が、子が auto の判定で実行する git の操作を見ていなかった**: conductor の子は `git add`・`git commit`・`git push`・`git fetch`・`git merge` などを許可の規則なしで auto の安全判定にかけて実行するが、settings の `ask` と `deny` はその判定より優先する。たとえばユーザーの settings の `ask` に `Bash(git push:*)` があると、子は尋ねられずに拒否されて push できずに止まるのに、`hikyaku doctor` と `conductor asks` は警告していなかった。これらの操作も `ask` と `deny` の両方と比べ、`permissionConflicts` の各件に `via`（`allow` / `auto`）を足した
+- **`spike record` を、記録のあとに実験のコードを足して実行し直すと、ローカルの実験のブランチを上書きしてから push で失敗していた**: ビルドのブランチが origin の `<ブランチ>-experiment` の続きでなければ、どちらのブランチも書き換える前に止まり、追加の実験は実験のブランチで行うよう案内する
+- **`conductor check-pr` が、衝突だけの PR に「CI のチェックがまだ登録されていません」も並べていた**: `--wait` の待ち始めの猶予のあいだに衝突で返ると、猶予の印が不合格の理由に混ざり、「衝突だけなら統合の回」の判断を誤らせていた。待たずに返るときは並べない。JSON に `conflicting` と `conflictOnly`（不合格の理由が衝突だけ）を足し、conductor の SKILL.md は統合の回に進む判断に `conflictOnly` を使う。衝突のメッセージから、統合の回と食い違う「ユーザーに上げてください」を外した
+- **conductor から close の子へ、G10 でユーザーが決める未決の事項の答えを渡せなかった**: `conductor launch --from user --closes` が、close の待ちの事項と同意ゲートの項目しか受け付けず、ほかの作業単位で記録した `who: user` の事項（G10 の `userItems`）を拒んでいた。子はその事項に `ledger decide --by user` を記録できず、`cycle close` で止まっていた。close の子では `userItems` の事項も `--closes` に渡せるようにし、閉じる固定文に事項ごとの決定のひな形を足した。conductor の SKILL.md の「待っている問いを尋ねる」に、その ID も渡すことを書いた
+- `cycle list --active` で、closed のサイクルしか無いときに「サイクルはまだありません」と出ていたのを「進行中のサイクルはありません」に直した
+
 ### Migration
 
 - cycles.md の「依存」列に値のある進行中のサイクルは、依存先が closed でなく、その全ビルドの完了の記録がこのツリーに入っていなければ、ビルドに着手できなくなる。依存先が中止（abandoned）されたときも待つ。これまでどおり進めたいなら `hikyaku cycle depends <cycle> --remove <依存先>` で外す
@@ -61,6 +54,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - スパイクのサイクル（`spike.md`）を 3.2 以前の版で進めると、普通のサイクルとして扱われる（builder は `spike record` を呼ばずに実験のコードを PR にし、依存するサイクルの設計も待たない）。スパイクを使うなら、そのサイクルに関わるメンバーを 3.3 に上げる
 - 統合の回に対応は要らない。conductor が取り込みで衝突したときにだけ始まる
 - 統合の回の途中のビルドを 3.2 以前の版で開くと、回の種類を知らないので手順を最初から数え直し、「その後のステップの成果物が先にある」として止まる（記録は壊れない）。3.3 で開き直せば統合の回から続く
+- 進行中のサイクルに、決定の無い who=supervisor の事項があると、close-cycle の G10 が同意になり、`cycle close` が止まる。`hikyaku ledger list <cycle>` で確かめ、ユーザーが決めて記録する
+- settings の `ask` / `deny` に git の操作を入れていると、`hikyaku doctor` と conductor の起動前の確認で新たに警告が出る
 
 ## [3.2.1]
 
