@@ -394,6 +394,7 @@ export function closesMessage(
   items: string[],
   answer: string,
   consentItems: { open: { id: string } }[] = [],
+  userItems: { open: { id: string } }[] = [],
 ): string {
   // 答えは単一引用符でくくる（$ やバッククォートを子のシェルに展開させない）。`--input=` の形にするのは、
   // 答えが - で始まってもフラグと読まれないため（args.mts は次のトークンが - で始まると値にしない）
@@ -414,6 +415,14 @@ export function closesMessage(
       ...consentItems.map(
         ({ open }) => `- hikyaku ledger decide ${unit} ${open.id} ${cycle} --decision <consented|decided|rejected|resolved> --by user --input=${input} [--accepts=<ユーザーの言葉>]`,
       ),
+      "",
+    );
+  }
+  if (userItems.length > 0) {
+    lines.push(
+      "次の事項は、close でユーザーが決める未決の事項です（G10 の userItems）。ユーザーの答えに従って事項ごとに decided / consented / rejected を選んで" +
+        "記録してください（答えから決められない事項は記録せず、gate でもう一度尋ねる）。",
+      ...userItems.map(({ open }) => `- hikyaku ledger decide ${unit} ${open.id} ${cycle} --decision <decided|consented|rejected> --by user --input=${input}`),
       "",
     );
   }

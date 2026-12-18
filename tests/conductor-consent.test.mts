@@ -270,6 +270,13 @@ test("closesMessage: 待ちの事項は decided の固定文、同意の項目�
   assert.doesNotMatch(only, /--decision decided/);
 });
 
+test("closesMessage: close の G10 でユーザーが決める未決の事項は、事項ごとの決定のひな形（ほかの単位で記録した事項も close の記録に書く）", () => {
+  const message = closesMessage("close", "001", ["close.1-d846"], "受け入れる", [], [{ open: { id: "build-01.1-3456" } }]);
+  assert.match(message, /close\.1-d846 001 --decision decided --by user/);
+  assert.match(message, /G10 の userItems/);
+  assert.match(message, /ledger decide close build-01\.1-3456 001 --decision <decided\|consented\|rejected> --by user --input='受け入れる'/);
+});
+
 // ---------------------------------------------------------------------------
 // conductorConsentMode・consentTargets・consentProblem（このプロセスで、実際の有効の判定を使う）
 

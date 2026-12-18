@@ -54,6 +54,7 @@ import { deferredConsent } from "../lib/deferred-consent.mts";
 import { normalizeBuildId } from "../lib/tasklist.mts";
 import type { ResolvedConfig } from "../lib/config.mts";
 import {
+  closingUserItems,
   deferrablePremisesProblem,
   formatRiskDeclaration,
   HARMS,
@@ -384,6 +385,10 @@ register({
       );
       const waiting: string[] = [];
       const consenting: typeof ledger.items = [];
+      // close の G10 で、ユーザーが決める未決の事項（closingUserItems。ほかの作業単位で記録した事項も含む）。G10 の
+      // 答えに入っているので、close の子がその答えで ledger decide --by user を記録できるようにする（#162）
+      const closingIds = new Set(unit === "close" ? closingUserItems(ledger).map((item) => item.open.id) : []);
+      const deciding: typeof ledger.items = [];
       const unclosable = closes.filter((id) => {
         const item = ledger.items.find((entry) => entry.open.id === id);
         if (item === undefined) return true;
@@ -397,15 +402,19 @@ register({
           consenting.push(item);
           return false;
         }
+        if (closingIds.has(id)) {
+          deciding.push(item);
+          return false;
+        }
         return true;
       });
       if (unclosable.length > 0) {
         throw new HikyakuError(
-          `--closes に、${unit} でユーザーの答えを待つ未決の事項でも、${unit} の同意ゲートの項目でもない ID があります: ${unclosable.join(", ")}`,
+          `--closes に、${unit} でユーザーの答えを待つ未決の事項でも、${unit} の同意ゲートの項目${unit === "close" ? "でも、close でユーザーが決める未決の事項" : ""}でもない ID があります: ${unclosable.join(", ")}`,
           "作業ツリーの記録に、その ID の question（who=user・when=now）が決定なしであるか、同意ゲートの項目（hikyaku ledger consent-list）であることを確かめてください（待ちのビルドのブランチへ conductor ブランチを取り込んでから再開します）。",
         );
       }
-      message = closesMessage(unit, context.name, waiting, message as string, consenting);
+      message = closesMessage(unit, context.name, waiting, message as string, consenting, deciding);
       answerEnv.push([ANSWER_ENV.from, "user"], [ANSWER_ENV.items, closes.join(",")]);
       if (ask !== undefined) answerEnv.push([ANSWER_ENV.ask, ask]);
     } else if (from === "supervisor") {

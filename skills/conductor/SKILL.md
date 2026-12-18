@@ -218,6 +218,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle
     再開する子の同意ゲートの項目だけ（conductor ブランチを取り込む前に再開すると拒まれる）
   - `deferred-consent` の待ちは、`--closes` に待ちの ID と同意の項目の ID をすべて渡す。回答ファイルには項目ごとの
     ユーザーの決定を、ID を添えて書く（子が項目ごとに `ledger decide --by user` で記録する）
+  - close の G10 の待ちで、子の問いにユーザーが決める未決の事項（G10 の `userItems`）が並んでいれば、`--closes` に待ちの ID と
+    それらの事項の ID をすべて渡す。渡さないと、子は事項の決定を記録できず `cycle close` で止まる
   - 答えを渡し終えたら Step 1 へ
 
 ### Step 2: worktree を用意する
