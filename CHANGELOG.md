@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [3.3.1]
 
+### Changed
+
+- builder の review の directive に `spike` を載せ、スパイクのサイクルでは「実験のコードが PR に入る」という指摘を採らないようにした（pr の `spike record` が外すため）。スパイクのビルドのコードレビューで、この指摘がノイズになっていた
+
 ### Fixed
 
 - **並列のビルドの `pr base` が、相手のビルドを先に conductor ブランチへ取り込んだあと、conductor ブランチを返さなかった**: conductor ブランチを「先端が HEAD の祖先」で見分けていたため、先端が進むと外れ、取り込み済みの architect のブランチ（消し損ねて残っていれば）か、デフォルトブランチを返していた。統合の回の子が、差分の基準とマージ先を取り違える。HEAD と conductor ブランチの分岐点がデフォルトブランチに無ければ、conductor ブランチから切ったとみなす。あわせて、conductor ブランチに取り込み済みのブランチはスタック元に選ばず、取り込んでいないブランチの上に積んだときだけそちらを選ぶようにした

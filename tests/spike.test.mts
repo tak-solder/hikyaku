@@ -96,14 +96,16 @@ test("start architect: スパイクでない依存は設計を止めない", (t)
   assert.equal(JSON.parse(cli(directory, "start", "architect", "002", "--dry-run", "--json").stdout).outcome.kind, "continue");
 });
 
-test("builder: スパイクのサイクルでは handoff の args に spike を載せる", (t) => {
+test("builder: スパイクのサイクルでは handoff と review の args に spike を載せる", (t) => {
   const directory = spikeAndFeature(t);
   const builder = stepsOf("builder");
   const ctxOf = (cycleDirectory: string) =>
-    ({ config: {} as never, cycle: { directory: cycleDirectory } as never, unit: "build-01", unitDirectory: "/unused", events: [] }) as Parameters<NonNullable<StepDefinition["args"]>>[0];
-  const argsOf = (cycleDirectory: string) => builder?.steps.find((step) => step.id === "handoff")?.args?.(ctxOf(cycleDirectory));
-  assert.equal(argsOf(join(directory, SPIKE))?.["spike"], true);
-  assert.equal(argsOf(join(directory, MAIN))?.["spike"], false);
+    ({ config: { reviews: { code: "on", security: "recommended" } } as never, cycle: { directory: cycleDirectory } as never, unit: "build-01", unitDirectory: "/unused", events: [] }) as Parameters<NonNullable<StepDefinition["args"]>>[0];
+  for (const id of ["handoff", "review"]) {
+    const argsOf = (cycleDirectory: string) => builder?.steps.find((step) => step.id === id)?.args?.(ctxOf(cycleDirectory));
+    assert.equal(argsOf(join(directory, SPIKE))?.["spike"], true, id);
+    assert.equal(argsOf(join(directory, MAIN))?.["spike"], false, id);
+  }
 });
 
 /** origin（裸のリポジトリ）を持ち、スパイクのビルドのブランチで実験のコードと記録をコミットした状態 */

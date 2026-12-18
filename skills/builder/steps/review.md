@@ -69,6 +69,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run security build-{NN} 
   - 「確度が低い懸念」は「確度: 要確認」ラベルを保持したまま別枠で提示する
   - 2ラウンド目以降は、前のラウンドの出力（返ったパスと同じディレクトリの `round-{n-1}-*.md`）と比べる
 - [ ] 統合した指摘をコード・承認済み仕様・スコープに照らして判断する。不採用の指摘には理由を残す。
+  `args.spike` が true（スパイクのサイクル）なら、実験のコードがマージされる・PR に入るという指摘は採らない（pr で
+  `spike record` が外す）。実験のコードの中身への指摘は、結果（results.md）の正しさに関わるものだけを採る。
   前ラウンドの保留も確認し、未解決なら今回の指摘に含める
 - [ ] 採った指摘ごとに、重さと引いた rule（無ければ `-`）を控え、handoff の「レビューの記録」に書く
   （重さと行の形は `${CLAUDE_PLUGIN_ROOT}/skills/close-cycle/references/persistence.md` の「レビューの記録」）

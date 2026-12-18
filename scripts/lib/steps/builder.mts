@@ -188,7 +188,8 @@ export const BUILDER_STEPS: SkillSteps = {
       kind: "run",
       title: "コードレビュー",
       checkpoint: "review",
-      args: (ctx) => ({ codeReview: ctx.config.reviews.code, securityReview: ctx.config.reviews.security }),
+      // スパイク（#151）では実験のコードを pr の spike record で外すので、レビューの「実験のコードが PR に入る」指摘は採らない
+      args: (ctx) => ({ codeReview: ctx.config.reviews.code, securityReview: ctx.config.reviews.security, spike: isSpike(ctx) }),
     },
     // スパイクのサイクル（#151）では、結果の要約（results.md）も書く。実験のコードはマージしないので、結果はここにしか残らない
     { id: "handoff", kind: "run", title: "handoff.md の作成", produces: ["handoff.md"], when: notIntegrating, args: (ctx) => ({ spike: isSpike(ctx) }) },
