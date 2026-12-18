@@ -81,6 +81,7 @@ cycles/{NNN}-{slug}/
 │   └── retrospective.md
 ├── tasklist.md
 ├── return.md                 # architect への差し戻し中のみ（差し戻し元のビルドのブランチだけにある）
+├── spike.md                  # スパイクのサイクルの印（cycle new --spike が書く。消さない）
 ├── patches/{YYYYMM}/{slug}/  # このサイクルに属す patch
 │   ├── progress.jsonl        # patch の手順の進捗
 │   └── handoff.md            # 永続化すること（あるときだけ。close-cycle が昇格させる）
@@ -91,6 +92,7 @@ cycles/{NNN}-{slug}/
     ├── test-spec.md          # テスト対象があるビルドのみ
     ├── agreement.md          # 合意との突き合わせの結果（指摘が0件でも書く）
     ├── handoff.md
+    ├── results.md            # スパイクのサイクルのビルドだけ。結果の要約（依存するサイクルの設計が読む）
     ├── progress.jsonl        # 手順の進捗（hikyaku step report が追記する）
     └── retrospective.md
 ```

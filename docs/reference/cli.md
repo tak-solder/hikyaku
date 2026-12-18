@@ -105,8 +105,10 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 
 | コマンド | いつ使うか |
 |---|---|
-| `cycle new <slug> --profile <name>` | サイクルを作るとき（通常は `create-cycle` が呼ぶ） |
+| `cycle new <slug> --profile <name>` | サイクルを作るとき（通常は `create-cycle` が呼ぶ）。`--spike` でスパイクのサイクルにする |
 | `cycle use <cycle>` | このチェックアウトの作業サイクルを記録するとき |
+| `spike record <build-NN> [<cycle>]` | スパイクのサイクルのビルドで、完了を記録したあと push の前に、実験のコードを別のブランチに残してビルドのブランチを結果の記録だけにするとき（通常は builder が呼ぶ） |
+| `cycle depends <cycle> --on <依存先>` | 並行するサイクルに寄せると決め、サイクルの依存を記録するとき（通常は architect が呼ぶ）。`--remove` で外す |
 | `cycle close <cycle>` | サイクルを `closed` にするとき（通常は `close-cycle` が呼ぶ）。ユーザーが決める事項に決定の無いものがあると止まる |
 | `cycle link <cycle> --external <url>` | サイクルの GitHub issue の参照を手で記録するとき |
 

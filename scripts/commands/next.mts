@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { flagBoolean } from "../lib/args.mts";
+import { dependencyJson, pendingCycleDependencies } from "../lib/cycle-deps.mts";
 import { branchName, buildPhase } from "../lib/branch.mts";
 import { listRemoteBranches } from "../lib/git.mts";
 import { deriveState, phaseLabel, suggestCommand, suggestFor } from "../lib/phase.mts";
@@ -59,6 +60,10 @@ register({
     "作業ツリーに差し戻しの記録（return.md）があれば、着手可能なビルドを返しません。",
     "設計を見直している最中なので、どのビルドもその上に積むべきではないためです。",
     "",
+    "サイクルに依存（cycles.md の依存列。cycle depends で記録する）があり、依存先の全ビルドの完了の記録が",
+    "HEAD に無ければ、着手可能なビルドを返しません（JSON の cycleDependencies に依存先と理由が入ります）。",
+    "依存先の成果がこのツリーに入るまで、どのビルドもその前提を満たさないためです。",
+    "",
     "JSON の waiting には、ユーザーの答えを待っている問い（items）と、それを待っているビルド（builds）が入ります",
     "（導出は conductor waiting と同じ）。着手可否の判定は変えません。テキストでは、待ちがあれば",
     "「答えを待っているビルド」の節を足します。",
@@ -89,13 +94,15 @@ register({
     const blocked = blockedBuilds(builds);
 
     const state = deriveState(ctx.directory, ctx.record, builds, views.mergedIds);
+    // サイクルの依存。依存先の成果がこのツリーに入るまで、どのビルドにも着手させない（#161）
+    const cycleWaits = state.phase === "building" ? await pendingCycleDependencies(config, ctx.record) : [];
 
     const branchFor = (build: BuildRecord): string =>
       branchName(config.branch, buildPhase(build.id), ctx.name);
     const hasBranch = (build: BuildRecord): boolean => remote.names.includes(branchFor(build));
 
     // 差し戻し中は設計が確定していないので、どのビルドにも着手させない
-    const available = state.returned !== undefined ? [] : ready.filter((build) => !hasBranch(build));
+    const available = state.returned !== undefined || cycleWaits.length > 0 ? [] : ready.filter((build) => !hasBranch(build));
     const inProgress = ready.filter((build) => hasBranch(build));
     // 待機中のビルドにブランチがあるなら、他セッションが積んで作業している可能性がある
     const blockedWithBranch = blocked.filter((build) => hasBranch(build));
@@ -123,6 +130,7 @@ register({
         recommended: recommended?.id ?? null,
         inProgress: inProgress.map((b) => b.id),
         blocked: blocked.map((b) => b.id),
+        cycleDependencies: cycleWaits.map(dependencyJson),
         blockedWithBranch: blockedWithBranch.map((b) => b.id),
         mergePending: state.mergePending,
         stacked,
@@ -174,6 +182,12 @@ register({
           );
           if (views.fetched) lines.push(`  origin/${views.baseBranch} を更新しました`);
           return lines.join("\n");
+        }
+
+        if (cycleWaits.length > 0) {
+          lines.push("依存しているサイクルの成果がこのツリーにないため、どのビルドにも着手できません:");
+          for (const wait of cycleWaits) lines.push(`  ${wait.reason ?? wait.id}`);
+          lines.push("");
         }
 
         lines.push("着手可能:");

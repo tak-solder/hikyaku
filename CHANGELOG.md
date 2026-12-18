@@ -10,6 +10,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **サイクルをまたぐ依存で、依存先の成果がこのツリーに入るまでビルドを待たせる**: cycles.md の「依存」列を、表示だけでなく着手の判定に使うようにした。依存先の全ビルドの完了の記録が HEAD に無いあいだ、`next` はどのビルドも着手可能として返さず（JSON の `cycleDependencies` に依存先と理由）、`start build-NN` は止まり、`conductor slots` はビルドを起動しない（`held` に理由）。依存先が closed になるのは待たない（ビルド単位の依存と同じく「成果が履歴に在るか」で判定する）。依存先が closed なら、これまでどおりビルドを見ずに満たしたとする（未完了のビルドを残して閉じたサイクルや、ビルドの無いサイクルへの依存も待たせない）。依存先が中止（abandoned）されたときも待たせ、依存を外すかをユーザーが決める（[#161](https://github.com/tak-solder/hikyaku/issues/161)）
+  - `hikyaku cycle depends <cycle> --on <依存先> | --remove <依存先>` を足した。自分自身・存在しないサイクル・循環になる依存は拒む
+  - architect の cycle-scan で、並行するサイクルに寄せる（相手のマージを前提に設計する）と決めたら、`cycle depends` で依存を記録する。issue.md に「着手の条件」を自由文で書かない。conductor の監督も、寄せる答えはこのサイクルを待たせる側なので答えてよい
+  - `conductor slots` の `cycleDependencies` に、依存先がデフォルトブランチでは満たされているか（`onBase`）と `baseBranch` を返す。監督はすべて満たされていれば、デフォルトブランチを conductor ブランチへ取り込み、テストを再実行してから push する（衝突・失敗はユーザーに上げる）
+
+- **スパイク（マージしない比較の実験）を、専用のサイクルとして扱えるようにした**: 方式を実データや実測で比べないと要件や設計を決められないときは、サイクルの中で実験せず、スパイクのサイクルを分けて元のサイクルをそれに依存させる（[#151](https://github.com/tak-solder/hikyaku/issues/151)）
+  - `cycle new --spike` は、サイクルのディレクトリに印の `spike.md` を書く（このファイルがあるサイクルをスパイクとして扱う）。cycles.md の書式は変えない。印を cycles.md の列にしないのは、3.2 以前の版が cycles.md を知っている列だけで書き直し、列が黙って消えるため
+  - スパイクのサイクルに依存するサイクルは、ビルドだけでなく設計（`start architect`）も、スパイクの全ビルドの完了の記録が入るまで止まる。`cycle status` の JSON に `cycleDependencies`（`spike` 付き）を足し、conductor はスパイクを待っているあいだ architect を起動しない
+  - `hikyaku spike record <build-NN> <cycle>` を足した。スパイクのビルドで完了を記録したあと、実験のコードを `<ビルドのブランチ>-experiment` に push して残し、ビルドのブランチを PR のマージ先の上にサイクルのディレクトリの変更だけを載せた1コミットに作り直す。その PR をマージすると、実験のコードと履歴を入れずに完了の記録だけがデフォルトブランチに入る
+  - builder の handoff と pr の directive に `spike` を足した。スパイクのビルドは `build-NN/results.md` に結果の要約（実データ由来の生の結果は写さない）を書き、pr で `spike record` を実行してから push する
+  - `hikyaku context architect` は、依存しているスパイクのサイクルの `results.md` を「依存しているスパイクの結果」として返す
+  - planner と architect に「スパイクが必要になったとき」の手順を足した。分けるかはユーザーに尋ねる同意の問い（`ask: spike`。conductor でも監督は答えない）
+
 - **conductor の取り込みで衝突したら、後のビルドの子に統合させる**: 並列に走らせたビルドの PR を conductor ブランチへ取り込もうとして衝突したとき（`check-pr` の衝突、取り込みのマージの衝突）と、取り込んだあとのテストが落ちたときに、監督はユーザーに上げる前に、そのビルドの子を「統合の回」で起動する。子はスタック元を自分のブランチに取り込み、衝突とテストの失敗を解いて、ローカル検証・合意との突き合わせ・コードレビューを経て PR を更新する。監督は `check-pr` からやり直して取り込む。統合の回は1ビルドにつき1回までで、そのあともう一度衝突・失敗したとき、子が合意を変えないと解けないと報告したときはユーザーに上げる（[#163](https://github.com/tak-solder/hikyaku/issues/163)）
   - builder に回の種類 `integrate` を足した（`step restart build-NN <cycle> --round integrate`）。この回では integrate（スタック元の取り込みと衝突の解消。`skills/builder/steps/integrate.md`）→ verify → agreement-review → review → pr → publish だけが返り、plan・test-spec・G7・G8・実装・handoff・振り返りは回さない。合意（issue.md・plan.md・test-spec.md）を変えないと解けないなら、行き詰まりとして報告する
   - `conductor launch builder <cycle> <build> --integrate` を足した。統合の回を始める固定文（子が `step restart --round integrate` を記録してから `step next` で進める）で子を起動する。`--message`・`--from`・`--notice`・`--escalate` とは並べられない
@@ -21,6 +34,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
+- cycles.md の「依存」列に値のある進行中のサイクルは、依存先が closed でなく、その全ビルドの完了の記録がこのツリーに入っていなければ、ビルドに着手できなくなる。依存先が中止（abandoned）されたときも待つ。これまでどおり進めたいなら `hikyaku cycle depends <cycle> --remove <依存先>` で外す
+- 3.2 以前の版は依存を見ないので、チームの一部が古い版のままだと、その人の `next`・`start` は依存先を待たずに着手させる
+- スパイクのサイクル（`spike.md`）を 3.2 以前の版で進めると、普通のサイクルとして扱われる（builder は `spike record` を呼ばずに実験のコードを PR にし、依存するサイクルの設計も待たない）。スパイクを使うなら、そのサイクルに関わるメンバーを 3.3 に上げる
 - 統合の回に対応は要らない。conductor が取り込みで衝突したときにだけ始まる
 - 統合の回の途中のビルドを 3.2 以前の版で開くと、回の種類を知らないので手順を最初から数え直し、「その後のステップの成果物が先にある」として止まる（記録は壊れない）。3.3 で開き直せば統合の回から続く
 

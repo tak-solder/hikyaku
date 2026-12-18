@@ -21,6 +21,11 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" rules candidates
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" rules check
 ```
 
+- [ ] `args.spike` が true（スパイクのサイクル）なら、`cycles/{cycle}/build-{NN}/results.md` に結果の要約を書く。
+  実験のコードはマージしないので、依存するサイクルの設計が読む結果はここにしか残らない
+  - issue.md の受け入れ基準（確かめる問い）ごとに、比べた方式・条件・数字・結論を書く。実験のブランチ
+    （`<このビルドのブランチ>-experiment`）の名前を添える
+  - 実データ由来の生の結果（行・個人情報・取引先の名前など）は写さない。集計した数字と結論だけにする
 - [ ] `cycles/{cycle}/build-{NN}/handoff.md` を作成する
   - テンプレートは `${CLAUDE_PLUGIN_ROOT}/skills/builder/references/templates.md`（[templates.md](../references/templates.md)）を参照
   - 後続ビルドが前提にすること: PR の diff を読んでも分からないことだけ

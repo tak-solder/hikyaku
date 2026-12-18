@@ -78,6 +78,8 @@ export interface SlotInput {
   answered: string[];
   /** 差し戻し中（走っているビルドの worktree に return.md がある） */
   returned: string | undefined;
+  /** 依存しているサイクルを待つ理由（#161。依存先の成果が conductor ブランチに無い）。無ければ undefined */
+  cycleWait?: string | undefined;
   /** 事後同意が有効か。有効なら最後のビルドが同意ゲートを持つので、最後になりうるビルドを並べない */
   deferredConsent: boolean;
 }
@@ -126,6 +128,10 @@ export function planSlots(input: SlotInput): SlotPlan {
     }
     if (input.returned !== undefined) {
       held.push({ id, reason: `${input.returned} が architect に差し戻されています。再設計が終わるまで新しく起動しません` });
+      continue;
+    }
+    if (input.cycleWait !== undefined) {
+      held.push({ id, reason: `依存しているサイクルを待っています（${input.cycleWait}）` });
       continue;
     }
     if (launch.length >= free) {
