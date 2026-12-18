@@ -300,6 +300,9 @@ async function isUnmergedConductor(
 
 async function isCutFromConductor(repoRoot: string, conductor: KnownBranch, baseRefs: string[]): Promise<boolean> {
   if (await isAncestor(repoRoot, conductor.ref, "HEAD")) return true;
+  // HEAD が conductor の祖先なら、HEAD は conductor の上に積んだのではなく、conductor が HEAD の上に積んでいる
+  // （conductor を切った元の、未マージの plan のブランチなど）。分岐点が HEAD そのものになるので、下の判定より先に外す
+  if (await isAncestor(repoRoot, "HEAD", conductor.ref)) return false;
   const fork = await mergeBaseOf(repoRoot, conductor.ref);
   if (fork === undefined) return false;
   for (const baseRef of baseRefs) {

@@ -96,6 +96,18 @@ export function findCycleByKey(records: CycleRecord[], key: string): CycleRecord
   );
 }
 
+/**
+ * 依存列の値（ID・ディレクトリ名・slug）が指すサイクル。3.2 までは依存列が表示だけだったので、手で ID 以外を
+ * 書いたものもある。解決できない・曖昧なら undefined
+ */
+export function dependencyTarget(records: CycleRecord[], value: string): CycleRecord | undefined {
+  try {
+    return findCycleByKey(records, value);
+  } catch {
+    return undefined;
+  }
+}
+
 const EMPTY_CELLS = new Set(["", "—", "-"]);
 
 function cellText(value: string | undefined): string {

@@ -15,7 +15,7 @@
  */
 
 import type { ResolvedConfig } from "./config.mts";
-import { cycleDir, cycleDirName, loadCycles, type CycleRecord } from "./cycles.mts";
+import { cycleDir, cycleDirName, dependencyTarget, loadCycles, type CycleRecord } from "./cycles.mts";
 import { defaultBranch, readFileAtDefaultBranch, readFileAtRef, type FileAtRef } from "./git.mts";
 import { repoRelative } from "./paths.mts";
 import { buildDirName, isComplete, tasklistPath } from "./tasklist.mts";
@@ -56,7 +56,7 @@ export async function cycleDependencyStates(
 
   const states: CycleDependencyState[] = [];
   for (const id of record.dependsOn) {
-    const target = records.find((candidate) => candidate.id === id);
+    const target = dependencyTarget(records, id);
     if (target === undefined) {
       states.push({ id, name: undefined, satisfied: false, spike: false, reason: `依存先のサイクル ${id} が cycles.md にありません` });
       continue;
