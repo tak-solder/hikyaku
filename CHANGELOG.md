@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 
 - **並列のビルドの `pr base` が、相手のビルドを先に conductor ブランチへ取り込んだあと、conductor ブランチを返さなかった**: conductor ブランチを「先端が HEAD の祖先」で見分けていたため、先端が進むと外れ、取り込み済みの architect のブランチ（消し損ねて残っていれば）か、デフォルトブランチを返していた。統合の回の子が、差分の基準とマージ先を取り違える。HEAD と conductor ブランチの分岐点がデフォルトブランチに無ければ、conductor ブランチから切ったとみなす。あわせて、conductor ブランチに取り込み済みのブランチはスタック元に選ばず、取り込んでいないブランチの上に積んだときだけそちらを選ぶようにした
+- **conductor の子が監督に委ねた risk の事項が、誰も決めないまま close を通っていた**: close で決める事項（G10 の `userItems`・`cycle close` の安全網）は who=user だけで、子が `--who supervisor` で記録した事項は数えていなかった。close まで決定の無い who=supervisor の事項も、ユーザーが決める事項として扱う。あわせて、`ledger open --type risk` は `--who user` だけを受け付ける（受け入れたリスクはユーザーが持つ）
 - **settings の ask / deny の検査が、子が auto の判定で実行する git の操作を見ていなかった**: conductor の子は `git add`・`git commit`・`git push`・`git fetch`・`git merge` などを許可の規則なしで auto の安全判定にかけて実行するが、settings の `ask` と `deny` はその判定より優先する。たとえばユーザーの settings の `ask` に `Bash(git push:*)` があると、子は尋ねられずに拒否されて push できずに止まるのに、`hikyaku doctor` と `conductor asks` は警告していなかった。これらの操作も `ask` と `deny` の両方と比べ、`permissionConflicts` の各件に `via`（`allow` / `auto`）を足した
 - **`spike record` を、記録のあとに実験のコードを足して実行し直すと、ローカルの実験のブランチを上書きしてから push で失敗していた**: ビルドのブランチが origin の `<ブランチ>-experiment` の続きでなければ、どちらのブランチも書き換える前に止まり、追加の実験は実験のブランチで行うよう案内する
 - **`conductor check-pr` が、衝突だけの PR に「CI のチェックがまだ登録されていません」も並べていた**: `--wait` の待ち始めの猶予のあいだに衝突で返ると、猶予の印が不合格の理由に混ざり、「衝突だけなら統合の回」の判断を誤らせていた。待たずに返るときは並べない。JSON に `conflicting` と `conflictOnly`（不合格の理由が衝突だけ）を足し、conductor の SKILL.md は統合の回に進む判断に `conflictOnly` を使う。衝突のメッセージから、3.3.0 の統合の回と食い違う「ユーザーに上げてください」を外した
@@ -19,7 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
-- 対応は要らない。settings の `ask` / `deny` に git の操作を入れていると、`hikyaku doctor` と conductor の起動前の確認で新たに警告が出る
+- 進行中のサイクルに、決定の無い who=supervisor の事項があると、close-cycle の G10 が同意になり、`cycle close` が止まる。`hikyaku ledger list <cycle>` で確かめ、ユーザーが決めて記録する
+- settings の `ask` / `deny` に git の操作を入れていると、`hikyaku doctor` と conductor の起動前の確認で新たに警告が出る
 
 ## [3.3.0]
 

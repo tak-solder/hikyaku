@@ -745,13 +745,18 @@ export function cycleConsentItems(ledger: Ledger): LedgerItem[] {
 }
 
 /**
- * サイクルを閉じる前にユーザーが決める、決定の無い事項（who=user）。記録順。
+ * サイクルを閉じる前にユーザーが決める、決定の無い事項（who=user と who=supervisor）。記録順。
  * close は最後のフェーズなので、この時点で「いつ」が来ていない事項は無い（phase・gate・merge@build・close・now）。
  * merge@close だけは close の pr / publish の accepts（consentProblem）が扱うので含めない。
  * close-cycle の G10 の consent（同意で手順に入れる）と cycle close（安全網）が使う（#162）
+ *
+ * 監督に委ねた事項（who=supervisor）も含める。close まで決定が無いまま残ったものは、監督が決める場がもう無いので、
+ * 安全側に倒してユーザーに上げる（決めないまま閉じない）
  */
 export function closingUserItems(ledger: Ledger): LedgerItem[] {
-  return ledger.items.filter((item) => item.latest === undefined && item.open.who === "user" && item.open.when !== "merge@close");
+  return ledger.items.filter(
+    (item) => item.latest === undefined && (item.open.who === "user" || item.open.who === "supervisor") && item.open.when !== "merge@close",
+  );
 }
 
 /**

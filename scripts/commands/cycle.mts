@@ -742,7 +742,7 @@ register({
     "全ビルドが完了していない場合は警告しますが、中止（abandoned）にする場合も",
     "あるため実行は止めません。--status abandoned で中止として記録できます。",
     "",
-    "closed にするときは、ユーザーが決める事項（未決事項の記録の who=user）に決定の無いものがあれば止めます",
+    "closed にするときは、ユーザーが決める事項（未決事項の記録の who=user と、監督に委ねたまま残った who=supervisor）に決定の無いものがあれば止めます",
     "（--dry-run も止めます。いつ が merge@close の事項は close の PR の前に確かめるので数えません）。",
     "close-cycle の G10 で事項ごとにユーザーの決定を hikyaku ledger decide で記録してから実行し直します。",
     "次のサイクルへ持ち越すことも、ユーザーの決定として記録すれば通ります。--status abandoned では止めません。",
