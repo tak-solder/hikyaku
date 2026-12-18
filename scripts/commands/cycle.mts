@@ -18,6 +18,7 @@ import {
   cycleDir,
   cycleDirName,
   cyclesPath,
+  dependencyTarget,
   findCycleByKey,
   loadCycles,
   nextCycleId,
@@ -39,6 +40,8 @@ import { prOfRecord } from "../lib/pr-history.mts";
 import { readProgress } from "../lib/progress.mts";
 import { resolveViews, sectionNote } from "../lib/views.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
+import { dependencyJson, pendingCycleDependencies } from "../lib/cycle-deps.mts";
+import { SPIKE_FILE, spikeMarker } from "../lib/spike.mts";
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
@@ -197,7 +200,7 @@ register({
   name: "cycle new",
   summary: "サイクルを採番してディレクトリを作り、cycles.md に追記する",
   usage:
-    "hikyaku cycle new <slug> --profile <name> [--ticket <ref>] [--depends 001,002]\n" +
+    "hikyaku cycle new <slug> --profile <name> [--ticket <ref>] [--depends 001,002] [--spike]\n" +
     "                           [--base-branch <name>] [--branch-prefix <text>] [--branch-separator <text>]\n" +
     "                           [--pr-title <template>] [--session-title <template>]\n" +
     `                           [--external <${EXTERNAL_TARGETS.join("|")}>] [--external-repo <owner/repo>] [--dry-run]`,
@@ -221,6 +224,10 @@ register({
     "",
     "--depends はサイクルレベルの依存です。ビルドレベルのクロスサイクル依存は",
     "依存グラフが2次元になって破綻するため、扱いません。",
+    "",
+    "--spike はスパイク（マージしない比較の実験）のサイクルにします（サイクルのディレクトリに spike.md を書きます）。",
+    "ビルドの実験のコードはデフォルトブランチに入れず、結果の文書と完了の記録だけを入れます（spike record）。",
+    "スパイクのサイクルに依存するサイクルは、ビルドだけでなく設計（start architect）もその完了を待ちます。",
   ].join("\n"),
   run: ({ args, operands }) => {
     // サイクルディレクトリはこのコマンドが作る。まだサイクル設定は存在しえないので
@@ -292,11 +299,13 @@ register({
     const remaining = config.askAtCreate.filter((key) => !ANSWERED[key](decided));
     const cycleConfig = hasAnyDecision(decided) ? renderCycleConfig(name, decided) : undefined;
     const cycleConfigPath = join(directory, ".hikyaku.config");
+    const spike = flagBoolean(args, "spike");
 
     emit(
       {
         cycle: record,
         directory,
+        spike,
         dryRun,
         activeCycles: active.map((r) => cycleDirName(r)),
         askAtCreate: remaining,
@@ -313,6 +322,7 @@ register({
           `  hikyaku   ${record.hikyaku}`,
           `  チケット  ${record.ticket || "—"}`,
           `  依存      ${dependsOn.length > 0 ? dependsOn.join(", ") : "—"}`,
+          ...(spike ? [`  スパイク  ${relative(config.repoRoot, join(directory, SPIKE_FILE))} を書きます（実験のコードはマージしないサイクル）`] : []),
           `  ディレクトリ  ${relative(config.repoRoot, directory)}`,
           `  ブランチ  ${branchName(naming, "create", name)}`,
         ];
@@ -341,6 +351,7 @@ register({
     mkdirSync(join(directory, "planning"), { recursive: true });
     mkdirSync(join(directory, "design"), { recursive: true });
     if (cycleConfig !== undefined) writeFileSync(cycleConfigPath, cycleConfig, "utf8");
+    if (spike) writeFileSync(join(directory, SPIKE_FILE), spikeMarker(name), "utf8");
     writeFileSync(cyclesPath(config.hikyakuRoot), renderCyclesFile([...records, record]), "utf8");
   },
 });
@@ -518,7 +529,9 @@ register({
       },
       () =>
         rows.length === 0
-          ? "サイクルはまだありません。/hikyaku:create-cycle で作成してください。"
+          ? onlyActive && records.length > 0
+            ? "進行中のサイクルはありません。新しく始めるなら /hikyaku:create-cycle で作成してください。"
+            : "サイクルはまだありません。/hikyaku:create-cycle で作成してください。"
           : table(
               rows.map((row) => [
                 cycleDirName(row.record),
@@ -556,6 +569,9 @@ register({
     "作業ツリーに差し戻しの記録（return.md）があれば、フェーズは building のまま",
     "「差し戻し中」と表示し、差し戻し元を指定した architect を案内します。",
     "記録は差し戻し元のビルドのブランチにしか無いので、他のブランチからは見えません。",
+    "",
+    "依存しているサイクル（cycles.md の依存列）のうち、全ビルドの完了の記録が HEAD に無いものを",
+    "JSON の cycleDependencies に返します（spike が true ならスパイクのサイクルで、設計もその完了を待ちます）。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const root = flagString(args, "root");
@@ -585,6 +601,9 @@ register({
     });
     const builds = views.builds;
     const state = deriveState(directory, record, builds, views.mergedIds);
+
+    // 依存しているサイクル（#161）。スパイクなら設計も待つ（#151）。閉じたサイクルでは読まない
+    const cycleWaits = record.status === "active" ? await pendingCycleDependencies(config, record) : [];
 
     const prefix = branchName(config.branch, "plan", name).replace(/plan$/, "");
     const inProgress = remote.names.filter((branchRef) => branchRef.startsWith(prefix));
@@ -617,6 +636,7 @@ register({
           ids: views.mergedIds === undefined ? null : [...views.mergedIds],
         },
         remoteUnavailable: remote.unavailable,
+        cycleDependencies: cycleWaits.map(dependencyJson),
         ledger: {
           due: ledger.due.map(itemJson),
           open: ledger.open.map(itemJson),
@@ -661,6 +681,11 @@ register({
               `    このツリーでは完了・マージ待ち: ${state.mergePending.map(buildDirName).join(", ")}`,
             );
           }
+        }
+
+        if (cycleWaits.length > 0) {
+          lines.push("", "  依存しているサイクルを待っています:");
+          for (const wait of cycleWaits) lines.push(`    ${wait.spike ? "（スパイク。設計も待つ）" : ""}${wait.reason ?? wait.id}`);
         }
 
         if (ledgerError !== null) {
@@ -718,7 +743,7 @@ register({
     "全ビルドが完了していない場合は警告しますが、中止（abandoned）にする場合も",
     "あるため実行は止めません。--status abandoned で中止として記録できます。",
     "",
-    "closed にするときは、ユーザーが決める事項（未決事項の記録の who=user）に決定の無いものがあれば止めます",
+    "closed にするときは、ユーザーが決める事項（未決事項の記録の who=user と、監督に委ねたまま残った who=supervisor）に決定の無いものがあれば止めます",
     "（--dry-run も止めます。いつ が merge@close の事項は close の PR の前に確かめるので数えません）。",
     "close-cycle の G10 で事項ごとにユーザーの決定を hikyaku ledger decide で記録してから実行し直します。",
     "次のサイクルへ持ち越すことも、ユーザーの決定として記録すれば通ります。--status abandoned では止めません。",
@@ -796,6 +821,82 @@ register({
     if (fillsPrColumn) writeFileSync(listPath, renderTasklistFile(cycleDirName(record), fillPrColumn(builds)), "utf8");
   },
 });
+
+register({
+  name: "cycle depends",
+  summary: "サイクルの依存（cycles.md の依存列）を足す・外す",
+  usage: "hikyaku cycle depends <id|slug> [--on <cycle,...>] [--remove <cycle,...>] [--dry-run] [--json]",
+  writes: true,
+  details: [
+    "サイクルをまたぐ依存を cycles.md の「依存」列に記録します。依存先は ID・slug・ディレクトリ名で指定できます。",
+    "architect の cycle-scan で、並行するサイクルとの重複に「寄せる（相手のマージを前提に設計する）」と",
+    "答えたときに使います。",
+    "",
+    "依存を足したサイクルのビルドは、依存先の全ビルドの完了の記録がこのツリーの履歴に在るまで待機になります",
+    "（next・start build-NN・conductor slots が理由を添えて返します）。依存先が closed になるのは待ちません。",
+    "ビルド単位のクロスサイクル依存は扱いません。",
+    "",
+    "自分自身・存在しないサイクル・循環になる依存は拒みます。依存先が中止（abandoned）されたときは",
+    "--remove で外すか、設計を見直すかをユーザーが決めます。",
+  ].join("\n"),
+  run: ({ args, operands }) => {
+    const config = loadConfig({ root: flagString(args, "root") });
+    const key = operands[0];
+    if (key === undefined) throw new HikyakuError("サイクルを指定してください");
+    const records = loadCycles(config.hikyakuRoot);
+    const record = findCycle(records, key);
+    const add = (flagList(args, "on") ?? []).map((dep) => findCycle(records, dep).id);
+    const remove = (flagList(args, "remove") ?? []).map((dep) => findCycle(records, dep).id);
+    if (add.length === 0 && remove.length === 0) {
+      throw new HikyakuError("--on か --remove を指定してください", "例: hikyaku cycle depends 002 --on 001");
+    }
+    if (add.includes(record.id)) throw new HikyakuError("自分自身には依存できません");
+    const both = add.filter((id) => remove.includes(id));
+    if (both.length > 0) throw new HikyakuError(`--on と --remove の両方に同じサイクルがあります: ${both.join(", ")}`);
+
+    // 依存列は ID 以外（ディレクトリ名・slug）で書かれていることがある（3.2 までは表示だけだった）。解決した ID で比べる
+    const resolvedId = (value: string): string => dependencyTarget(records, value)?.id ?? value;
+    const dependsOn = [...record.dependsOn.filter((value) => !remove.includes(resolvedId(value)))];
+    for (const id of add) if (!dependsOn.some((value) => resolvedId(value) === id)) dependsOn.push(id);
+    const loop = dependencyLoop(records.map((r) => (r.id === record.id ? { ...r, dependsOn } : r)), record.id);
+    if (loop !== undefined) {
+      throw new HikyakuError(`依存が循環します: ${loop.join(" → ")}`);
+    }
+
+    const updated: CycleRecord = { ...record, dependsOn };
+    const dryRun = flagBoolean(args, "dry-run");
+    const label = (id: string): string => {
+      const target = records.find((r) => r.id === id);
+      return target === undefined ? id : cycleDirName(target);
+    };
+    emit({ cycle: cycleDirName(record), dependsOn, before: record.dependsOn, dryRun }, () => {
+      const lines = [
+        `サイクル ${cycleDirName(record)} の依存: ${record.dependsOn.length === 0 ? "なし" : record.dependsOn.map(label).join(", ")} → ${dependsOn.length === 0 ? "なし" : dependsOn.map(label).join(", ")}`,
+      ];
+      if (dryRun) lines.push("", "(--dry-run のため書き込んでいません)");
+      return lines.join("\n");
+    });
+    if (dryRun) return;
+    writeFileSync(cyclesPath(config.hikyakuRoot), renderCyclesFile(records.map((r) => (r.id === record.id ? updated : r))), "utf8");
+  },
+});
+
+/** start から依存を辿って start に戻る経路（循環）。無ければ undefined */
+function dependencyLoop(records: CycleRecord[], start: string): string[] | undefined {
+  // 依存列の値は ID 以外でも書かれうるので、解決した ID で辿る
+  const byId = new Map(records.map((record) => [record.id, record.dependsOn.map((value) => dependencyTarget(records, value)?.id ?? value)]));
+  const visit = (id: string, path: string[], seen: Set<string>): string[] | undefined => {
+    for (const next of byId.get(id) ?? []) {
+      if (next === start) return [...path, next];
+      if (seen.has(next)) continue;
+      seen.add(next);
+      const found = visit(next, [...path, next], seen);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  return visit(start, [start], new Set());
+}
 
 /** 他コマンドから使う: 進行中サイクルの一覧 */
 export function activeCycles(hikyakuRoot: string): CycleRecord[] {

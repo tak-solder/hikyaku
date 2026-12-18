@@ -11,6 +11,7 @@ import {
   closesMessage,
   supervisorMessage,
   escalateMessage,
+  integrateMessage,
   escalateUnit,
   needsRiskDeclaration,
   CATEGORY_LABELS,
@@ -43,6 +44,7 @@ import { emit, table } from "../lib/output.mts";
 import { writeProtocol } from "../lib/headless.mts";
 import { describeParallelSource, parseWorktreeList, parseWorktreeUnit, worktreePathFor, type WorktreeUnit } from "../lib/parallel.mts";
 import { fromInvocation, pluginRoot } from "../lib/paths.mts";
+import { conflictLine, permissionConflicts, readSettingsRules, settingsFiles } from "../lib/permissions.mts";
 import { register } from "../lib/registry.mts";
 import type { Directive } from "../lib/steps/directive.mts";
 import { asConductorChild, consentGateSlot, consentTargets } from "../lib/steps/consent.mts";
@@ -52,6 +54,7 @@ import { deferredConsent } from "../lib/deferred-consent.mts";
 import { normalizeBuildId } from "../lib/tasklist.mts";
 import type { ResolvedConfig } from "../lib/config.mts";
 import {
+  closingUserItems,
   deferrablePremisesProblem,
   formatRiskDeclaration,
   HARMS,
@@ -105,6 +108,9 @@ register({
     "環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が [conductor] max_parallel より優先します。子は並列数に関わらず、",
     "作業単位ごとの worktree で走らせます（hikyaku conductor slots / worktree）。JSON の worktreeSetup は、",
     "worktree を作った直後に実行する [conductor] worktree_setup（無ければ null）です。",
+    "JSON の permissionConflicts は、Claude Code の settings（ユーザー・プロジェクト・ローカル）の permissions.ask / deny のうち、",
+    "子に許可するツールと重なる規則です（ask は子では尋ねられずに拒否され、deny は allow より優先する）。",
+    "Bash の完全一致・前方一致の規則どうししか比べないので、空でも衝突が無いとは限りません（hikyaku doctor も同じ検査をします）。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const { config, context } = openCycle(args, operands[0]);
@@ -132,7 +138,11 @@ register({
         : `無効（${judged.reason}）`;
     const parallel = { maxParallel: config.conductor.maxParallel, source: config.conductor.maxParallelSource };
     const worktreeSetup = config.conductor.worktreeSetup ?? null;
-    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, models, review, parallel, worktreeSetup, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
+    // settings の ask / deny との重なり（#49）。ダイジェストには入れない（settings は委任の範囲ではない）
+    const settings = readSettingsRules(settingsFiles(config.repoRoot));
+    const conflicts = permissionConflicts(allowedTools, config.conductor.allowedTools, settings.rules);
+    const permissionLines = [...settings.problems, ...conflicts.map(conflictLine)];
+    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, permissionConflicts: conflicts, permissionProblems: settings.problems, models, review, parallel, worktreeSetup, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
       // profile で出ない問いでも、回によって同意になるゲートは条件を添える（その回は出てユーザーに上がる）
       const ids = (filter: (ask: ResolvedAsk) => boolean): string =>
         asks
@@ -151,6 +161,7 @@ register({
         `問いの扱い: ${QUEUEING}`,
         `事後同意: ${deferredLine}`,
         `子に許可するツール: ${allowedTools.join(" ")}`,
+        ...(permissionLines.length === 0 ? [] : ["settings の ask / deny と重なる許可:", ...permissionLines.map((line) => `  ! ${line}`)]),
         `子のモデル: ${CONDUCTOR_PHASES.map((phase) => `${phase}=${models[phase] ?? "既定"}`).join(" / ")}`,
         `ビルドの並列数: ${parallel.maxParallel}（${describeParallelSource(config)}）`,
         `子の作業場所: 作業単位ごとの worktree（.claude/worktrees/）。作った直後の準備: ${worktreeSetup ?? "なし"}`,
@@ -180,7 +191,7 @@ register({
     "hikyaku conductor launch <architect|builder|close-cycle> [<cycle>] [<build>|add] --expect-digest <digest> " +
     "[--resume <session-id>] [--message <file> (--from user --closes <ID,...> [--ask <id>] | " +
     "--from supervisor --ask <id> [--choice <値>] [--harm 高|中 --premises <ref,...> | --no-risk] | --notice)] " +
-    "[--escalate --ask <id>] [--out <file>] [--root <path>] [--json]",
+    "[--escalate --ask <id>] [--integrate] [--out <file>] [--root <path>] [--json]",
   details: [
     "実行すべきコマンド行と session-id を返します。起動は呼び出し元（監督）が行います。",
     "起動を監督の Bash に置くのは、許可ルール（Bash(claude -p:*)）でユーザーが制御できる",
@@ -210,6 +221,10 @@ register({
     "                     （子の ledger decide が risk の事項を書き、最後のビルドの同意ゲートでユーザーが決める）。",
     "                     それ以外は拒みます。拒まれたら --escalate でユーザーに上げます",
     "  --notice           答えではない知らせ（中断からの再開、書き直しの依頼、ブランチを取り込んだ知らせ）",
+    "",
+    "--integrate は builder だけに使います。完了したビルドの PR を conductor ブランチへ取り込もうとして衝突したとき・",
+    "取り込んだあとのテストが落ちたときに、そのビルドの子を統合の回（step restart --round integrate）で起動する",
+    "固定文を渡します。--message・--from・--notice・--escalate とは一緒に指定できません。",
     "",
     "--from を添えたときは、子の --settings の env に答えの環境変数（HIKYAKU_ANSWER_FROM・_ITEMS・_ASK・_CHOICE・",
     "_RISK・_TOKEN・_DEFER）を入れます。子の中の ledger decide / object は、この値で書ける決定を縛られ、監督の答えの",
@@ -277,6 +292,7 @@ register({
     const from = fromRaw as "user" | "supervisor" | undefined;
     const notice = flagBoolean(args, "notice");
     const escalate = flagBoolean(args, "escalate");
+    const integrate = flagBoolean(args, "integrate");
     const ask = flagString(args, "ask");
     const unit = escalateUnit(phase, phase === "builder" && operands[2] !== undefined ? normalizeBuildId(operands[2]) : undefined);
 
@@ -294,7 +310,14 @@ register({
     if (from !== undefined && notice) {
       throw new HikyakuError("--from と --notice は一緒に指定できません", "答えを渡す再開は --from、答えではない知らせ（中断からの再開・書き直しの依頼）は --notice です。");
     }
-    if (escalate) {
+    if (integrate) {
+      if (phase !== "builder" || operands[2] === undefined) {
+        throw new HikyakuError("--integrate は builder のビルドにだけ使えます", "例: hikyaku conductor launch builder 001 build-02 --integrate --expect-digest <digest>");
+      }
+      if (messageFile !== undefined || from !== undefined || notice || escalate) {
+        throw new HikyakuError("--integrate は --message・--from・--notice・--escalate と一緒に指定できません", "--integrate は、統合の回を始める固定文だけで子を起動します。");
+      }
+    } else if (escalate) {
       if (messageFile !== undefined || from !== undefined || notice) {
         throw new HikyakuError("--escalate は --message・--from・--notice と一緒に指定できません", "--escalate は、ユーザーに上げる問いを記録させる固定文だけで子を再開します。");
       }
@@ -342,7 +365,9 @@ register({
     // 子に渡す答えの環境変数。子の中の ledger decide / object は、この値で書ける決定を縛られる（US-19.7）
     const answerEnv: [string, string][] = [];
     let answerToken: string | null = null;
-    if (escalate) {
+    if (integrate) {
+      message = integrateMessage(unit, context.name);
+    } else if (escalate) {
       message = escalateMessage(unit, context.name, ask as string);
     } else if (from === "user") {
       const closes = flagList(args, "closes") ?? [];
@@ -360,6 +385,10 @@ register({
       );
       const waiting: string[] = [];
       const consenting: typeof ledger.items = [];
+      // close の G10 で、ユーザーが決める未決の事項（closingUserItems。ほかの作業単位で記録した事項も含む）。G10 の
+      // 答えに入っているので、close の子がその答えで ledger decide --by user を記録できるようにする（#162）
+      const closingIds = new Set(unit === "close" ? closingUserItems(ledger).map((item) => item.open.id) : []);
+      const deciding: typeof ledger.items = [];
       const unclosable = closes.filter((id) => {
         const item = ledger.items.find((entry) => entry.open.id === id);
         if (item === undefined) return true;
@@ -373,15 +402,19 @@ register({
           consenting.push(item);
           return false;
         }
+        if (closingIds.has(id)) {
+          deciding.push(item);
+          return false;
+        }
         return true;
       });
       if (unclosable.length > 0) {
         throw new HikyakuError(
-          `--closes に、${unit} でユーザーの答えを待つ未決の事項でも、${unit} の同意ゲートの項目でもない ID があります: ${unclosable.join(", ")}`,
+          `--closes に、${unit} でユーザーの答えを待つ未決の事項でも、${unit} の同意ゲートの項目${unit === "close" ? "でも、close でユーザーが決める未決の事項" : ""}でもない ID があります: ${unclosable.join(", ")}`,
           "作業ツリーの記録に、その ID の question（who=user・when=now）が決定なしであるか、同意ゲートの項目（hikyaku ledger consent-list）であることを確かめてください（待ちのビルドのブランチへ conductor ブランチを取り込んでから再開します）。",
         );
       }
-      message = closesMessage(unit, context.name, waiting, message as string, consenting);
+      message = closesMessage(unit, context.name, waiting, message as string, consenting, deciding);
       answerEnv.push([ANSWER_ENV.from, "user"], [ANSWER_ENV.items, closes.join(",")]);
       if (ask !== undefined) answerEnv.push([ANSWER_ENV.ask, ask]);
     } else if (from === "supervisor") {

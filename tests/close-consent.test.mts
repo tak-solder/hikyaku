@@ -357,3 +357,23 @@ test("cycle close: ユーザーが決める事項に決定が無ければ止め�
   succeeds(directory, "ledger", "decide", "close", id, "001", "--decision", "decided", "--by", "user", "--input", "問題ないと確かめた");
   succeeds(directory, "cycle", "close", "001", "--summary", "テスト");
 });
+
+test("cycle close: 監督に委ねたまま決定の無い事項も、ユーザーが決めるまで止める（決める場が close にはもう無いため）", (t) => {
+  const directory = closeWorkspace(t, "express");
+  const id = openItem(directory, "build-01", "supervisor", "close", "監督に委ねた懸念");
+  const refused = cli(directory, "cycle", "close", "001", "--summary", "テスト", "--dry-run");
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, new RegExp(id));
+  succeeds(directory, "ledger", "decide", "close", id, "001", "--decision", "decided", "--by", "user", "--input", "次のサイクルへ持ち越す");
+  succeeds(directory, "cycle", "close", "001", "--summary", "テスト", "--dry-run");
+});
+
+test("ledger open: risk の事項は who=user だけ（受け入れたリスクはユーザーが決める）", (t) => {
+  const directory = closeWorkspace(t, "express");
+  for (const who of ["supervisor", "ai:build-01"]) {
+    const refused = cli(directory, "ledger", "open", "build-01", "001", "--type", "risk", "--who", who, "--when", "close", "--summary", "x");
+    assert.equal(refused.status, 1, who);
+    assert.match(refused.stderr, /risk の事項の決める人は user だけ/);
+  }
+  succeeds(directory, "ledger", "open", "build-01", "001", "--type", "risk", "--who", "user", "--when", "close", "--summary", "x");
+});

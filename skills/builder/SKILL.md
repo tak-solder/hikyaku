@@ -125,7 +125,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context build-{NN} {cycle}
 
 ここから先の手順（plan → レビュー → G8 → 実装 → 検証 → 合意との突き合わせ → コードレビュー → handoff → 振り返り → PR → 公開）は、
 `step next` が設定と進捗から1手ずつ返す。**手順を自分で組み立てない。** どのレビューが有効か、
-どのゲートがあるかは step が決める。
+どのゲートがあるかは step が決める。統合の回（`step restart --round integrate`。完了したビルドの PR をスタック元へ取り込めなかったとき）では、
+取り込みと衝突の解消 → 検証 → 合意との突き合わせ → コードレビュー → PR → 公開だけが返る。
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next build-{NN} {cycle}

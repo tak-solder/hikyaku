@@ -458,6 +458,64 @@ test("CLI: フェーズの PR は conductor ブランチへ、conductor ブラ�
   assert.equal(base("build-01"), "hikyaku/001-test/conductor");
 });
 
+test("CLI: 並列のビルドは、相手のビルドを先に conductor ブランチへ取り込んだあとも conductor ブランチへ向く（取り込み済みの architect の残りを選ばない）", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbase_branch = "main"\n');
+  git(directory, "add", "-A");
+  git(directory, "commit", "-q", "-m", "init");
+  const base = (phase: string) => JSON.parse(succeeds(directory, "pr", "base", phase, "001", "--no-fetch", "--json")).base;
+
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/conductor");
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/architect");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "architect");
+  git(directory, "switch", "-q", "hikyaku/001-test/conductor");
+  git(directory, "merge", "-q", "--no-ff", "-m", "merge architect", "hikyaku/001-test/architect");
+  // architect のブランチを消し損ねた（リモートの削除が拒まれたなど）。残っていても選ばない
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/build-01");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "build-01");
+  git(directory, "switch", "-q", "hikyaku/001-test/conductor");
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/build-02");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "build-02");
+  assert.equal(base("build-02"), "hikyaku/001-test/conductor");
+
+  // build-01 を先に取り込む（conductor の先端が進み、build-02 の祖先ではなくなる）
+  git(directory, "switch", "-q", "hikyaku/001-test/conductor");
+  git(directory, "merge", "-q", "--no-ff", "-m", "merge build-01", "hikyaku/001-test/build-01");
+  git(directory, "branch", "-q", "-D", "hikyaku/001-test/build-01");
+  git(directory, "switch", "-q", "hikyaku/001-test/build-02");
+  assert.equal(base("build-02"), "hikyaku/001-test/conductor");
+
+  // architect のブランチが残っていなくても、デフォルトブランチへ向けない
+  git(directory, "branch", "-q", "-D", "hikyaku/001-test/architect");
+  assert.equal(base("build-02"), "hikyaku/001-test/conductor");
+
+  // conductor に取り込んでいない build-02 の上に積んだ build-03 は build-02 へ向く
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/build-03");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "build-03");
+  assert.equal(base("build-03"), "hikyaku/001-test/build-02");
+});
+
+test("CLI: conductor ブランチを切った元の plan のブランチは、conductor が先へ進んでも conductor ブランチへ向けない", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbase_branch = "main"\n');
+  git(directory, "add", "-A");
+  git(directory, "commit", "-q", "-m", "init");
+  const base = (phase: string) => JSON.parse(succeeds(directory, "pr", "base", phase, "001", "--no-fetch", "--json")).base;
+
+  // plan の PR が未マージのまま、plan のブランチから conductor ブランチを切り、architect を取り込んで先へ進める
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/plan");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "plan");
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/conductor");
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/architect");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "architect");
+  git(directory, "switch", "-q", "hikyaku/001-test/conductor");
+  git(directory, "merge", "-q", "--no-ff", "-m", "merge architect", "hikyaku/001-test/architect");
+  git(directory, "branch", "-q", "-d", "hikyaku/001-test/architect");
+
+  git(directory, "switch", "-q", "hikyaku/001-test/plan");
+  assert.equal(base("plan"), "main", "plan は conductor の上に積んでいない（conductor が plan の上に積んでいる）");
+});
+
 test("CLI: デフォルトブランチから切ったばかりの conductor ブランチも、取り込み済みとみなさない", (t) => {
   const directory = workspace(t, true);
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbase_branch = "main"\n');
@@ -649,6 +707,12 @@ test("conductor: conductor ブランチと衝突している PR は取り込ま�
   assert.equal(conflicting.ok, false);
   assert.equal(conflicting.waiting, false, "衝突は待っても解消しない");
   assert.match(conflicting.problems.join("\n"), /衝突しています/);
+  assert.equal(conflicting.conflictOnly, true);
+  // 待ち始めの猶予のあいだでも、衝突で待たずに返るなら「CI の未登録」を理由に並べない（統合の回に進む判断を誤らせる）
+  const early = judgePr(prView({ mergeable: "CONFLICTING", statusCheckRollup: [] }), CONDUCTOR, { requireApproval: false, awaitChecks: true });
+  assert.deepEqual(early.problems.length, 1);
+  assert.equal(early.conflictOnly, true);
+  assert.equal(judgePr(prView({ mergeable: "CONFLICTING", isDraft: true }), CONDUCTOR).conflictOnly, false, "ほかの理由もあれば統合の回に進めない");
   const unknown = judgePr(prView({ mergeable: "UNKNOWN" }), CONDUCTOR);
   assert.equal(unknown.ok, false);
   assert.equal(unknown.waiting, true);

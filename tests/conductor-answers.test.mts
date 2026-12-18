@@ -677,3 +677,23 @@ test("parseFinalText: 子のセッションの記録で裏取りできた handov
   assert.equal(parseFinalText(HANDOVER_TEXT, { sessionId: "s2", isHandover: (session) => session === "s1" }).outcome, "violation");
   assert.equal(parseFinalText(HANDOVER_TEXT).outcome, "violation", "オプションが無ければ信じない");
 });
+
+test("CLI: conductor launch --integrate は統合の回を始める固定文で builder を起動し、ほかの答え方とは並べない（#163）", (t) => {
+  const directory = built(t);
+  const output = launched(directory, "--integrate");
+  const prompt = output.argv[2] ?? "";
+  assert.match(prompt, /^\/hikyaku:builder 001-test 1/);
+  assert.match(prompt, /step restart build-01 001-test --round integrate --reason/);
+  assert.match(prompt, /合意（issue\.md・plan\.md・test-spec\.md）を変えないと解けないなら/);
+  assert.equal(output.resumed, false);
+  assert.equal(output.answerToken, null);
+
+  for (const extra of [["--notice", "--message", "answer.txt"], ["--escalate", "--ask", "G8", "--resume", "s-1"], ["--from", "user", "--closes", "X", "--message", "answer.txt"]]) {
+    const refused = launch(directory, "--integrate", ...extra);
+    assert.equal(refused.status, 1, extra.join(" "));
+    assert.match(refused.stderr, /--integrate は --message・--from・--notice・--escalate と一緒に指定できません/, extra.join(" "));
+  }
+  const architect = cliLaunch(directory, "conductor", "launch", "architect", "001", "--integrate", "--expect-digest", digest(directory));
+  assert.equal(architect.status, 1);
+  assert.match(architect.stderr, /builder のビルドにだけ使えます/);
+});

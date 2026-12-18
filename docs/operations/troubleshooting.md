@@ -9,7 +9,7 @@ hikyaku validate
 
 （`hikyaku` はシェル関数です。未定義なら [実行方法](../reference/cli.md#実行方法) を先に済ませてください）
 
-`doctor` は実行環境（Node のバージョン、設定ファイル、HIKYAKU_ROOT、origin への到達性）を、`validate` はファイルの整合性（ドキュメントガイドのパス、サイクル依存、tasklist の依存グラフ、issue.md の存在）を見ます。どちらも問題があれば終了コード 2 で終わります。
+`doctor` は実行環境（Node のバージョン、設定ファイル、HIKYAKU_ROOT、Claude Code の settings の `ask` / `deny` と conductor の子に許可するツールの重なり、origin への到達性）を、`validate` はファイルの整合性（ドキュメントガイドのパス、サイクル依存、tasklist の依存グラフ、issue.md の存在）を見ます。どちらも問題があれば終了コード 2 で終わります。
 
 終了コードは `0` 成功 / `1` エラー / `2` 検証失敗です。`1` と `2` を分けているのは「実行できなかった」と「実行したが問題が見つかった」を区別するためです。
 

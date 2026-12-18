@@ -39,6 +39,16 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" tasklist done {cycle} --id {bui
 まとめて埋める）。
 
 - [ ] progress.jsonl と tasklist.md をコミットし、ここまでのコミットと一緒に push する。ビルドの終盤の push はこの1回にする
+  - `args.spike` が true（スパイクのサイクル）なら、push の前に実験のコードを外す。実験のコードは
+    `<ビルドのブランチ>-experiment` に残り、ビルドのブランチは結果の文書と完了の記録だけのコミットに作り直される。
+    出力の「次:」のとおりに push し（一度 push していれば `--force-with-lease`）、PR の本文の下書きは
+    作り直したあとの差分で書き直す（`pr body` をもう一度実行して貼り直す）
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" spike record build-{NN} {cycle} --dry-run
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" spike record build-{NN} {cycle}
+```
+
 
 **この記録は必ずこのビルドの PR に同梱する。** 先にデフォルトブランチへ入れると、
 未マージのビルドを完了と誤判定する。デフォルトブランチ上に完了の記録が在ること自体が「マージ済み = 完了」を

@@ -20,7 +20,7 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
 
 **あなたの仕事は、子の成果物を読んで判断すること。** 実装はしない。成果物を書き換えない。
 コミットもしない。行う git 操作は、conductor ブランチの用意と、子の PR の conductor ブランチへの
-取り込みだけ（子の worktree は `conductor worktree` が作る・外す）。
+取り込みと、依存しているサイクルの成果（デフォルトブランチ）の取り込みだけ（子の worktree は `conductor worktree` が作る・外す）。
 
 ## 原則
 
@@ -100,6 +100,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context architect {cycle}
     （既定はファイル操作と Hikyaku CLI の実行などだけで、`git`・`gh`・`npm test` / `node --test` は含まない）
   - 許可されていなければ、下の確認に「テストのコマンドは auto モードの安全判定にかかり、止められると builder は
     ローカル検証で blocked になる。判定を通さずに許可するなら `[conductor] allowed_tools` に足してコミットする」と添える
+  - `asks` の `permissionConflicts` があれば、下の確認に1件ずつ添える。settings の `ask` に当たる操作は子では尋ねられずに
+    拒否され、`deny` は allow より優先する。子に使わせるなら settings の規則を外すか、許可しないかをユーザーが決める
   - テストに依存関係のインストール（`node_modules` など gitignore されたもの）が要るのに、`asks` の `worktreeSetup` が
     null なら、下の確認に「子の worktree には依存関係が無い。`[conductor] worktree_setup` にインストールのコマンドを書いて
     コミットする」と添える
@@ -136,7 +138,7 @@ PR を作って止まります。
 
 | 状態 | 次の作業 |
 |---|---|
-| `architecting` | `conductor waiting` に architect の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2（`architect`）→ Step 3 |
+| `architecting` | `cycleDependencies` に `spike` が true のものがあれば、スパイクのサイクルの完了を待つ（設計に着手しない）。`reason` を示してユーザーに上げる。`conductor waiting` に architect の問いがあれば「待っている問いを尋ねる」へ。どちらも無ければ Step 2（`architect`）→ Step 3 |
 | `building` | 「ビルドを起動する」へ |
 | `completed` | `conductor waiting` に `close` の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2（`close`）→ Step 3（`close-cycle`） |
 | `closed` | Step 5 へ |
@@ -153,10 +155,29 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor slots {cycle} --json
   子は `step next` で続きから進む
 - `launch` のビルドごとに Step 2（`build-NN`）→ Step 3 で起動する。起動したら、ほかのビルドの起動に戻る
   （子の完了は待たない）
+- `cycleDependencies` があれば（依存しているサイクルの成果が conductor ブランチに無い。どのビルドも起動されない）、
+  走っている子がいなくなってから「依存しているサイクルの成果を取り込む」へ
 - `idle` が true なら、`waitingItems` があれば「待っている問いを尋ねる」へ。無ければ、`tasklist read {cycle}` で
   全ビルドが完了なら Step 4、それ以外は slots の出力（`held`）を示してユーザーに上げる
 - それ以外は、走っている子の完了の通知を待つ（ポーリングしない）。通知が来た子ごとに Step 3 の解析から処理する。
   処理は1件ずつで、その間に届いた通知はあとで処理する。処理を終えたら、ここへ戻る
+
+#### 依存しているサイクルの成果を取り込む
+
+`slots` の `cycleDependencies` の `onBase` がすべて true なら、依存先の成果はデフォルトブランチ（`baseBranch`）に入っている。
+メインの作業ツリー（conductor ブランチ）で取り込み、テストを再実行してから push する。
+
+```bash
+git fetch origin {baseBranch}
+git merge --no-ff origin/{baseBranch} -m "依存しているサイクル（{name}）の成果を conductor に取り込む"
+git push origin {conductor}
+```
+
+- マージのあと、push の前にテストを `run_in_background` で再実行する。マージが衝突したら `git merge --abort` で
+  やめ、テストが落ちたら push せずに `git reset --hard ORIG_HEAD` で戻し、どちらもユーザーに上げる（解消は成果物の書き換えなので行わない）
+- 取り込んだら「ビルドを起動する」へ戻る
+- `onBase` が false の依存先があれば取り込まない。`reason` を示し、依存先のマージを待つかをユーザーに上げる
+  （中止された依存先は、依存を外すかをユーザーが決める）
 
 #### 待っている問いを尋ねる
 
@@ -197,6 +218,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle
     再開する子の同意ゲートの項目だけ（conductor ブランチを取り込む前に再開すると拒まれる）
   - `deferred-consent` の待ちは、`--closes` に待ちの ID と同意の項目の ID をすべて渡す。回答ファイルには項目ごとの
     ユーザーの決定を、ID を添えて書く（子が項目ごとに `ledger decide --by user` で記録する）
+  - close の G10 の待ちで、子の問いにユーザーが決める未決の事項（G10 の `userItems`）が並んでいれば、`--closes` に待ちの ID と
+    それらの事項の ID をすべて渡す。渡さないと、子は事項の決定を記録できず `cycle close` で止まる
   - 答えを渡し終えたら Step 1 へ
 
 ### Step 2: worktree を用意する
@@ -353,9 +376,11 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor check-pr {PR の番�
   - **未解決のレビュースレッド**（`threads.unresolved`）があれば、取り込まない。指摘の場所・投稿者・URL を
     ユーザーに示して上げる。**監督は指摘に自分で対応せず、子を再開して直させることもしない**。ユーザーが対応するか、
     同意して resolve したら、`check-pr` をやり直す
-  - Draft・承認の不足・CI の失敗・マージ先の食い違い・衝突・待機の上限超過も、取り込まずに `problems` を示して
+  - Draft・承認の不足・CI の失敗・マージ先の食い違い・待機の上限超過も、取り込まずに `problems` を示して
     ユーザーに上げる（`gh pr ready` で Draft を外したり、依頼を取り下げたりしない）。ユーザーが対応したら
     `check-pr` をやり直す
+  - 不合格の理由が **conductor ブランチとの衝突だけ**（`conflictOnly` が true）なら、ユーザーに上げる前に、そのビルドの子に統合させる
+    （下の「統合の回」）
   - **終了コード 1**（`gh` の応答に必須のフィールドが無い、型が違う、取得できないなど、状態を判定できなかった）
     も、取り込まない。判定できなかった PR を、CI なし・依頼なし・Ready として合格させない。エラーの内容を
     ユーザーに示して上げる
@@ -378,10 +403,9 @@ git merge-base --is-ancestor {conductor} {headSha}
   - `merge-base --is-ancestor` が偽（終了コード 1）なら、そのフェーズを切ったあとにほかのビルドを conductor ブランチへ
     取り込んでいる（並列実行）。下のマージのあと、push の前に conductor ブランチでテストを再実行する。並べたビルド同士の
     組み合わせは、どちらの PR の CI も確かめていない。失敗したら push せずにユーザーに上げる
-  - マージが衝突したら、`git merge --abort` で取り込みをやめ、push せずに、衝突したファイルを示してユーザーに上げる。
-    再実行したテストが、どちらかのビルドの途中の形（両方が触る行の完全一致など）を期待して落ちたときも同じ。
-    衝突の解消もテストの期待値の変更も成果物の書き換えなので、監督は行わない（issue.md が「後からマージする側が解消する」と
-    書いていても、並列では後のビルドの子はもう終わっている）
+  - マージが衝突したら、`git merge --abort` で取り込みをやめ、push しない。再実行したテストが落ちたときも、
+    `git reset --hard ORIG_HEAD` で取り込みを戻し、push しない。どちらも、ユーザーに上げる前にそのビルドの子に統合させる
+    （下の「統合の回」）。衝突の解消もテストの期待値の変更も成果物の書き換えなので、監督は行わない
 
 ```bash
 git pull --ff-only
@@ -406,6 +430,22 @@ git ls-remote --heads origin {フェーズのブランチ}
   - close-cycle の PR はデフォルトブランチへ向く。取り込まずに Step 5 へ（close の PR はまだマージされていないので、
     Step 1 のデフォルトブランチの `cycle status` は `completed` のままになり、close を起動し直してしまう）
 - → Step 1 へ（ビルドなら「ビルドを起動する」へ。close なら Step 5 へ）
+
+#### 統合の回
+
+ビルドの PR が conductor ブランチと衝突した（`check-pr` の衝突、取り込みのマージの衝突）、または取り込んだあとの
+テストが落ちたときは、そのビルドの子を統合の回で起動する。子はスタック元を自分のブランチに取り込み、衝突と
+テストの失敗を解いて、検証・合意との突き合わせ・レビューを経て PR を更新する。**1ビルドにつき1回まで。** 統合の回の
+あとでもう一度衝突・失敗したら、取り込まずにユーザーに上げる（衝突したファイルか、落ちたテストを示す）。
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch builder {cycle} build-NN --cwd {path} \
+  --integrate --expect-digest {digest} --json
+```
+
+- worktree（`{path}`）は取り込みのあとに外すので、まだ残っている。外していたら Step 2 で作り直す
+- 新しい session で起動する（`--resume` は付けない）。結果は Step 3 の解析から処理し、done なら `check-pr` から
+  やり直す。子が合意を変えないと解けないと報告したら（blocked）、ユーザーに上げる
 
 #### blocked
 
@@ -549,7 +589,7 @@ Step 0 で控えたリポジトリの指示が人に選ばせると定めてい�
 | `branch` | Step 2 で用意したブランチなら「Hikyaku の規則に従う」。食い違いの理由が分からなければユーザーに上げる |
 | `build-select` | Step 1 で選んだビルドを答える |
 | `handover` | 子は問わずに、非対話規約の「セッションを切り替える」に従って終える。問いが上がったら「切り替える」と答える |
-| `overlap` | このサイクルの design-delta で分担を決められるなら答える。**他のサイクルの設計を変える必要があればユーザーに上げる** |
+| `overlap` | このサイクルの design-delta で分担を決められるなら答える。相手のサイクルに寄せる（相手のマージを前提に設計する）のは、このサイクルを待たせる側なので答えてよい（子が `cycle depends` で依存を記録する）。**他のサイクルの設計を変える必要があればユーザーに上げる** |
 | `G3` | 推奨案が user-stories と `constraints` に反していなければ推奨案を選ぶ（`--choice recommended`）。反していれば差し戻す（`rejected`）。推奨以外の案（`other`）は選べない。同意の回は `handler` が `user` になり、答えない |
 | `G2` / `G4` / `G7` | 成果物を読み、承認観点（スキルが示すもの）に沿って承認するか差し戻す（`approved` / `rejected`。G4 の同意の回は答えない） |
 | `retrospective` | 実施する（`run`） |

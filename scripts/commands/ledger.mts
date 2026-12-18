@@ -203,6 +203,13 @@ register({
       builds: opened.cycle.builds,
       opening: opened.phase,
     });
+    // 受け入れたリスクはユーザーが持つ（設計の原則 9・11）。監督や AI に決めさせる risk を作ると、close まで誰も決めずに残る
+    if (type === "risk" && who !== "user") {
+      throw new HikyakuError(
+        `risk の事項の決める人は user だけです: ${who}`,
+        "受け入れたリスクはユーザーが決めます。--who user を指定してください（AI が解釈で決めて進めたことは --type provisional）。",
+      );
+    }
     const premisesRaw = flagString(args, "premises");
     const harm = flagString(args, "harm");
     if (harm !== undefined && !HARMS.includes(harm as Harm)) {

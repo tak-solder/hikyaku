@@ -81,6 +81,7 @@ cycles/{NNN}-{slug}/
 │   └── retrospective.md
 ├── tasklist.md
 ├── return.md                 # architect への差し戻し中のみ（差し戻し元のビルドのブランチだけにある）
+├── spike.md                  # スパイクのサイクルの印（cycle new --spike が書く。消さない）
 ├── patches/{YYYYMM}/{slug}/  # このサイクルに属す patch
 │   ├── progress.jsonl        # patch の手順の進捗
 │   └── handoff.md            # 永続化すること（あるときだけ。close-cycle が昇格させる）
@@ -91,6 +92,7 @@ cycles/{NNN}-{slug}/
     ├── test-spec.md          # テスト対象があるビルドのみ
     ├── agreement.md          # 合意との突き合わせの結果（指摘が0件でも書く）
     ├── handoff.md
+    ├── results.md            # スパイクのサイクルのビルドだけ。結果の要約（依存するサイクルの設計が読む）
     ├── progress.jsonl        # 手順の進捗（hikyaku step report が追記する）
     └── retrospective.md
 ```
@@ -118,7 +120,7 @@ cycles/{NNN}-{slug}/
 | `hikyaku` | 作成時の Hikyaku バージョン。ディレクトリ構造の解釈に使う。以後更新しない |
 | `チケット` | このサイクルの発端になった外部チケット（人が作ったもの） |
 | `外部` | Hikyaku が起票したサイクルの GitHub issue。可視化のためのビューで、判定には使わない |
-| `依存` | 依存するサイクルの ID。依存が満たされた = そのサイクルが `closed` |
+| `依存` | 依存するサイクルの ID。依存が満たされた = 依存先が `closed` か、依存先の全ビルドの完了の記録がいま居るブランチの履歴に在る（[サイクル間の依存](../operations/multi-cycle.md#サイクル間の依存)） |
 | `開始` / `完了` | 日付 |
 | `要約` | 一行要約 |
 

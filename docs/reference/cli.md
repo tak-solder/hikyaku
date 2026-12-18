@@ -105,8 +105,10 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 
 | コマンド | いつ使うか |
 |---|---|
-| `cycle new <slug> --profile <name>` | サイクルを作るとき（通常は `create-cycle` が呼ぶ） |
+| `cycle new <slug> --profile <name>` | サイクルを作るとき（通常は `create-cycle` が呼ぶ）。`--spike` でスパイクのサイクルにする |
 | `cycle use <cycle>` | このチェックアウトの作業サイクルを記録するとき |
+| `spike record <build-NN> [<cycle>]` | スパイクのサイクルのビルドで、完了を記録したあと push の前に、実験のコードを別のブランチに残してビルドのブランチを結果の記録だけにするとき（通常は builder が呼ぶ） |
+| `cycle depends <cycle> --on <依存先>` | 並行するサイクルに寄せると決め、サイクルの依存を記録するとき（通常は architect、スパイクを分けたときは planner も呼ぶ）。依存先は ID・slug・ディレクトリ名で指定できる。`--remove` で外す |
 | `cycle close <cycle>` | サイクルを `closed` にするとき（通常は `close-cycle` が呼ぶ）。ユーザーが決める事項に決定の無いものがあると止まる |
 | `cycle link <cycle> --external <url>` | サイクルの GitHub issue の参照を手で記録するとき |
 
@@ -131,7 +133,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `step report <phase> <step> [<cycle>] --result <結果>` | 1手の結果を記録するとき。記録したあと次の1手を返す |
 | `step status <phase> [<cycle>]` | 手順の一覧と、それぞれが完了・スキップ・未完了・対象外のどれかを見たいとき |
 | `step feedback <phase> [<cycle>] --summary <指摘と直したこと> [--source <URL>,...]` | PR を出したあと（完了の記録である pr の `done` のあと）に、レビューの指摘などで直したことを `progress.jsonl` に記録するとき。手順の現在地は変えない。修正と同じコミットに入れ、修正ごとに1回だけ push する。記録は `step status` に並ぶ |
-| `step restart <phase> [<cycle>] [--round <回の種類>] --reason <理由>` | 同じ作業単位で手順を最初から回し直すとき（architect の再設計・追加設計、token-guide の新しい回、内部スキルの呼び直し） |
+| `step restart <phase> [<cycle>] [--round <回の種類>] --reason <理由>` | 同じ作業単位で手順を最初から回し直すとき（architect の再設計・追加設計、builder の統合の回、token-guide の新しい回、内部スキルの呼び直し） |
 | `step where [<cycle>]` | このチェックアウトで、どの作業単位の手順が途中かを知りたいとき（navigator が呼ぶ） |
 | `step hook stop` | Claude Code の Stop フックとして呼ばれる。手で実行するものではない |
 | `step lint` | ステップの定義と指示ファイルの対応を確かめるとき（プラグイン自身の CI 用） |
@@ -142,7 +144,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 
 build-manager や retrospective のような内部スキルは、`--skill` を付けて呼び出し元のフェーズで進めます。architect から build-manager が呼ばれたら `step next architect --skill build-manager`、builder の振り返りなら `step next build-NN --skill retrospective` で、記録は呼び出し元と同じ `progress.jsonl` に入ります。呼び出し元が最後に報告したあとの記録だけがその呼び出しの分として数えられるので、呼ばれるたびに最初の手順から始まります。呼び出し元が報告しないまま呼び直すとき（builder の PR レビュー対応での振り返りなど）は、`step restart <phase> [<cycle>] --skill <内部スキル> --reason <理由>` で区切ってから始めます。`call` の1手には、呼ばれた側が最初に実行する `step next` のコマンドが添えられます。
 
-同じ作業単位で手順を回し直すときも `step restart` を使います。token-guide は何度も回すので、前の回の記録が残っていると `step next` は `done` を返します。新しい回は `step restart token-guide --reason <理由>` で始めます。前の回の記録はそのまま残り、区切りより後の記録だけが今回の回として数えられます。`--round` は回の種類で、スキルが受け付ける値だけを指定できます。architect では `return` が差し戻しからの再設計、`add` が指摘からの追加設計で、それぞれ返る手順が変わります。`--reason` は自由な理由として記録に残るだけです。
+同じ作業単位で手順を回し直すときも `step restart` を使います。token-guide は何度も回すので、前の回の記録が残っていると `step next` は `done` を返します。新しい回は `step restart token-guide --reason <理由>` で始めます。前の回の記録はそのまま残り、区切りより後の記録だけが今回の回として数えられます。`--round` は回の種類で、スキルが受け付ける値だけを指定できます。architect では `return` が差し戻しからの再設計、`add` が指摘からの追加設計で、それぞれ返る手順が変わります。builder の `integrate` は統合の回で、完了したビルドの PR をスタック元へ取り込めなかったときに、スタック元の取り込みと衝突の解消・検証・合意との突き合わせ・レビュー・PR の更新だけを回します（conductor は `conductor launch builder … --integrate` でこの回を始めさせます）。`--reason` は自由な理由として記録に残るだけです。
 
 `step report` が記録できるのは、現在地のステップと、完了したステップの報告し直しだけです。`step next` が `stop` を返す状態（差し戻し中など）では、前に受け取った報告のコマンドも受け付けません。成果物が要るステップは、成果物が無ければ `done` を受け付けません。`skipped` と `failed` には理由が、ゲートの `rejected` にはユーザーの答えが必須です。builder の `implement` だけは、区切りの推奨に従ってセッションを切り替えるときに `handover`（理由が必須）を報告できます。`implement` は完了にならず、新しいセッションが同じステップから続けます。builder の `plan` の `done` には見積もり直した予測ピーク（`--peak`）が、PR を作ってから完了を記録するステップ（init・create-cycle・patch・token-guide の `pr`）の `done` には PR の URL か番号（`--pr`）が必須です。planner・architect・builder・close-cycle の `pr` は PR を作る前に完了を記録するので、`--pr` を添えません。PR はそのあとの `publish` で作り、その記録はコミットしない `progress.local.jsonl` に入ります。中間レビュー（planner の `review`・architect の `architecture-review`・build-manager の `tasklist-review`・builder の `plan-review` と `test-spec-review`）の `done` には、レビューが返した指摘の件数（`--findings`）と、そのうち反映した件数（`--adopted`）が必須です。採らなかった指摘は記録に残らないので、件数を添えさせないと、レビューが役に立っているかを後から数えられないためです。事後同意（`[consent] deferred`）が有効なサイクルで、architect の設計案の生成（`options`）や `design-delta` の `done` が上限を超えるリスクの受け入れになるときは、退けた安全側の案の利点（`--loses`）が必須で、`step report` がその受け入れを未決事項の記録に積みます（`--dry-run` では積みません）。planner の G1 の承認では、提示した事後同意の値を設定から読んで記録に残します。報告には、その時点のコンテキスト・セッション ID・Hikyaku の版も入ります。
 

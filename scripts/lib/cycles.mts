@@ -96,6 +96,18 @@ export function findCycleByKey(records: CycleRecord[], key: string): CycleRecord
   );
 }
 
+/**
+ * 依存列の値（ID・ディレクトリ名・slug）が指すサイクル。3.2 までは依存列が表示だけだったので、手で ID 以外を
+ * 書いたものもある。解決できない・曖昧なら undefined
+ */
+export function dependencyTarget(records: CycleRecord[], value: string): CycleRecord | undefined {
+  try {
+    return findCycleByKey(records, value);
+  } catch {
+    return undefined;
+  }
+}
+
 const EMPTY_CELLS = new Set(["", "—", "-"]);
 
 function cellText(value: string | undefined): string {
@@ -193,7 +205,7 @@ export function renderCyclesFile(records: CycleRecord[]): string {
     "| `hikyaku` | 作成時の Hikyaku バージョン。ディレクトリ構造の解釈に使う。以後更新しない |",
     "| `チケット` | このサイクルの発端になった外部チケット（人が作ったもの） |",
     "| `外部` | Hikyaku が起票したサイクルの GitHub issue。可視化のためのビューで、判定には使わない |",
-    "| `依存` | 依存するサイクルの ID。依存が満たされた = そのサイクルが `closed` |",
+    "| `依存` | 依存するサイクルの ID。依存が満たされた = 依存先が `closed` か、依存先の全ビルドの完了の記録がこのツリーの履歴に在る |",
     "",
     renderTable(CYCLES_HEADERS, sorted.map(toRow)),
     "",
