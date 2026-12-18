@@ -11,6 +11,7 @@ import {
   closesMessage,
   supervisorMessage,
   escalateMessage,
+  integrateMessage,
   escalateUnit,
   needsRiskDeclaration,
   CATEGORY_LABELS,
@@ -189,7 +190,7 @@ register({
     "hikyaku conductor launch <architect|builder|close-cycle> [<cycle>] [<build>|add] --expect-digest <digest> " +
     "[--resume <session-id>] [--message <file> (--from user --closes <ID,...> [--ask <id>] | " +
     "--from supervisor --ask <id> [--choice <値>] [--harm 高|中 --premises <ref,...> | --no-risk] | --notice)] " +
-    "[--escalate --ask <id>] [--out <file>] [--root <path>] [--json]",
+    "[--escalate --ask <id>] [--integrate] [--out <file>] [--root <path>] [--json]",
   details: [
     "実行すべきコマンド行と session-id を返します。起動は呼び出し元（監督）が行います。",
     "起動を監督の Bash に置くのは、許可ルール（Bash(claude -p:*)）でユーザーが制御できる",
@@ -219,6 +220,10 @@ register({
     "                     （子の ledger decide が risk の事項を書き、最後のビルドの同意ゲートでユーザーが決める）。",
     "                     それ以外は拒みます。拒まれたら --escalate でユーザーに上げます",
     "  --notice           答えではない知らせ（中断からの再開、書き直しの依頼、ブランチを取り込んだ知らせ）",
+    "",
+    "--integrate は builder だけに使います。完了したビルドの PR を conductor ブランチへ取り込もうとして衝突したとき・",
+    "取り込んだあとのテストが落ちたときに、そのビルドの子を統合の回（step restart --round integrate）で起動する",
+    "固定文を渡します。--message・--from・--notice・--escalate とは一緒に指定できません。",
     "",
     "--from を添えたときは、子の --settings の env に答えの環境変数（HIKYAKU_ANSWER_FROM・_ITEMS・_ASK・_CHOICE・",
     "_RISK・_TOKEN・_DEFER）を入れます。子の中の ledger decide / object は、この値で書ける決定を縛られ、監督の答えの",
@@ -286,6 +291,7 @@ register({
     const from = fromRaw as "user" | "supervisor" | undefined;
     const notice = flagBoolean(args, "notice");
     const escalate = flagBoolean(args, "escalate");
+    const integrate = flagBoolean(args, "integrate");
     const ask = flagString(args, "ask");
     const unit = escalateUnit(phase, phase === "builder" && operands[2] !== undefined ? normalizeBuildId(operands[2]) : undefined);
 
@@ -303,7 +309,14 @@ register({
     if (from !== undefined && notice) {
       throw new HikyakuError("--from と --notice は一緒に指定できません", "答えを渡す再開は --from、答えではない知らせ（中断からの再開・書き直しの依頼）は --notice です。");
     }
-    if (escalate) {
+    if (integrate) {
+      if (phase !== "builder" || operands[2] === undefined) {
+        throw new HikyakuError("--integrate は builder のビルドにだけ使えます", "例: hikyaku conductor launch builder 001 build-02 --integrate --expect-digest <digest>");
+      }
+      if (messageFile !== undefined || from !== undefined || notice || escalate) {
+        throw new HikyakuError("--integrate は --message・--from・--notice・--escalate と一緒に指定できません", "--integrate は、統合の回を始める固定文だけで子を起動します。");
+      }
+    } else if (escalate) {
       if (messageFile !== undefined || from !== undefined || notice) {
         throw new HikyakuError("--escalate は --message・--from・--notice と一緒に指定できません", "--escalate は、ユーザーに上げる問いを記録させる固定文だけで子を再開します。");
       }
@@ -351,7 +364,9 @@ register({
     // 子に渡す答えの環境変数。子の中の ledger decide / object は、この値で書ける決定を縛られる（US-19.7）
     const answerEnv: [string, string][] = [];
     let answerToken: string | null = null;
-    if (escalate) {
+    if (integrate) {
+      message = integrateMessage(unit, context.name);
+    } else if (escalate) {
       message = escalateMessage(unit, context.name, ask as string);
     } else if (from === "user") {
       const closes = flagList(args, "closes") ?? [];

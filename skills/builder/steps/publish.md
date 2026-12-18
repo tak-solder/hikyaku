@@ -33,4 +33,11 @@ Ready にするかは CLI が設定と実行元から決める。gh が使えず
 `failed` を報告し、エラーと再実行のコマンドを伝えて止まる。conductor の子で PR を作れなければ（認証が無い・権限が
 無いなど）、非対話規約に従って blocked で代行を頼む（下書きは消さずに残す）。
 
+- [ ] PR が既に開いていた（統合の回などで、作り直していない）なら、本文の事実の節をいまの差分で作り直す。
+  人が書いた部分は残り、GitHub の API で本文を変えるだけなので、コミットも push もしない
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr update-body {phase} {cycle} --pr {PR の URL} --facts
+```
+
 - [ ] `done` を報告する（`--pr` に PR の URL）。記録はコミットしないので、コミットも push もしない

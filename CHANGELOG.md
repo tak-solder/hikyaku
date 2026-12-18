@@ -23,6 +23,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - `hikyaku context architect` は、依存しているスパイクのサイクルの `results.md` を「依存しているスパイクの結果」として返す
   - planner と architect に「スパイクが必要になったとき」の手順を足した。分けるかはユーザーに尋ねる同意の問い（`ask: spike`。conductor でも監督は答えない）
 
+- **conductor の取り込みで衝突したら、後のビルドの子に統合させる**: 並列に走らせたビルドの PR を conductor ブランチへ取り込もうとして衝突したとき（`check-pr` の衝突、取り込みのマージの衝突）と、取り込んだあとのテストが落ちたときに、監督はユーザーに上げる前に、そのビルドの子を「統合の回」で起動する。子はスタック元を自分のブランチに取り込み、衝突とテストの失敗を解いて、ローカル検証・合意との突き合わせ・コードレビューを経て PR を更新する。監督は `check-pr` からやり直して取り込む。統合の回は1ビルドにつき1回までで、そのあともう一度衝突・失敗したとき、子が合意を変えないと解けないと報告したときはユーザーに上げる（[#163](https://github.com/tak-solder/hikyaku/issues/163)）
+  - builder に回の種類 `integrate` を足した（`step restart build-NN <cycle> --round integrate`）。この回では integrate（スタック元の取り込みと衝突の解消。`skills/builder/steps/integrate.md`）→ verify → agreement-review → review → pr → publish だけが返り、plan・test-spec・G7・G8・実装・handoff・振り返りは回さない。合意（issue.md・plan.md・test-spec.md）を変えないと解けないなら、行き詰まりとして報告する
+  - `conductor launch builder <cycle> <build> --integrate` を足した。統合の回を始める固定文（子が `step restart --round integrate` を記録してから `step next` で進める）で子を起動する。`--message`・`--from`・`--notice`・`--escalate` とは並べられない
+  - builder の publish は、PR が既に開いていれば（統合の回など）`pr update-body --facts` で本文の事実の節を作り直す
+
 - **Claude Code の settings の ask / deny と、conductor の子に許可するツールの重なりを警告する**: conductor の子（`claude -p`）は承認の手段を持たないので、settings の `permissions.ask` に当たる操作は尋ねられずに拒否され、`deny` は `--allowedTools` より優先する。`hikyaku doctor` に「settings の ask / deny」の検査を足し、`hikyaku conductor asks` の JSON に `permissionConflicts`（と読めなかった settings の `permissionProblems`）、テキストに重なる許可の行を足した。ユーザー（`CLAUDE_CONFIG_DIR` か `~/.claude`）・プロジェクト・ローカルの settings を読み、`ask` は子に許可する全ツールと、`deny` は `[conductor] allowed_tools` と比べる（既定の Read と deny の `Read(.env)` のような意図した制限は警告しない）。比べるのは `Bash(...)` の完全一致・前方一致（`:*`・末尾の ` *`）の規則どうしとツール名だけの規則で、警告にとどめる（[#49](https://github.com/tak-solder/hikyaku/issues/49)）
   - init の Step 0 と conductor の Step 0（起動前の確認）で、この警告をユーザーに示す。settings の規則を外すかはユーザーが決める
   - 設定のダイジェストには入れない（settings は委任の範囲ではない）
@@ -32,6 +37,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - cycles.md の「依存」列に値のある進行中のサイクルは、依存先が closed でなく、その全ビルドの完了の記録がこのツリーに入っていなければ、ビルドに着手できなくなる。依存先が中止（abandoned）されたときも待つ。これまでどおり進めたいなら `hikyaku cycle depends <cycle> --remove <依存先>` で外す
 - 3.2 以前の版は依存を見ないので、チームの一部が古い版のままだと、その人の `next`・`start` は依存先を待たずに着手させる
 - スパイクのサイクル（`spike.md`）を 3.2 以前の版で進めると、普通のサイクルとして扱われる（builder は `spike record` を呼ばずに実験のコードを PR にし、依存するサイクルの設計も待たない）。スパイクを使うなら、そのサイクルに関わるメンバーを 3.3 に上げる
+- 統合の回に対応は要らない。conductor が取り込みで衝突したときにだけ始まる
+- 統合の回の途中のビルドを 3.2 以前の版で開くと、回の種類を知らないので手順を最初から数え直し、「その後のステップの成果物が先にある」として止まる（記録は壊れない）。3.3 で開き直せば統合の回から続く
 
 ## [3.2.1]
 

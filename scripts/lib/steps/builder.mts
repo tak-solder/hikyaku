@@ -17,7 +17,25 @@ import { buildDirName, normalizeBuildId } from "../tasklist.mts";
 import { acceptedPeakOf, ACCEPTANCE_LABELS } from "../peak-acceptance.mts";
 import { formatK } from "../tokens.mts";
 import { isSpikeCycle } from "../spike.mts";
-import { currentEvents, latestPeak, type SkillSteps, type StepContext } from "./engine.mts";
+import { currentEvents, currentRound, latestPeak, type SkillSteps, type StepContext } from "./engine.mts";
+
+/**
+ * step restart builder --round で指定できる回の種類（#163）。
+ *
+ * integrate は、完了したビルドの PR を conductor ブランチ（スタック元）へ取り込もうとして衝突したとき・取り込み後の
+ * テストが落ちたときに、そのビルド自身に統合させる回。並列に走らせたビルドが同じ箇所を変えると、後に取り込むビルドの
+ * 子はもう終わっていて解く役がいないため、監督が同じビルドの子をこの回で起動し直す。合意（plan.md・test-spec.md・
+ * issue.md）はそのままで、取り込み → 検証 → 合意との突き合わせ → レビュー → 完了の記録 → PR の更新だけを回す。
+ * 期待値を変えるテストの書き換えは、agreement-review の diff facts が事実として並べ、PR に載る（原則3）
+ */
+const ROUNDS = ["integrate"];
+
+function integrating(ctx: StepContext): boolean {
+  return currentRound(BUILDER_STEPS, ctx.events) === "integrate";
+}
+
+/** 統合の回では回さないステップ（合意を作る・実装する・申し送る段） */
+const notIntegrating = (ctx: StepContext): boolean => !integrating(ctx);
 
 /** スパイクのサイクルか（サイクルのディレクトリの spike.md。#151） */
 function isSpike(ctx: StepContext): boolean {
@@ -63,6 +81,7 @@ function designConflictAt(ctx: StepContext): string | undefined {
 export const BUILDER_STEPS: SkillSteps = {
   skill: "builder",
   unit: (phase) => (phase.startsWith("build-") ? buildDirName(normalizeBuildId(phase)) : undefined),
+  rounds: ROUNDS,
   // 差し戻し中のブランチでは builder は進まない（再設計は architect がこのブランチで行う）
   stop: (ctx) => {
     // delegation のきっかけを記録から読めなければ、尋ねるべきゲートを見落とさないように止まる
@@ -98,12 +117,12 @@ export const BUILDER_STEPS: SkillSteps = {
       consent: () => ({ timing: "now", reason: "委任の前提が崩れた出来事（設計と要件の衝突）のあと" }),
       ask: "delegation",
     },
-    { id: "plan", kind: "run", title: "plan.md の作成と予測ピークの見積もり直し", produces: ["plan.md"], peak: "required" },
+    { id: "plan", kind: "run", title: "plan.md の作成と予測ピークの見積もり直し", produces: ["plan.md"], peak: "required", when: notIntegrating },
     {
       id: "plan-review",
       kind: "run",
       title: "doc-reviewer による plan.md のレビュー",
-      when: (ctx) => ctx.config.reviews.plan,
+      when: (ctx) => notIntegrating(ctx) && ctx.config.reviews.plan,
       peak: "optional",
       countsFindings: true,
     },
@@ -112,7 +131,7 @@ export const BUILDER_STEPS: SkillSteps = {
       kind: "call",
       title: "分割の検討（build-manager）",
       call: "build-manager",
-      when: needsSplit,
+      when: (ctx) => notIntegrating(ctx) && needsSplit(ctx),
       // 分割の検討に進むかは、上限を超えたことを伝えてユーザーが決める。見送ったら skipped
       skippable: true,
       reason: splitReason,
@@ -121,6 +140,7 @@ export const BUILDER_STEPS: SkillSteps = {
       id: "G7",
       kind: "gate",
       title: "plan.md 単独の承認",
+      when: notIntegrating,
       enabled: (ctx) => ctx.config.gates.plan,
       consent: false,
       reworks: "plan",
@@ -131,26 +151,30 @@ export const BUILDER_STEPS: SkillSteps = {
       kind: "run",
       title: "test-spec.md の生成（Agent に委任）",
       produces: ["test-spec.md"],
+      when: notIntegrating,
       skippable: true,
     },
     {
       id: "test-spec-review",
       kind: "run",
       title: "doc-reviewer による test-spec.md のレビュー",
-      when: (ctx) => ctx.config.reviews.testSpec && !testSpecSkipped(ctx),
+      when: (ctx) => notIntegrating(ctx) && ctx.config.reviews.testSpec && !testSpecSkipped(ctx),
       countsFindings: true,
     },
     {
       id: "G8",
       kind: "gate",
       title: "plan.md と test-spec.md の承認",
+      when: notIntegrating,
       consent: false,
       reworks: "plan",
       ask: "G8",
       checkpoint: "approval",
     },
     // リトライの上限で止まるときは、failed --reason に行き詰まりの報告を添える（retry-policy.md）
-    { id: "implement", kind: "run", title: "実装とテストコードの生成", checkpoint: "implement", escalates: true, handover: true },
+    { id: "implement", kind: "run", title: "実装とテストコードの生成", checkpoint: "implement", escalates: true, handover: true, when: notIntegrating },
+    // 統合の回だけ。スタック元（conductor ブランチ）を取り込み、衝突とテストの失敗を解く。合意の変更が要れば行き詰まりで上げる
+    { id: "integrate", kind: "run", title: "スタック元の取り込みと衝突の解消（統合の回）", escalates: true, when: integrating },
     { id: "verify", kind: "run", title: "ローカル検証", escalates: true },
     {
       // 全プロファイル必須（when 無し）。builder 自身のスコープとデータ安全の確認はここへ移した（US-2.5）
@@ -167,13 +191,13 @@ export const BUILDER_STEPS: SkillSteps = {
       args: (ctx) => ({ codeReview: ctx.config.reviews.code, securityReview: ctx.config.reviews.security }),
     },
     // スパイクのサイクル（#151）では、結果の要約（results.md）も書く。実験のコードはマージしないので、結果はここにしか残らない
-    { id: "handoff", kind: "run", title: "handoff.md の作成", produces: ["handoff.md"], args: (ctx) => ({ spike: isSpike(ctx) }) },
+    { id: "handoff", kind: "run", title: "handoff.md の作成", produces: ["handoff.md"], when: notIntegrating, args: (ctx) => ({ spike: isSpike(ctx) }) },
     {
       id: "retrospective",
       kind: "call",
       title: "振り返り",
       call: "retrospective",
-      when: (ctx) => ctx.config.reviews.retrospective !== "skip",
+      when: (ctx) => notIntegrating(ctx) && ctx.config.reviews.retrospective !== "skip",
       reason: () => "PR 作成前の振り返り",
     },
     consentStep("builder"),

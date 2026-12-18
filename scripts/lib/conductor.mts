@@ -370,6 +370,21 @@ export function escalateMessage(unit: string, cycle: string, ask: string): strin
 }
 
 /**
+ * 統合の回で起動する固定文（#163）。完了したビルドの PR を conductor ブランチへ取り込もうとして衝突した・取り込んだ
+ * あとのテストが落ちたときに、監督がそのビルドの子を新しく起動して渡す。回の区切りは子が記録する（監督は記録を書かない）
+ */
+export function integrateMessage(unit: string, cycle: string): string {
+  return [
+    "このビルドの PR を conductor ブランチへ取り込もうとしましたが、先に取り込んだほかのビルドと衝突したか、取り込んだあとのテストが落ちました。",
+    "統合の回として、次の順に進めてください。",
+    "",
+    `1. 回の区切りを記録する: hikyaku step restart ${unit} ${cycle} --round integrate --reason "conductor ブランチへの取り込みで衝突・テストの失敗"`,
+    `2. hikyaku step next ${unit} ${cycle} が返す1手から進める（最初は integrate。スタック元を取り込んで衝突とテストの失敗を解く）`,
+    "3. 合意（issue.md・plan.md・test-spec.md）を変えないと解けないなら、解かずに行き詰まりとして報告する",
+  ].join("\n");
+}
+
+/**
  * --closes の事項をユーザーの答えで閉じる固定文。子が ID を知らない新しい起動でも閉じられるよう、回答の先頭に置く。
  * items は答えを待つ事項（decided で閉じる）、consentItems は同意ゲートの項目（事後同意。項目ごとに決定を選ぶ）
  */
