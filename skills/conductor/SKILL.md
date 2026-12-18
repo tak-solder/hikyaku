@@ -20,7 +20,7 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
 
 **あなたの仕事は、子の成果物を読んで判断すること。** 実装はしない。成果物を書き換えない。
 コミットもしない。行う git 操作は、conductor ブランチの用意と、子の PR の conductor ブランチへの
-取り込みだけ（子の worktree は `conductor worktree` が作る・外す）。
+取り込みと、依存しているサイクルの成果（デフォルトブランチ）の取り込みだけ（子の worktree は `conductor worktree` が作る・外す）。
 
 ## 原則
 
@@ -138,7 +138,7 @@ PR を作って止まります。
 
 | 状態 | 次の作業 |
 |---|---|
-| `architecting` | `conductor waiting` に architect の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2（`architect`）→ Step 3 |
+| `architecting` | `cycleDependencies` に `spike` が true のものがあれば、スパイクのサイクルの完了を待つ（設計に着手しない）。`reason` を示してユーザーに上げる。`conductor waiting` に architect の問いがあれば「待っている問いを尋ねる」へ。どちらも無ければ Step 2（`architect`）→ Step 3 |
 | `building` | 「ビルドを起動する」へ |
 | `completed` | `conductor waiting` に `close` の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2（`close`）→ Step 3（`close-cycle`） |
 | `closed` | Step 5 へ |
@@ -155,10 +155,29 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor slots {cycle} --json
   子は `step next` で続きから進む
 - `launch` のビルドごとに Step 2（`build-NN`）→ Step 3 で起動する。起動したら、ほかのビルドの起動に戻る
   （子の完了は待たない）
+- `cycleDependencies` があれば（依存しているサイクルの成果が conductor ブランチに無い。どのビルドも起動されない）、
+  走っている子がいなくなってから「依存しているサイクルの成果を取り込む」へ
 - `idle` が true なら、`waitingItems` があれば「待っている問いを尋ねる」へ。無ければ、`tasklist read {cycle}` で
   全ビルドが完了なら Step 4、それ以外は slots の出力（`held`）を示してユーザーに上げる
 - それ以外は、走っている子の完了の通知を待つ（ポーリングしない）。通知が来た子ごとに Step 3 の解析から処理する。
   処理は1件ずつで、その間に届いた通知はあとで処理する。処理を終えたら、ここへ戻る
+
+#### 依存しているサイクルの成果を取り込む
+
+`slots` の `cycleDependencies` の `onBase` がすべて true なら、依存先の成果はデフォルトブランチ（`baseBranch`）に入っている。
+メインの作業ツリー（conductor ブランチ）で取り込み、テストを再実行してから push する。
+
+```bash
+git fetch origin {baseBranch}
+git merge --no-ff origin/{baseBranch} -m "依存しているサイクル（{name}）の成果を conductor に取り込む"
+git push origin {conductor}
+```
+
+- マージのあと、push の前にテストを `run_in_background` で再実行する。マージが衝突したら `git merge --abort` で
+  やめ、テストが落ちたら push せずに `git reset --hard ORIG_HEAD` で戻し、どちらもユーザーに上げる（解消は成果物の書き換えなので行わない）
+- 取り込んだら「ビルドを起動する」へ戻る
+- `onBase` が false の依存先があれば取り込まない。`reason` を示し、依存先のマージを待つかをユーザーに上げる
+  （中止された依存先は、依存を外すかをユーザーが決める）
 
 #### 待っている問いを尋ねる
 
@@ -551,7 +570,7 @@ Step 0 で控えたリポジトリの指示が人に選ばせると定めてい�
 | `branch` | Step 2 で用意したブランチなら「Hikyaku の規則に従う」。食い違いの理由が分からなければユーザーに上げる |
 | `build-select` | Step 1 で選んだビルドを答える |
 | `handover` | 子は問わずに、非対話規約の「セッションを切り替える」に従って終える。問いが上がったら「切り替える」と答える |
-| `overlap` | このサイクルの design-delta で分担を決められるなら答える。**他のサイクルの設計を変える必要があればユーザーに上げる** |
+| `overlap` | このサイクルの design-delta で分担を決められるなら答える。相手のサイクルに寄せる（相手のマージを前提に設計する）のは、このサイクルを待たせる側なので答えてよい（子が `cycle depends` で依存を記録する）。**他のサイクルの設計を変える必要があればユーザーに上げる** |
 | `G3` | 推奨案が user-stories と `constraints` に反していなければ推奨案を選ぶ（`--choice recommended`）。反していれば差し戻す（`rejected`）。推奨以外の案（`other`）は選べない。同意の回は `handler` が `user` になり、答えない |
 | `G2` / `G4` / `G7` | 成果物を読み、承認観点（スキルが示すもの）に沿って承認するか差し戻す（`approved` / `rejected`。G4 の同意の回は答えない） |
 | `retrospective` | 実施する（`run`） |
