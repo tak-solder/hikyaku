@@ -169,3 +169,16 @@ test("spike record: スパイクでないサイクル・ほかのブランチ・
   assert.equal(elsewhere.status, 1);
   assert.match(elsewhere.stderr, /build-01 のブランチ/);
 });
+
+test("spike record: 記録のあとに実験のコードを足して実行し直すと、origin の実験のブランチを上書きせずに止まる", (t) => {
+  const { directory, remote } = experimented(t);
+  const experimentHead = git(directory, "rev-parse", "HEAD");
+  record(directory);
+  write(directory, "src/experiment/b.ts", "export const b = 2;\n");
+  commit(directory, "追試");
+  const run = cliWith(directory, AUTHOR, "spike", "record", "build-01", "001", "--no-fetch", "--json");
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stderr, /続きではありません/);
+  assert.equal(git(remote, "rev-parse", "refs/heads/hikyaku/001-compare/build-01-experiment"), experimentHead, "origin の実験のコードは残る");
+  assert.equal(git(directory, "rev-parse", "hikyaku/001-compare/build-01-experiment"), experimentHead, "ローカルの実験のブランチも書き換えない");
+});

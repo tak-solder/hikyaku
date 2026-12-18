@@ -528,7 +528,9 @@ register({
       },
       () =>
         rows.length === 0
-          ? "サイクルはまだありません。/hikyaku:create-cycle で作成してください。"
+          ? onlyActive && records.length > 0
+            ? "進行中のサイクルはありません。新しく始めるなら /hikyaku:create-cycle で作成してください。"
+            : "サイクルはまだありません。/hikyaku:create-cycle で作成してください。"
           : table(
               rows.map((row) => [
                 cycleDirName(row.record),

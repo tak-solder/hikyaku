@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.3.1]
+
+### Fixed
+
+- **settings の ask / deny の検査が、子が auto の判定で実行する git の操作を見ていなかった**: conductor の子は `git add`・`git commit`・`git push`・`git fetch`・`git merge` などを許可の規則なしで auto の安全判定にかけて実行するが、settings の `ask` と `deny` はその判定より優先する。たとえばユーザーの settings の `ask` に `Bash(git push:*)` があると、子は尋ねられずに拒否されて push できずに止まるのに、`hikyaku doctor` と `conductor asks` は警告していなかった。これらの操作も `ask` と `deny` の両方と比べ、`permissionConflicts` の各件に `via`（`allow` / `auto`）を足した
+- **`spike record` を、記録のあとに実験のコードを足して実行し直すと、ローカルの実験のブランチを上書きしてから push で失敗していた**: ビルドのブランチが origin の `<ブランチ>-experiment` の続きでなければ、どちらのブランチも書き換える前に止まり、追加の実験は実験のブランチで行うよう案内する
+- `cycle list --active` で、closed のサイクルしか無いときに「サイクルはまだありません」と出ていたのを「進行中のサイクルはありません」に直した
+
+### Migration
+
+- 対応は要らない。settings の `ask` / `deny` に git の操作を入れていると、`hikyaku doctor` と conductor の起動前の確認で新たに警告が出る
+
 ## [3.3.0]
 
 ### Added
