@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- `pr body` は、PR の本文の下書きの置き場（`.tmp/hikyaku-pr-*.md`）を git の除外（`.git/info/exclude`）に足す。下書きは PR を作ると `pr create` が消すが、それまでのあいだに `git add -A` でコミットされ、デフォルトブランチに入ることがあった
 - builder の review の directive に `spike` を載せ、スパイクのサイクルでは「実験のコードが PR に入る」という指摘を採らないようにした（pr の `spike record` が外すため）。スパイクのビルドのコードレビューで、この指摘がノイズになっていた
 
 ### Fixed

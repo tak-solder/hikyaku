@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import type { OpenRecord } from "../scripts/lib/ledger.mts";
 import { FACTS_BEGIN, FACTS_END, replaceFacts } from "../scripts/commands/pr-body.mts";
@@ -20,6 +21,20 @@ test("pr body: 記録が無ければ、中身の無い目印だけを返す", (t
   const result = cli(directory, "pr", "body", "plan", "001", "--json");
   assert.equal(result.status, 0, result.stderr);
   assert.equal((JSON.parse(result.stdout) as { body: string }).body, `${FACTS_BEGIN}\n${FACTS_END}`);
+});
+
+test("pr body: 本文の下書き（.tmp/hikyaku-pr-*.md）を git の除外に足し、下書きが未追跡に現れない", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".tmp/hikyaku-pr-plan.md", "下書き\n");
+  write(directory, ".tmp/other.md", "ほかのファイルは除外しない\n");
+  succeeds(directory, "pr", "body", "plan", "001");
+  succeeds(directory, "pr", "body", "plan", "001");
+  const status = spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: directory, encoding: "utf8" }).stdout;
+  assert.doesNotMatch(status, /hikyaku-pr-plan\.md/);
+  assert.match(status, /\.tmp\/other\.md/);
+  const exclude = spawnSync("git", ["rev-parse", "--git-path", "info/exclude"], { cwd: directory, encoding: "utf8" }).stdout.trim();
+  const lines = spawnSync("cat", [exclude], { cwd: directory, encoding: "utf8" }).stdout.split("\n").filter((line) => line === "/.tmp/hikyaku-pr-*.md");
+  assert.equal(lines.length, 1, "二重に足さない");
 });
 
 test("replaceFacts: 目印の間だけを差し替え、目印が無ければ末尾に足す", () => {
