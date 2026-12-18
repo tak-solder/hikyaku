@@ -50,6 +50,8 @@ worktree_setup = "npm ci"
 allowed_tools = ["Bash(npm test:*)"]
 ```
 
+Claude Code の settings の `permissions.ask` と `permissions.deny` は、`--allowedTools` の許可より優先します。子は承認の手段を持たないので、`ask` に当たる操作は尋ねられずに拒否されます。たとえば `allowed_tools` に `Bash(mise run backend:migrate:*)` を足しても、`.claude/settings.local.json` の `ask` に `Bash(mise run backend:migrate)` があれば、子のマイグレーションは止まります。`hikyaku doctor` と、起動時の確認で使う `hikyaku conductor asks` は、ユーザー・プロジェクト・ローカルの settings の `ask` と子に許可するツール全体、`deny` と `allowed_tools` の重なりを警告します。比べるのは `Bash(...)` の完全一致と前方一致の規則どうしと、ツール名だけの規則なので、ワイルドカードや複合コマンド、Read / Edit のパス規則、管理者ポリシーは見ていません。警告が出なくても衝突が無いとは限りません。
+
 子のモデルは、既定では Claude Code の既定のモデルです。フェーズごとに変えたい場合（設計は opus、実装は sonnet など）は `[conductor] model` と `[conductor.models]` で指定します。モデルの指定も起動時に合意する設定に含まれるので、途中で変わることはありません。
 
 ```toml

@@ -44,6 +44,7 @@ import { emit, table } from "../lib/output.mts";
 import { writeProtocol } from "../lib/headless.mts";
 import { describeParallelSource, parseWorktreeList, parseWorktreeUnit, worktreePathFor, type WorktreeUnit } from "../lib/parallel.mts";
 import { fromInvocation, pluginRoot } from "../lib/paths.mts";
+import { conflictLine, permissionConflicts, readSettingsRules, settingsFiles } from "../lib/permissions.mts";
 import { register } from "../lib/registry.mts";
 import type { Directive } from "../lib/steps/directive.mts";
 import { asConductorChild, consentGateSlot, consentTargets } from "../lib/steps/consent.mts";
@@ -106,6 +107,9 @@ register({
     "環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が [conductor] max_parallel より優先します。子は並列数に関わらず、",
     "作業単位ごとの worktree で走らせます（hikyaku conductor slots / worktree）。JSON の worktreeSetup は、",
     "worktree を作った直後に実行する [conductor] worktree_setup（無ければ null）です。",
+    "JSON の permissionConflicts は、Claude Code の settings（ユーザー・プロジェクト・ローカル）の permissions.ask / deny のうち、",
+    "子に許可するツールと重なる規則です（ask は子では尋ねられずに拒否され、deny は allow より優先する）。",
+    "Bash の完全一致・前方一致の規則どうししか比べないので、空でも衝突が無いとは限りません（hikyaku doctor も同じ検査をします）。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const { config, context } = openCycle(args, operands[0]);
@@ -133,7 +137,11 @@ register({
         : `無効（${judged.reason}）`;
     const parallel = { maxParallel: config.conductor.maxParallel, source: config.conductor.maxParallelSource };
     const worktreeSetup = config.conductor.worktreeSetup ?? null;
-    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, models, review, parallel, worktreeSetup, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
+    // settings の ask / deny との重なり（#49）。ダイジェストには入れない（settings は委任の範囲ではない）
+    const settings = readSettingsRules(settingsFiles(config.repoRoot));
+    const conflicts = permissionConflicts(allowedTools, config.conductor.allowedTools, settings.rules);
+    const permissionLines = [...settings.problems, ...conflicts.map(conflictLine)];
+    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, permissionConflicts: conflicts, permissionProblems: settings.problems, models, review, parallel, worktreeSetup, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
       // profile で出ない問いでも、回によって同意になるゲートは条件を添える（その回は出てユーザーに上がる）
       const ids = (filter: (ask: ResolvedAsk) => boolean): string =>
         asks
@@ -152,6 +160,7 @@ register({
         `問いの扱い: ${QUEUEING}`,
         `事後同意: ${deferredLine}`,
         `子に許可するツール: ${allowedTools.join(" ")}`,
+        ...(permissionLines.length === 0 ? [] : ["settings の ask / deny と重なる許可:", ...permissionLines.map((line) => `  ! ${line}`)]),
         `子のモデル: ${CONDUCTOR_PHASES.map((phase) => `${phase}=${models[phase] ?? "既定"}`).join(" / ")}`,
         `ビルドの並列数: ${parallel.maxParallel}（${describeParallelSource(config)}）`,
         `子の作業場所: 作業単位ごとの worktree（.claude/worktrees/）。作った直後の準備: ${worktreeSetup ?? "なし"}`,
