@@ -12,14 +12,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **サイクルをまたぐ依存で、依存先の成果がこのツリーに入るまでビルドを待たせる**: cycles.md の「依存」列を、表示だけでなく着手の判定に使うようにした。依存先の全ビルドの完了の記録が HEAD に無いあいだ、`next` はどのビルドも着手可能として返さず（JSON の `cycleDependencies` に依存先と理由）、`start build-NN` は止まり、`conductor slots` はビルドを起動しない（`held` に理由）。依存先が closed になるのは待たない（ビルド単位の依存と同じく「成果が履歴に在るか」で判定する）。依存先が closed なら、これまでどおりビルドを見ずに満たしたとする（未完了のビルドを残して閉じたサイクルや、ビルドの無いサイクルへの依存も待たせない）。依存先が中止（abandoned）されたときも待たせ、依存を外すかをユーザーが決める（[#161](https://github.com/tak-solder/hikyaku/issues/161)）
   - `hikyaku cycle depends <cycle> --on <依存先> | --remove <依存先>` を足した。自分自身・存在しないサイクル・循環になる依存は拒む
+  - 依存列の値は ID・ディレクトリ名・slug のどれでも依存先として解決する（3.2 までは表示だけだったので、手で `001-tags` のように書いた cycles.md がある）。`--on` / `--remove` と循環の検出も解決した ID で比べる
   - architect の cycle-scan で、並行するサイクルに寄せる（相手のマージを前提に設計する）と決めたら、`cycle depends` で依存を記録する。issue.md に「着手の条件」を自由文で書かない。conductor の監督も、寄せる答えはこのサイクルを待たせる側なので答えてよい
   - `conductor slots` の `cycleDependencies` に、依存先がデフォルトブランチでは満たされているか（`onBase`）と `baseBranch` を返す。監督はすべて満たされていれば、デフォルトブランチを conductor ブランチへ取り込み、テストを再実行してから push する（衝突・失敗はユーザーに上げる）
 
 - **スパイク（マージしない比較の実験）を、専用のサイクルとして扱えるようにした**: 方式を実データや実測で比べないと要件や設計を決められないときは、サイクルの中で実験せず、スパイクのサイクルを分けて元のサイクルをそれに依存させる（[#151](https://github.com/tak-solder/hikyaku/issues/151)）
   - `cycle new --spike` は、サイクルのディレクトリに印の `spike.md` を書く（このファイルがあるサイクルをスパイクとして扱う）。cycles.md の書式は変えない。印を cycles.md の列にしないのは、3.2 以前の版が cycles.md を知っている列だけで書き直し、列が黙って消えるため
   - スパイクのサイクルに依存するサイクルは、ビルドだけでなく設計（`start architect`）も、スパイクの全ビルドの完了の記録が入るまで止まる。`cycle status` の JSON に `cycleDependencies`（`spike` 付き）を足し、conductor はスパイクを待っているあいだ architect を起動しない
-  - `hikyaku spike record <build-NN> <cycle>` を足した。スパイクのビルドで完了を記録したあと、実験のコードを `<ビルドのブランチ>-experiment` に push して残し、ビルドのブランチを PR のマージ先の上にサイクルのディレクトリの変更だけを載せた1コミットに作り直す。その PR をマージすると、実験のコードと履歴を入れずに完了の記録だけがデフォルトブランチに入る
-  - builder の handoff と pr の directive に `spike` を足した。スパイクのビルドは `build-NN/results.md` に結果の要約（実データ由来の生の結果は写さない）を書き、pr で `spike record` を実行してから push する
+  - `hikyaku spike record <build-NN> [<cycle>]` を足した。スパイクのビルドで完了を記録したあと、実験のコードを `<ビルドのブランチ>-experiment` に push して残し、ビルドのブランチを PR のマージ先の上にサイクルのディレクトリの変更だけを載せた1コミットに作り直す。その PR をマージすると、実験のコードと履歴を入れずに完了の記録だけがデフォルトブランチに入る。記録のあとに実験のコードを足して実行し直すと（ビルドのブランチが origin の実験のブランチの続きでないと）、どちらのブランチも書き換えずに止まり、追加の実験は実験のブランチで行うよう案内する
+  - builder の review・handoff・pr の directive に `spike` を足した。review では「実験のコードが PR に入る」という指摘を採らない（`spike record` が外すため）。スパイクのビルドは `build-NN/results.md` に結果の要約（実データ由来の生の結果は写さない）を書き、pr で `spike record` を実行してから push する
   - `hikyaku context architect` は、依存しているスパイクのサイクルの `results.md` を「依存しているスパイクの結果」として返す
   - planner と architect に「スパイクが必要になったとき」の手順を足した。分けるかはユーザーに尋ねる同意の問い（`ask: spike`。conductor でも監督は答えない）
 
@@ -27,25 +28,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - builder に回の種類 `integrate` を足した（`step restart build-NN <cycle> --round integrate`）。この回では integrate（スタック元の取り込みと衝突の解消。`skills/builder/steps/integrate.md`）→ verify → agreement-review → review → pr → publish だけが返り、plan・test-spec・G7・G8・実装・handoff・振り返りは回さない。合意（issue.md・plan.md・test-spec.md）を変えないと解けないなら、行き詰まりとして報告する
   - `conductor launch builder <cycle> <build> --integrate` を足した。統合の回を始める固定文（子が `step restart --round integrate` を記録してから `step next` で進める）で子を起動する。`--message`・`--from`・`--notice`・`--escalate` とは並べられない
   - builder の publish は、PR が既に開いていれば（統合の回など）`pr update-body --facts` で本文の事実の節を作り直す
+  - `conductor check-pr` の JSON に `conflicting` と `conflictOnly`（不合格の理由が conductor ブランチとの衝突だけ）を足した。監督は `conflictOnly` で統合の回に進むかを決める。`--wait` の待ち始めの猶予のあいだに衝突で返るときは、「CI のチェックがまだ登録されていません」を理由に並べない
 
-- **Claude Code の settings の ask / deny と、conductor の子に許可するツールの重なりを警告する**: conductor の子（`claude -p`）は承認の手段を持たないので、settings の `permissions.ask` に当たる操作は尋ねられずに拒否され、`deny` は `--allowedTools` より優先する。`hikyaku doctor` に「settings の ask / deny」の検査を足し、`hikyaku conductor asks` の JSON に `permissionConflicts`（と読めなかった settings の `permissionProblems`）、テキストに重なる許可の行を足した。ユーザー（`CLAUDE_CONFIG_DIR` か `~/.claude`）・プロジェクト・ローカルの settings を読み、`ask` は子に許可する全ツールと、`deny` は `[conductor] allowed_tools` と比べる（既定の Read と deny の `Read(.env)` のような意図した制限は警告しない）。比べるのは `Bash(...)` の完全一致・前方一致（`:*`・末尾の ` *`）の規則どうしとツール名だけの規則で、警告にとどめる（[#49](https://github.com/tak-solder/hikyaku/issues/49)）
+- **Claude Code の settings の ask / deny と、conductor の子に許可するツールの重なりを警告する**: conductor の子（`claude -p`）は承認の手段を持たないので、settings の `permissions.ask` に当たる操作は尋ねられずに拒否され、`deny` は `--allowedTools` より優先する。`hikyaku doctor` に「settings の ask / deny」の検査を足し、`hikyaku conductor asks` の JSON に `permissionConflicts`（と読めなかった settings の `permissionProblems`）、テキストに重なる許可の行を足した。ユーザー（`CLAUDE_CONFIG_DIR` か `~/.claude`）・プロジェクト・ローカルの settings を読み、`ask` は子に許可する全ツールと、`deny` は `[conductor] allowed_tools` と比べる（既定の Read と deny の `Read(.env)` のような意図した制限は警告しない）。子が許可の規則を持たずに auto の安全判定で実行する git の操作（`git add`・`git commit`・`git push`・`git fetch`・`git merge` など）も、`ask` と `deny` の両方と比べる（`ask` に `Bash(git push:*)` があると子は push できない。各件の `via` が `allow` / `auto`）。比べるのは `Bash(...)` の完全一致・前方一致（`:*`・末尾の ` *`）の規則どうしとツール名だけの規則で、警告にとどめる（[#49](https://github.com/tak-solder/hikyaku/issues/49)）
   - init の Step 0 と conductor の Step 0（起動前の確認）で、この警告をユーザーに示す。settings の規則を外すかはユーザーが決める
   - 設定のダイジェストには入れない（settings は委任の範囲ではない）
 
 ### Changed
 
 - `pr body` は、PR の本文の下書きの置き場（`.tmp/hikyaku-pr-*.md`）を git の除外（`.git/info/exclude`）に足す。下書きは PR を作ると `pr create` が消すが、それまでのあいだに `git add -A` でコミットされ、デフォルトブランチに入ることがあった
-- builder の review の directive に `spike` を載せ、スパイクのサイクルでは「実験のコードが PR に入る」という指摘を採らないようにした（pr の `spike record` が外すため）。スパイクのビルドのコードレビューで、この指摘がノイズになっていた
 
 ### Fixed
 
-- **cycles.md の依存列に ID 以外（ディレクトリ名・slug）が書かれていると、ビルドが待機のままになり `cycle depends --remove` でも外せなかった**: 3.2 までは依存列が表示だけだったので、手で `001-tags` のように書いた cycles.md がある。依存列の値は ID・ディレクトリ名・slug のどれでも依存先として解決し、`cycle depends` の `--on` / `--remove` と循環の検出も解決した ID で比べる
-- 並列のビルドの `pr base` の修正（下）で、conductor ブランチを切った元の未マージの plan のブランチが、conductor ブランチへ向くようになっていたのを直した
 - **並列のビルドの `pr base` が、相手のビルドを先に conductor ブランチへ取り込んだあと、conductor ブランチを返さなかった**: conductor ブランチを「先端が HEAD の祖先」で見分けていたため、先端が進むと外れ、取り込み済みの architect のブランチ（消し損ねて残っていれば）か、デフォルトブランチを返していた。統合の回の子が、差分の基準とマージ先を取り違える。HEAD と conductor ブランチの分岐点がデフォルトブランチに無ければ、conductor ブランチから切ったとみなす。あわせて、conductor ブランチに取り込み済みのブランチはスタック元に選ばず、取り込んでいないブランチの上に積んだときだけそちらを選ぶようにした
 - **conductor の子が監督に委ねた risk の事項が、誰も決めないまま close を通っていた**: close で決める事項（G10 の `userItems`・`cycle close` の安全網）は who=user だけで、子が `--who supervisor` で記録した事項は数えていなかった。close まで決定の無い who=supervisor の事項も、ユーザーが決める事項として扱う。あわせて、`ledger open --type risk` は `--who user` だけを受け付ける（受け入れたリスクはユーザーが持つ）
-- **settings の ask / deny の検査が、子が auto の判定で実行する git の操作を見ていなかった**: conductor の子は `git add`・`git commit`・`git push`・`git fetch`・`git merge` などを許可の規則なしで auto の安全判定にかけて実行するが、settings の `ask` と `deny` はその判定より優先する。たとえばユーザーの settings の `ask` に `Bash(git push:*)` があると、子は尋ねられずに拒否されて push できずに止まるのに、`hikyaku doctor` と `conductor asks` は警告していなかった。これらの操作も `ask` と `deny` の両方と比べ、`permissionConflicts` の各件に `via`（`allow` / `auto`）を足した
-- **`spike record` を、記録のあとに実験のコードを足して実行し直すと、ローカルの実験のブランチを上書きしてから push で失敗していた**: ビルドのブランチが origin の `<ブランチ>-experiment` の続きでなければ、どちらのブランチも書き換える前に止まり、追加の実験は実験のブランチで行うよう案内する
-- **`conductor check-pr` が、衝突だけの PR に「CI のチェックがまだ登録されていません」も並べていた**: `--wait` の待ち始めの猶予のあいだに衝突で返ると、猶予の印が不合格の理由に混ざり、「衝突だけなら統合の回」の判断を誤らせていた。待たずに返るときは並べない。JSON に `conflicting` と `conflictOnly`（不合格の理由が衝突だけ）を足し、conductor の SKILL.md は統合の回に進む判断に `conflictOnly` を使う。衝突のメッセージから、統合の回と食い違う「ユーザーに上げてください」を外した
 - **conductor から close の子へ、G10 でユーザーが決める未決の事項の答えを渡せなかった**: `conductor launch --from user --closes` が、close の待ちの事項と同意ゲートの項目しか受け付けず、ほかの作業単位で記録した `who: user` の事項（G10 の `userItems`）を拒んでいた。子はその事項に `ledger decide --by user` を記録できず、`cycle close` で止まっていた。close の子では `userItems` の事項も `--closes` に渡せるようにし、閉じる固定文に事項ごとの決定のひな形を足した。conductor の SKILL.md の「待っている問いを尋ねる」に、その ID も渡すことを書いた
 - `cycle list --active` で、closed のサイクルしか無いときに「サイクルはまだありません」と出ていたのを「進行中のサイクルはありません」に直した
 
@@ -57,7 +53,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - 統合の回に対応は要らない。conductor が取り込みで衝突したときにだけ始まる
 - 統合の回の途中のビルドを 3.2 以前の版で開くと、回の種類を知らないので手順を最初から数え直し、「その後のステップの成果物が先にある」として止まる（記録は壊れない）。3.3 で開き直せば統合の回から続く
 - 進行中のサイクルに、決定の無い who=supervisor の事項があると、close-cycle の G10 が同意になり、`cycle close` が止まる。`hikyaku ledger list <cycle>` で確かめ、ユーザーが決めて記録する
-- settings の `ask` / `deny` に git の操作を入れていると、`hikyaku doctor` と conductor の起動前の確認で新たに警告が出る
+- settings の `ask` / `deny` に、conductor の子に許可するツールや子が実行する git の操作と重なる規則があると、`hikyaku doctor` と conductor の起動前の確認で警告が出る（警告だけで、止まらない）
 
 ## [3.2.1]
 
