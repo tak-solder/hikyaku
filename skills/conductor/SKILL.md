@@ -136,7 +136,7 @@ PR を作って止まります。
 
 | 状態 | 次の作業 |
 |---|---|
-| `architecting` | `conductor waiting` に architect の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2（`architect`）→ Step 3 |
+| `architecting` | `cycleDependencies` に `spike` が true のものがあれば、スパイクのサイクルの完了を待つ（設計に着手しない）。`reason` を示してユーザーに上げる。`conductor waiting` に architect の問いがあれば「待っている問いを尋ねる」へ。どちらも無ければ Step 2（`architect`）→ Step 3 |
 | `building` | 「ビルドを起動する」へ |
 | `completed` | `conductor waiting` に `close` の問いがあれば「待っている問いを尋ねる」へ。無ければ Step 2（`close`）→ Step 3（`close-cycle`） |
 | `closed` | Step 5 へ |

@@ -63,6 +63,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" cycle list --active
   - 依存はサイクルレベルに留める。ビルドレベルのクロスサイクル依存は扱わない
     （依存グラフが2次元になって破綻するため）
   - 依存が満たされた = 依存先サイクルが `closed` か、依存先の全ビルドの完了の記録がいま居るブランチの履歴に在る
+- [ ] スパイク（マージしない比較の実験）のサイクルかを確かめる。planner・architect から分けたときはスパイクのサイクル。
+  スパイクなら作成のコマンドに `--spike` を付ける。ビルドの実験のコードはマージされず、結果の文書だけがマージされる
 
 → Step 2 へ。
 
@@ -92,7 +94,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" cycle list --active
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" cycle new {slug} \
   --profile {profile} --ticket "{ticket}" --summary "{要約}" \
-  --depends {依存サイクルID} --dry-run
+  --depends {依存サイクルID} [--spike] --dry-run
 ```
 
 - [ ] 出力の `askAtCreate` が空でなければ、そのキーをユーザーに尋ねる

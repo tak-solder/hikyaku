@@ -60,6 +60,25 @@ CLI が確かめた結果。自分で base_branch の名前から判断しない
 - `$ARGUMENTS[1]` が `add` の場合: 指摘からの追加設計。`add` に続く引数の残り（改行以降も含む）が、
   対応する指摘の内容。`${CLAUDE_PLUGIN_ROOT}/skills/architect/references/add.md`（[add.md](references/add.md)）に従う
 
+## スパイクが必要になったとき
+
+方式を実データや実測で比べないと設計を決められないと分かったら、このサイクルの中で実験しない。
+スパイク（マージしない比較の実験）のサイクルを分けるかを、比べたい方式・確かめる問い・分けない場合に
+失うものを示してユーザーに尋ねる（ask: spike）。サイクルを分けるのは問題を変える判断なので、こちらで決めない。
+
+分けると決まったら:
+
+- [ ] `/hikyaku:create-cycle` の手順で、`--spike` を付けてスパイクのサイクルを作る（確かめる問いがそのサイクルの要件になる）
+- [ ] このサイクルを、スパイクのサイクルに依存させる
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" cycle depends {cycle} --on {スパイクのサイクル} --dry-run
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" cycle depends {cycle} --on {スパイクのサイクル}
+```
+
+- [ ] cycles.md をコミット & push して、ここで中断する。スパイクの全ビルドの記録の PR がマージされるまで
+  `start architect` が止まり、再開すると `context` がスパイクの結果（`results.md`）を候補に返す
+
 ## 作業ステップ
 
 ### Step 0: 準備と入力の読み込み

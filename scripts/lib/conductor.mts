@@ -94,6 +94,7 @@ export const ASKS: AskDefinition[] = [
   { id: "G8", category: "confirm", where: "builder: plan + test-spec の承認" },
   { id: "G10", category: "confirm", where: "close-cycle: 永続ドキュメントへの昇格", enabledWhen: (s) => s.gates.promotion },
   { id: "delegation", category: "consent", where: "architect / builder: 委任の前提が崩れたあと（差し戻し・設計と要件の衝突）、委任を続けるか" },
+  { id: "spike", category: "consent", where: "architect: 方式を実測で比べないと決められず、スパイクのサイクルを分けるか（問題を変える判断）" },
   { id: "deferred-consent", category: "consent", where: "architect / builder / patch: PR を作る直前の事後同意の一覧（planner / close-cycle は pr で決定が無いと拒まれたとき）" },
   { id: "questions", category: "spec", where: "architect / builder: 質問ループ" },
   { id: "adr-status", category: "spec", where: "architect / close-cycle: ADR に status 欄が無い" },

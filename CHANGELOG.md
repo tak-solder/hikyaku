@@ -15,10 +15,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - architect の cycle-scan で、並行するサイクルに寄せる（相手のマージを前提に設計する）と決めたら、`cycle depends` で依存を記録する。issue.md に「着手の条件」を自由文で書かない。conductor の監督も、寄せる答えはこのサイクルを待たせる側なので答えてよい
   - `conductor slots` の `cycleDependencies` に、依存先がデフォルトブランチでは満たされているか（`onBase`）と `baseBranch` を返す。監督はすべて満たされていれば、デフォルトブランチを conductor ブランチへ取り込み、テストを再実行してから push する（衝突・失敗はユーザーに上げる）
 
+- **スパイク（マージしない比較の実験）を、専用のサイクルとして扱えるようにした**: 方式を実データや実測で比べないと要件や設計を決められないときは、サイクルの中で実験せず、スパイクのサイクルを分けて元のサイクルをそれに依存させる（[#151](https://github.com/tak-solder/hikyaku/issues/151)）
+  - `cycle new --spike` は、サイクルのディレクトリに印の `spike.md` を書く（このファイルがあるサイクルをスパイクとして扱う）。cycles.md の書式は変えない。印を cycles.md の列にしないのは、3.2 以前の版が cycles.md を知っている列だけで書き直し、列が黙って消えるため
+  - スパイクのサイクルに依存するサイクルは、ビルドだけでなく設計（`start architect`）も、スパイクの全ビルドの完了の記録が入るまで止まる。`cycle status` の JSON に `cycleDependencies`（`spike` 付き）を足し、conductor はスパイクを待っているあいだ architect を起動しない
+  - `hikyaku spike record <build-NN> <cycle>` を足した。スパイクのビルドで完了を記録したあと、実験のコードを `<ビルドのブランチ>-experiment` に push して残し、ビルドのブランチを PR のマージ先の上にサイクルのディレクトリの変更だけを載せた1コミットに作り直す。その PR をマージすると、実験のコードと履歴を入れずに完了の記録だけがデフォルトブランチに入る
+  - builder の handoff と pr の directive に `spike` を足した。スパイクのビルドは `build-NN/results.md` に結果の要約（実データ由来の生の結果は写さない）を書き、pr で `spike record` を実行してから push する
+  - `hikyaku context architect` は、依存しているスパイクのサイクルの `results.md` を「依存しているスパイクの結果」として返す
+  - planner と architect に「スパイクが必要になったとき」の手順を足した。分けるかはユーザーに尋ねる同意の問い（`ask: spike`。conductor でも監督は答えない）
+
 ### Migration
 
 - cycles.md の「依存」列に値のある進行中のサイクルは、依存先が closed でなく、その全ビルドの完了の記録がこのツリーに入っていなければ、ビルドに着手できなくなる。依存先が中止（abandoned）されたときも待つ。これまでどおり進めたいなら `hikyaku cycle depends <cycle> --remove <依存先>` で外す
 - 3.2 以前の版は依存を見ないので、チームの一部が古い版のままだと、その人の `next`・`start` は依存先を待たずに着手させる
+- スパイクのサイクル（`spike.md`）を 3.2 以前の版で進めると、普通のサイクルとして扱われる（builder は `spike record` を呼ばずに実験のコードを PR にし、依存するサイクルの設計も待たない）。スパイクを使うなら、そのサイクルに関わるメンバーを 3.3 に上げる
 
 ## [3.2.1]
 
