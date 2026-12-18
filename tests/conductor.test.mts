@@ -495,6 +495,27 @@ test("CLI: 並列のビルドは、相手のビルドを先に conductor ブラ�
   assert.equal(base("build-03"), "hikyaku/001-test/build-02");
 });
 
+test("CLI: conductor ブランチを切った元の plan のブランチは、conductor が先へ進んでも conductor ブランチへ向けない", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbase_branch = "main"\n');
+  git(directory, "add", "-A");
+  git(directory, "commit", "-q", "-m", "init");
+  const base = (phase: string) => JSON.parse(succeeds(directory, "pr", "base", phase, "001", "--no-fetch", "--json")).base;
+
+  // plan の PR が未マージのまま、plan のブランチから conductor ブランチを切り、architect を取り込んで先へ進める
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/plan");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "plan");
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/conductor");
+  git(directory, "switch", "-q", "-c", "hikyaku/001-test/architect");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "architect");
+  git(directory, "switch", "-q", "hikyaku/001-test/conductor");
+  git(directory, "merge", "-q", "--no-ff", "-m", "merge architect", "hikyaku/001-test/architect");
+  git(directory, "branch", "-q", "-d", "hikyaku/001-test/architect");
+
+  git(directory, "switch", "-q", "hikyaku/001-test/plan");
+  assert.equal(base("plan"), "main", "plan は conductor の上に積んでいない（conductor が plan の上に積んでいる）");
+});
+
 test("CLI: デフォルトブランチから切ったばかりの conductor ブランチも、取り込み済みとみなさない", (t) => {
   const directory = workspace(t, true);
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbase_branch = "main"\n');

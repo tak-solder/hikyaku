@@ -39,6 +39,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- **cycles.md の依存列に ID 以外（ディレクトリ名・slug）が書かれていると、ビルドが待機のままになり `cycle depends --remove` でも外せなかった**: 3.2 までは依存列が表示だけだったので、手で `001-tags` のように書いた cycles.md がある。依存列の値は ID・ディレクトリ名・slug のどれでも依存先として解決し、`cycle depends` の `--on` / `--remove` と循環の検出も解決した ID で比べる
+- 並列のビルドの `pr base` の修正（下）で、conductor ブランチを切った元の未マージの plan のブランチが、conductor ブランチへ向くようになっていたのを直した
 - **並列のビルドの `pr base` が、相手のビルドを先に conductor ブランチへ取り込んだあと、conductor ブランチを返さなかった**: conductor ブランチを「先端が HEAD の祖先」で見分けていたため、先端が進むと外れ、取り込み済みの architect のブランチ（消し損ねて残っていれば）か、デフォルトブランチを返していた。統合の回の子が、差分の基準とマージ先を取り違える。HEAD と conductor ブランチの分岐点がデフォルトブランチに無ければ、conductor ブランチから切ったとみなす。あわせて、conductor ブランチに取り込み済みのブランチはスタック元に選ばず、取り込んでいないブランチの上に積んだときだけそちらを選ぶようにした
 - **conductor の子が監督に委ねた risk の事項が、誰も決めないまま close を通っていた**: close で決める事項（G10 の `userItems`・`cycle close` の安全網）は who=user だけで、子が `--who supervisor` で記録した事項は数えていなかった。close まで決定の無い who=supervisor の事項も、ユーザーが決める事項として扱う。あわせて、`ledger open --type risk` は `--who user` だけを受け付ける（受け入れたリスクはユーザーが持つ）
 - **settings の ask / deny の検査が、子が auto の判定で実行する git の操作を見ていなかった**: conductor の子は `git add`・`git commit`・`git push`・`git fetch`・`git merge` などを許可の規則なしで auto の安全判定にかけて実行するが、settings の `ask` と `deny` はその判定より優先する。たとえばユーザーの settings の `ask` に `Bash(git push:*)` があると、子は尋ねられずに拒否されて push できずに止まるのに、`hikyaku doctor` と `conductor asks` は警告していなかった。これらの操作も `ask` と `deny` の両方と比べ、`permissionConflicts` の各件に `via`（`allow` / `auto`）を足した

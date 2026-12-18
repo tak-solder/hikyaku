@@ -18,6 +18,7 @@ import {
   cycleDir,
   cycleDirName,
   cyclesPath,
+  dependencyTarget,
   findCycleByKey,
   loadCycles,
   nextCycleId,
@@ -853,8 +854,10 @@ register({
     const both = add.filter((id) => remove.includes(id));
     if (both.length > 0) throw new HikyakuError(`--on と --remove の両方に同じサイクルがあります: ${both.join(", ")}`);
 
-    const dependsOn = [...record.dependsOn.filter((id) => !remove.includes(id))];
-    for (const id of add) if (!dependsOn.includes(id)) dependsOn.push(id);
+    // 依存列は ID 以外（ディレクトリ名・slug）で書かれていることがある（3.2 までは表示だけだった）。解決した ID で比べる
+    const resolvedId = (value: string): string => dependencyTarget(records, value)?.id ?? value;
+    const dependsOn = [...record.dependsOn.filter((value) => !remove.includes(resolvedId(value)))];
+    for (const id of add) if (!dependsOn.some((value) => resolvedId(value) === id)) dependsOn.push(id);
     const loop = dependencyLoop(records.map((r) => (r.id === record.id ? { ...r, dependsOn } : r)), record.id);
     if (loop !== undefined) {
       throw new HikyakuError(`依存が循環します: ${loop.join(" → ")}`);
@@ -879,8 +882,9 @@ register({
 });
 
 /** start から依存を辿って start に戻る経路（循環）。無ければ undefined */
-function dependencyLoop(records: Pick<CycleRecord, "id" | "dependsOn">[], start: string): string[] | undefined {
-  const byId = new Map(records.map((record) => [record.id, record.dependsOn]));
+function dependencyLoop(records: CycleRecord[], start: string): string[] | undefined {
+  // 依存列の値は ID 以外でも書かれうるので、解決した ID で辿る
+  const byId = new Map(records.map((record) => [record.id, record.dependsOn.map((value) => dependencyTarget(records, value)?.id ?? value)]));
   const visit = (id: string, path: string[], seen: Set<string>): string[] | undefined => {
     for (const next of byId.get(id) ?? []) {
       if (next === start) return [...path, next];

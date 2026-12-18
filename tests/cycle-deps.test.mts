@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { planSlots } from "../scripts/lib/parallel.mts";
@@ -172,4 +172,26 @@ test("CLI: conductor slots は依存先の成果が conductor ブランチに無
   assert.deepEqual(merged["launch"].map((entry: { id: string }) => entry.id), ["1"]);
   assert.deepEqual(merged["cycleDependencies"], []);
   assert.equal(merged["baseBranch"], null);
+});
+
+test("依存列に ID 以外（ディレクトリ名・slug）が手で書かれていても、依存先として読み、cycle depends --remove で外せる", (t) => {
+  const directory = twoCycles(t);
+  const path = join(directory, "docs/hikyaku/cycles.md");
+  // 3.2 までは依存列が表示だけだったので、ディレクトリ名や slug を書いた cycles.md がある
+  const handWritten = readFileSync(path, "utf8").replace(/^(\| 002 .*?)\| — +\|( [0-9-]+ +\|)/m, "$1| 001-test |$2");
+  assert.notEqual(handWritten, readFileSync(path, "utf8"), "依存列を書き換えられること");
+  writeFileSync(path, handWritten);
+  commit(directory, "手で書いた依存");
+
+  const waits = nextJson(directory, "002")["cycleDependencies"] as { name: string; reason: string }[];
+  assert.equal(waits[0]?.name, "001-test");
+  assert.match(waits[0]?.reason ?? "", /001-test の build-01 の完了の記録/);
+
+  const loop = cli(directory, "cycle", "depends", "001", "--on", "002");
+  assert.equal(loop.status, 1, "ID 以外で書かれた依存も循環として辿る");
+
+  succeeds(directory, "cycle", "depends", "002", "--on", "test");
+  assert.equal((readFileSync(path, "utf8").match(/001-test \|/g) ?? []).length, 1, "同じ依存を二重に足さない");
+  succeeds(directory, "cycle", "depends", "002", "--remove", "001");
+  assert.deepEqual(nextJson(directory, "002")["cycleDependencies"], []);
 });
