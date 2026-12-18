@@ -100,6 +100,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context architect {cycle}
     （既定はファイル操作と Hikyaku CLI の実行などだけで、`git`・`gh`・`npm test` / `node --test` は含まない）
   - 許可されていなければ、下の確認に「テストのコマンドは auto モードの安全判定にかかり、止められると builder は
     ローカル検証で blocked になる。判定を通さずに許可するなら `[conductor] allowed_tools` に足してコミットする」と添える
+  - `asks` の `permissionConflicts` があれば、下の確認に1件ずつ添える。settings の `ask` に当たる操作は子では尋ねられずに
+    拒否され、`deny` は allow より優先する。子に使わせるなら settings の規則を外すか、許可しないかをユーザーが決める
   - テストに依存関係のインストール（`node_modules` など gitignore されたもの）が要るのに、`asks` の `worktreeSetup` が
     null なら、下の確認に「子の worktree には依存関係が無い。`[conductor] worktree_setup` にインストールのコマンドを書いて
     コミットする」と添える
