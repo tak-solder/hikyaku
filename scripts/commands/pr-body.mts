@@ -16,6 +16,10 @@ import { open } from "../lib/steps/directive.mts";
 import { resolvePrBase, scopeFor } from "../lib/stack.mts";
 import { buildDirName, normalizeBuildId } from "../lib/tasklist.mts";
 import { prSection } from "./ledger.mts";
+import { addGitExclude } from "../lib/progress.mts";
+
+/** PR の本文の下書き（pr create が作成後に消す）を git の除外に足す行 */
+export const DRAFT_EXCLUDE_LINE = "/.tmp/hikyaku-pr-*.md";
 
 /** PR の本文のうち、hikyaku が作る事実の節の目印。pr update-body --facts がこの間を差し替える */
 export const FACTS_BEGIN = "<!-- hikyaku:facts -->";
@@ -43,9 +47,13 @@ register({
     `出力は目印（${FACTS_BEGIN} と ${FACTS_END}）で囲みます。PR を作ったあとにレビューの指摘で直したら、`,
     "pr update-body <phase> [<cycle>] --pr <PR> --facts が、本文のうちこの目印の間だけを今の差分で作り直します。",
     "",
-    "書き込みはしません。",
+    "作業ツリーには書き込みません。本文の下書きの置き場（.tmp/hikyaku-pr-*.md）を git の除外（.git/info/exclude）に",
+    "足します（下書きが git add -A などでコミットされないように）。",
   ].join("\n"),
   run: async ({ args, operands }) => {
+    // 各フェーズの手順は、この出力を貼った下書きを .tmp/ に書く。未追跡のまま残ると git add -A でコミットされ、
+    // デフォルトブランチに入る（sandbox の動作確認で起きた）。下書きを書く直前のこのコマンドで除外に足す
+    addGitExclude(process.cwd(), DRAFT_EXCLUDE_LINE);
     const composed = await composePrBody(args, operands[0], operands[1]);
     if (!composed.ok) {
       emit({ phase: composed.phase, ok: false, problem: composed.problem }, () => composed.problem);

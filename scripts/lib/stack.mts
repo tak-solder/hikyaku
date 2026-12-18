@@ -20,6 +20,7 @@ import {
   isAncestor,
   listKnownBranches,
   localSha,
+  mergeBaseOf,
   nearestAncestorBranch,
   readFileAtRef,
   type KnownBranch,
@@ -174,12 +175,9 @@ export async function stackParent(
   if (conductor === undefined || !(await isUnmergedConductor(config.repoRoot, conductor, baseRefs, views.mergedIds))) {
     return nearest;
   }
-  // conductor ブランチの上にさらに積んだブランチのほうが近ければ、そちらを選ぶ
-  if (
-    nearest !== undefined &&
-    (await isAncestor(config.repoRoot, conductor.ref, nearest.ref)) &&
-    (await localSha(config.repoRoot, nearest.ref)) !== (await localSha(config.repoRoot, conductor.ref))
-  ) {
+  // conductor ブランチにまだ取り込んでいないブランチの上に積んでいれば、そちらを選ぶ（conductor の上に積んだビルド、
+  // 並列のビルドの上に積んだビルド）。conductor に取り込み済みのブランチ（消し損ねた architect、先端が同じ plan）は選ばない
+  if (nearest !== undefined && !(await isAncestor(config.repoRoot, nearest.ref, conductor.ref))) {
     return nearest;
   }
   return conductor;
@@ -280,9 +278,14 @@ export async function integrationBranch(
 }
 
 /**
- * conductor ブランチが HEAD の祖先で、まだ base に取り込まれていないか。
+ * HEAD が conductor ブランチから切られていて、conductor ブランチがまだ base に取り込まれていないか。
  * base の祖先でも、base で完了したビルドが無ければ（切った直後や、base だけが進んだとき）
  * 取り込み済みにしない
+ *
+ * 「切られている」は、conductor の先端が HEAD の祖先か、両者の分岐点が base に無い（conductor にだけある
+ * コミットの上に HEAD が載っている）かで読む。並列のビルドでは、相手のビルドを先に取り込むと conductor の先端が
+ * 進んで HEAD の祖先でなくなる。先端だけで判定すると、取り込み済みの architect のブランチや base を
+ * スタック元に選んでしまう
  */
 async function isUnmergedConductor(
   repoRoot: string,
@@ -290,9 +293,20 @@ async function isUnmergedConductor(
   baseRefs: string[],
   mergedIds: Set<string> | undefined,
 ): Promise<boolean> {
-  if (!(await isAncestor(repoRoot, conductor.ref, "HEAD"))) return false;
+  if (!(await isCutFromConductor(repoRoot, conductor, baseRefs))) return false;
   if (mergedIds === undefined || mergedIds.size === 0) return true;
   return !(await isAncestorOfBase(repoRoot, conductor, baseRefs));
+}
+
+async function isCutFromConductor(repoRoot: string, conductor: KnownBranch, baseRefs: string[]): Promise<boolean> {
+  if (await isAncestor(repoRoot, conductor.ref, "HEAD")) return true;
+  const fork = await mergeBaseOf(repoRoot, conductor.ref);
+  if (fork === undefined) return false;
+  for (const baseRef of baseRefs) {
+    if (await isAncestor(repoRoot, fork, baseRef)) return false;
+  }
+  // base を解決できないときは、分岐点が base に無いと言い切れないので切られていないとみなす（従来どおり）
+  return baseRefs.length > 0;
 }
 
 /**

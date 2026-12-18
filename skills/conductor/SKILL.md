@@ -218,6 +218,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle
     再開する子の同意ゲートの項目だけ（conductor ブランチを取り込む前に再開すると拒まれる）
   - `deferred-consent` の待ちは、`--closes` に待ちの ID と同意の項目の ID をすべて渡す。回答ファイルには項目ごとの
     ユーザーの決定を、ID を添えて書く（子が項目ごとに `ledger decide --by user` で記録する）
+  - close の G10 の待ちで、子の問いにユーザーが決める未決の事項（G10 の `userItems`）が並んでいれば、`--closes` に待ちの ID と
+    それらの事項の ID をすべて渡す。渡さないと、子は事項の決定を記録できず `cycle close` で止まる
   - 答えを渡し終えたら Step 1 へ
 
 ### Step 2: worktree を用意する
@@ -377,7 +379,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor check-pr {PR の番�
   - Draft・承認の不足・CI の失敗・マージ先の食い違い・待機の上限超過も、取り込まずに `problems` を示して
     ユーザーに上げる（`gh pr ready` で Draft を外したり、依頼を取り下げたりしない）。ユーザーが対応したら
     `check-pr` をやり直す
-  - 不合格の理由が **conductor ブランチとの衝突だけ**なら、ユーザーに上げる前に、そのビルドの子に統合させる
+  - 不合格の理由が **conductor ブランチとの衝突だけ**（`conflictOnly` が true）なら、ユーザーに上げる前に、そのビルドの子に統合させる
     （下の「統合の回」）
   - **終了コード 1**（`gh` の応答に必須のフィールドが無い、型が違う、取得できないなど、状態を判定できなかった）
     も、取り込まない。判定できなかった PR を、CI なし・依頼なし・Ready として合格させない。エラーの内容を

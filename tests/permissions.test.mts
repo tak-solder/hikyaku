@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { bashPattern, overlapOf, parseRule, permissionConflicts, readSettingsRules, type SettingsRule } from "../scripts/lib/permissions.mts";
+import { bashPattern, conflictLine, overlapOf, parseRule, permissionConflicts, readSettingsRules, type PermissionConflict, type SettingsRule } from "../scripts/lib/permissions.mts";
 import { cliWith, temporaryDirectory, workspace, write } from "./helpers.mts";
 
 test("parseRule / bashPattern: ツール名と中身を分け、前方一致・完全一致・判定できない形を読む", () => {
@@ -52,6 +52,24 @@ test("permissionConflicts: ask は子に許可する全ツール、deny は allo
     ],
     "既定の Read と deny の Read(.env) は意図した制限なので並べない",
   );
+});
+
+test("permissionConflicts: 子が auto の判定で実行する git の操作も、ask と deny の両方と比べる", () => {
+  const rules: SettingsRule[] = [
+    { source: "ユーザー", path: "z", kind: "ask", rule: "Bash(git push:*)" },
+    { source: "プロジェクト", path: "y", kind: "deny", rule: "Bash(git commit -m *)" },
+    { source: "プロジェクト", path: "y", kind: "ask", rule: "Bash(git branch -D:*)" },
+  ];
+  const conflicts = permissionConflicts(["Read"], [], rules);
+  assert.deepEqual(
+    conflicts.map((c) => [c.kind, c.rule, c.allowed, c.via]),
+    [
+      ["ask", "Bash(git push:*)", "Bash(git push:*)", "auto"],
+      ["deny", "Bash(git commit -m *)", "Bash(git commit:*)", "auto"],
+    ],
+    "子が使わない git branch -D は並べない",
+  );
+  assert.match(conflictLine(conflicts[0] as PermissionConflict), /子が auto の判定で実行する Bash\(git push:\*\) と重なります。auto の判定より ask が優先する/);
 });
 
 test("readSettingsRules: 無いファイルは飛ばし、壊れたファイルと形の違う値は problems に入れる", (t) => {

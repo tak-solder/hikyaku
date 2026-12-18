@@ -94,6 +94,19 @@ register({
       return;
     }
 
+    // 記録のあとに実験のコードを足して実行し直すと、HEAD は origin の実験のブランチの続きではない。上書きすると前の実験の
+    // コードが消え、push も non-fast-forward で拒まれる。どちらのブランチも書き換える前に止める
+    const remoteExperiment = (gitSync(cwd, ["ls-remote", "--heads", "origin", experiment]) ?? "").trim().split(/\s+/)[0] ?? "";
+    if (remoteExperiment !== "" && spawnSync("git", ["merge-base", "--is-ancestor", remoteExperiment, "HEAD"], { cwd }).status !== 0) {
+      throw new HikyakuError(
+        `${expected} は origin/${experiment}（実験のコード）の続きではありません。記録のあとに実験のコードを足したようです`,
+        [
+          `追加の実験は ${experiment} の上で行い、${expected} には結果の文書（results.md など）と完了の記録だけを載せてください。`,
+          `例: git switch ${experiment} で実験を足して push し、${expected} に戻って実験のコードのコミットを外してから、もう一度 spike record を実行する。`,
+        ].join("\n"),
+      );
+    }
+
     // 1. 実験のコードを残す（ローカルと origin）
     git(cwd, ["branch", "-f", experiment, "HEAD"]);
     git(cwd, ["push", "origin", `HEAD:refs/heads/${experiment}`]);

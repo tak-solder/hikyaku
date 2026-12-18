@@ -11,6 +11,8 @@
  *
  *   ask   子に許可する全ツール（既定と [conductor] allowed_tools）と比べる。対話なら尋ねられるものが子では拒まれる
  *   deny  [conductor] allowed_tools と比べる。既定の Read と deny の Read(.env) のような、意図した制限は警告しない
+ *   両方  子が許可の規則を持たずに auto の安全判定で実行する git の操作（AUTO_JUDGED_COMMANDS）と比べる。
+ *         ask と deny は auto の判定より優先するので、git push を ask に入れていると子は push できずに止まる
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -32,9 +34,28 @@ export interface SettingsFile {
   path: string;
 }
 
+/**
+ * 子が許可の規則を持たずに実行する（--permission-mode auto の安全判定にかける）git の操作。成果物のコミット・push、
+ * 統合の回の取り込み、ブランチの確認に使う。--allowedTools には入れない（git・gh は判定を通すため既定では許可しない）
+ */
+export const AUTO_JUDGED_COMMANDS = [
+  "Bash(git add:*)",
+  "Bash(git commit:*)",
+  "Bash(git push:*)",
+  "Bash(git fetch:*)",
+  "Bash(git merge:*)",
+  "Bash(git switch:*)",
+  "Bash(git status:*)",
+  "Bash(git diff:*)",
+  "Bash(git log:*)",
+  "Bash(git rev-parse:*)",
+];
+
 export interface PermissionConflict {
-  /** 子に許可するツールの規則 */
+  /** 子に許可するツールの規則（via が auto なら、子が auto の判定で実行する操作） */
   allowed: string;
+  /** allow … 子に許可するツール / auto … 子が許可の規則を持たずに auto の判定で実行する操作 */
+  via: "allow" | "auto";
   /** 重なる settings の規則 */
   rule: string;
   kind: RuleKind;
@@ -134,12 +155,15 @@ export function overlapOf(allowed: string, rule: string): "overlap" | "none" | "
 export function permissionConflicts(allowedAll: string[], configured: string[], rules: SettingsRule[]): PermissionConflict[] {
   const conflicts: PermissionConflict[] = [];
   for (const rule of rules) {
-    const targets = rule.kind === "ask" ? allowedAll : configured;
-    for (const allowed of targets) {
+    const targets: Array<{ allowed: string; via: "allow" | "auto" }> = [
+      ...(rule.kind === "ask" ? allowedAll : configured).map((allowed) => ({ allowed, via: "allow" as const })),
+      ...AUTO_JUDGED_COMMANDS.map((allowed) => ({ allowed, via: "auto" as const })),
+    ];
+    for (const { allowed, via } of targets) {
       const overlap = overlapOf(allowed, rule.rule);
       if (overlap === "none") continue;
       if (overlap === "unknown" && parseRule(rule.rule).tool !== "Bash") continue;
-      conflicts.push({ allowed, rule: rule.rule, kind: rule.kind, source: rule.source, certainty: overlap });
+      conflicts.push({ allowed, via, rule: rule.rule, kind: rule.kind, source: rule.source, certainty: overlap });
     }
   }
   return conflicts;
@@ -147,7 +171,12 @@ export function permissionConflicts(allowedAll: string[], configured: string[], 
 
 /** 1件1行の説明 */
 export function conflictLine(conflict: PermissionConflict): string {
-  const effect = conflict.kind === "ask" ? "conductor の子では尋ねられずに拒否されます" : "allow より deny が優先するので拒否されます";
+  const effect = conflict.via === "auto"
+    ? conflict.kind === "ask"
+      ? "auto の判定より ask が優先するので、conductor の子では尋ねられずに拒否されます"
+      : "auto の判定より deny が優先するので拒否されます"
+    : conflict.kind === "ask" ? "conductor の子では尋ねられずに拒否されます" : "allow より deny が優先するので拒否されます";
   const certainty = conflict.certainty === "overlap" ? "" : "（重なるかを判定できません。ワイルドカードを含む規則）";
-  return `${conflict.source}の settings の ${conflict.kind} の ${conflict.rule} が、子に許可する ${conflict.allowed} と重なります。${effect}${certainty}`;
+  const target = conflict.via === "auto" ? `子が auto の判定で実行する ${conflict.allowed}` : `子に許可する ${conflict.allowed}`;
+  return `${conflict.source}の settings の ${conflict.kind} の ${conflict.rule} が、${target} と重なります。${effect}${certainty}`;
 }

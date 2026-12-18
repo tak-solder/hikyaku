@@ -150,15 +150,23 @@ export function appendProgress(unitDirectory: string, event: ProgressEvent, opti
  * git を実行できなければ何もしない（記録は書く）
  */
 function excludeLocalProgress(unitDirectory: string): void {
+  mkdirSync(unitDirectory, { recursive: true });
+  addGitExclude(unitDirectory, LOCAL_PROGRESS_FILE);
+}
+
+/**
+ * 共通の .git/info/exclude（worktree にも効く）に1行を足す。既にあれば何もしない。git の外（テストの一時ディレクトリなど）や
+ * git を実行できないときは何もしない
+ */
+export function addGitExclude(cwd: string, line: string): void {
   try {
-    mkdirSync(unitDirectory, { recursive: true });
-    const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: unitDirectory, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    const path = join(isAbsolute(common) ? common : join(unitDirectory, common), "info", "exclude");
+    const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const path = join(isAbsolute(common) ? common : join(cwd, common), "info", "exclude");
     const current = existsSync(path) ? readFileSync(path, "utf8") : "";
-    if (current.split("\n").some((line) => line.trim() === LOCAL_PROGRESS_FILE)) return;
+    if (current.split("\n").some((existing) => existing.trim() === line)) return;
     mkdirSync(dirname(path), { recursive: true });
-    appendFileSync(path, `${current === "" || current.endsWith("\n") ? "" : "\n"}${LOCAL_PROGRESS_FILE}\n`, "utf8");
+    appendFileSync(path, `${current === "" || current.endsWith("\n") ? "" : "\n"}${line}\n`, "utf8");
   } catch {
-    // git の外（テストの一時ディレクトリなど）では除外を足せない
+    // git の外では除外を足せない
   }
 }

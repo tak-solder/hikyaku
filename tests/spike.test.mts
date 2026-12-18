@@ -96,14 +96,16 @@ test("start architect: スパイクでない依存は設計を止めない", (t)
   assert.equal(JSON.parse(cli(directory, "start", "architect", "002", "--dry-run", "--json").stdout).outcome.kind, "continue");
 });
 
-test("builder: スパイクのサイクルでは handoff の args に spike を載せる", (t) => {
+test("builder: スパイクのサイクルでは handoff と review の args に spike を載せる", (t) => {
   const directory = spikeAndFeature(t);
   const builder = stepsOf("builder");
   const ctxOf = (cycleDirectory: string) =>
-    ({ config: {} as never, cycle: { directory: cycleDirectory } as never, unit: "build-01", unitDirectory: "/unused", events: [] }) as Parameters<NonNullable<StepDefinition["args"]>>[0];
-  const argsOf = (cycleDirectory: string) => builder?.steps.find((step) => step.id === "handoff")?.args?.(ctxOf(cycleDirectory));
-  assert.equal(argsOf(join(directory, SPIKE))?.["spike"], true);
-  assert.equal(argsOf(join(directory, MAIN))?.["spike"], false);
+    ({ config: { reviews: { code: "on", security: "recommended" } } as never, cycle: { directory: cycleDirectory } as never, unit: "build-01", unitDirectory: "/unused", events: [] }) as Parameters<NonNullable<StepDefinition["args"]>>[0];
+  for (const id of ["handoff", "review"]) {
+    const argsOf = (cycleDirectory: string) => builder?.steps.find((step) => step.id === id)?.args?.(ctxOf(cycleDirectory));
+    assert.equal(argsOf(join(directory, SPIKE))?.["spike"], true, id);
+    assert.equal(argsOf(join(directory, MAIN))?.["spike"], false, id);
+  }
 });
 
 /** origin（裸のリポジトリ）を持ち、スパイクのビルドのブランチで実験のコードと記録をコミットした状態 */
@@ -168,4 +170,17 @@ test("spike record: スパイクでないサイクル・ほかのブランチ・
   const elsewhere = cli(directory, "spike", "record", "build-01", "001", "--no-fetch");
   assert.equal(elsewhere.status, 1);
   assert.match(elsewhere.stderr, /build-01 のブランチ/);
+});
+
+test("spike record: 記録のあとに実験のコードを足して実行し直すと、origin の実験のブランチを上書きせずに止まる", (t) => {
+  const { directory, remote } = experimented(t);
+  const experimentHead = git(directory, "rev-parse", "HEAD");
+  record(directory);
+  write(directory, "src/experiment/b.ts", "export const b = 2;\n");
+  commit(directory, "追試");
+  const run = cliWith(directory, AUTHOR, "spike", "record", "build-01", "001", "--no-fetch", "--json");
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stderr, /続きではありません/);
+  assert.equal(git(remote, "rev-parse", "refs/heads/hikyaku/001-compare/build-01-experiment"), experimentHead, "origin の実験のコードは残る");
+  assert.equal(git(directory, "rev-parse", "hikyaku/001-compare/build-01-experiment"), experimentHead, "ローカルの実験のブランチも書き換えない");
 });
