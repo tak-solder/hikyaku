@@ -27,7 +27,8 @@ Step 0〜3 はワークスペースができる前の準備で、ここに書い
 - [ ] `node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" doctor` を実行する
 
 Node が v22.18.0 未満の場合はここで終了し、更新を案内する（型剥がしがフラグ無しで
-有効になる最小バージョン）。
+有効になる最小バージョン）。`settings の ask / deny` の警告があれば、そのまま示す。conductor で非対話の子を
+動かすと、その規則に当たる操作は拒否される。規則を外すかはユーザーが決めるので、こちらで settings を書き換えない。
 
 - [ ] v2 の conductor の設定が残っていないか確かめる。`step` は設定を読むので、ルートの `.hikyaku.config` に
   v2 の `[conductor]` の設定（`provider`・`[conductor.claude]`・`[conductor.codex]`）が残っていると動かない。

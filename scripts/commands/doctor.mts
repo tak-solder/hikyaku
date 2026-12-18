@@ -5,12 +5,14 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { flagString } from "../lib/args.mts";
-import { loadConfig } from "../lib/config.mts";
+import { loadConfig, type ResolvedConfig } from "../lib/config.mts";
+import { defaultAllowedTools } from "../lib/conductor.mts";
+import { conflictLine, permissionConflicts, readSettingsRules, settingsFiles } from "../lib/permissions.mts";
 import { ValidationError } from "../lib/errors.mts";
 import { isTracked } from "../lib/git.mts";
 import { LOCAL_FILE, localPath } from "../lib/local.mts";
 import { displayWidth, emit, padDisplay } from "../lib/output.mts";
-import { findHikyakuRoot, pluginVersion, repoRoot } from "../lib/paths.mts";
+import { findHikyakuRoot, pluginRoot, pluginVersion, repoRoot } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
 import { projectGuidePath, TOKEN_GUIDE_DIR, TOKEN_GUIDE_FILE, tokenGuideProblems } from "../lib/tokens.mts";
 
@@ -78,6 +80,8 @@ register({
     `  - ${TOKEN_GUIDE_DIR}/${TOKEN_GUIDE_FILE} があるか（無ければ標準のガイドで動く）と、その版の宣言が本文と合っているか`,
     "  - v2 の BP 基準表（bp-guide/）が残っていないか（v3 では読まれない）",
     "  - .hikyaku.local が git 管理下に入っていないか（他人の栞を掴む事故になる）",
+    "  - Claude Code の settings（ユーザー・プロジェクト・ローカル）の permissions.ask / deny が、conductor の子に",
+    "    許可するツールと重ならないか（ask は子では尋ねられずに拒否され、deny は allow より優先する。警告のみ）",
     "  - origin に到達できるか（着手中ブランチの検出に使う）",
     "",
     "問題が見つかった場合は終了コード 2 で終了します。",
@@ -103,8 +107,10 @@ register({
     );
 
     let hikyakuRoot: string | undefined;
+    let loaded: ResolvedConfig | undefined;
     try {
       const config = loadConfig({ root: flagString(args, "root"), allowMissingRoot: true });
+      loaded = config;
       hikyakuRoot = config.hikyakuRoot === "" ? undefined : config.hikyakuRoot;
       checks.push({
         name: "設定",
@@ -189,6 +195,7 @@ register({
       );
     }
 
+    checks.push(checkPermissions(root, loaded));
     checks.push(await checkGit());
 
     const failures = checks.filter((c) => c.status === "error");
@@ -204,6 +211,29 @@ register({
     }
   },
 });
+
+/**
+ * settings の ask / deny と、conductor の子に許可するツールの重なり（#49）。Claude Code の判定は再現しきれないので
+ * 警告にとどめる。設定を読めなければ [conductor] allowed_tools は空として、既定の許可だけと比べる
+ */
+function checkPermissions(root: string, config: ResolvedConfig | undefined): Check {
+  const configured = config?.conductor.allowedTools ?? [];
+  const settings = readSettingsRules(settingsFiles(config?.repoRoot ?? root));
+  const conflicts = permissionConflicts([...defaultAllowedTools(pluginRoot()), ...configured], configured, settings.rules);
+  const lines = [...settings.problems, ...conflicts.map(conflictLine)];
+  if (lines.length === 0) {
+    return {
+      name: "settings の ask / deny",
+      status: "ok",
+      detail: "conductor の子に許可するツールと重なる規則はありません（Bash の完全一致・前方一致の規則どうしだけを比べています）",
+    };
+  }
+  return {
+    name: "settings の ask / deny",
+    status: "warn",
+    detail: `${lines.join("\n    ")}\n    子に使わせるなら、その規則を settings から外すか、子に許可しないかを決めてください`,
+  };
+}
 
 function symbol(status: Check["status"]): string {
   if (status === "ok") return "✓";

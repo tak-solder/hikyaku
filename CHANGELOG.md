@@ -23,6 +23,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   - `hikyaku context architect` は、依存しているスパイクのサイクルの `results.md` を「依存しているスパイクの結果」として返す
   - planner と architect に「スパイクが必要になったとき」の手順を足した。分けるかはユーザーに尋ねる同意の問い（`ask: spike`。conductor でも監督は答えない）
 
+- **Claude Code の settings の ask / deny と、conductor の子に許可するツールの重なりを警告する**: conductor の子（`claude -p`）は承認の手段を持たないので、settings の `permissions.ask` に当たる操作は尋ねられずに拒否され、`deny` は `--allowedTools` より優先する。`hikyaku doctor` に「settings の ask / deny」の検査を足し、`hikyaku conductor asks` の JSON に `permissionConflicts`（と読めなかった settings の `permissionProblems`）、テキストに重なる許可の行を足した。ユーザー（`CLAUDE_CONFIG_DIR` か `~/.claude`）・プロジェクト・ローカルの settings を読み、`ask` は子に許可する全ツールと、`deny` は `[conductor] allowed_tools` と比べる（既定の Read と deny の `Read(.env)` のような意図した制限は警告しない）。比べるのは `Bash(...)` の完全一致・前方一致（`:*`・末尾の ` *`）の規則どうしとツール名だけの規則で、警告にとどめる（[#49](https://github.com/tak-solder/hikyaku/issues/49)）
+  - init の Step 0 と conductor の Step 0（起動前の確認）で、この警告をユーザーに示す。settings の規則を外すかはユーザーが決める
+  - 設定のダイジェストには入れない（settings は委任の範囲ではない）
+
 ### Migration
 
 - cycles.md の「依存」列に値のある進行中のサイクルは、依存先が closed でなく、その全ビルドの完了の記録がこのツリーに入っていなければ、ビルドに着手できなくなる。依存先が中止（abandoned）されたときも待つ。これまでどおり進めたいなら `hikyaku cycle depends <cycle> --remove <依存先>` で外す
