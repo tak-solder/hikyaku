@@ -48,7 +48,7 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
   監督は選ばない（並列数が 1 でも同じ）。architect・close-cycle は常に1つずつ
 - **走りきる。** ユーザーに上げる問いは、その場で尋ねずに子に記録させ（`--escalate`）、それに依存しない
   ビルドを先に進める。待っている問いは、走っている子も着手できるビルドも無くなったときにまとめて尋ねる
-  （走っている子がいる間に `AskUserQuestion` で止まると、その子の完了を処理できない）。待ちは
+  （走っている子がいる間に答えを待って止まると、その子の完了を処理できない）。待ちは
   `conductor waiting` が記録から導く（保存しない）。障害（error）・2回目の violation・stepProblems・
   `check-pr` の不合格は、従来どおりその場でユーザーに上げる
 - **監督は安全側にだけ倒す。** 監督の答えは `conductor launch --from supervisor` で渡し、CLI が
@@ -187,9 +187,25 @@ git push origin {conductor}
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor waiting {cycle} --json
 ```
 
-- [ ] `items` の問いを、`AskUserQuestion` でまとめて尋ねる。各問いの本文・選択肢・推奨は、問いを出した
-  子の記録先（builder なら `build-NN/questions.md`、architect なら `design/design-questions.md`。`source` の
-  ブランチの上にある）から読み、要約せずに示す
+**`AskUserQuestion` は使わない。** ダイアログには問いと選択肢しか載らず、監督に任せていたユーザーはそれまでの
+経緯を知らないので、問いの意図が分からない。本文で経緯を説明してから判断を求め、ターンを終えて返事を待つ。
+
+- [ ] 判断に必要な情報を集める
+  - 進捗: メインの作業ツリー（conductor ブランチ）での `cycle status {cycle}` と、`conductor waiting` のテキスト出力
+  - これまでの判断: `ledger answers {cycle}`（監督が答えた問い）と、この会話でユーザーが答えた問い
+  - 各問いの本文・選択肢・推奨: 問いを出した子の記録先（builder なら `build-NN/questions.md`、architect なら
+    `design/design-questions.md`。`source` のブランチの上にある）から読む
+  - 問いが指す成果物の記述（issue.md の受け入れ基準、design-delta の該当節など）
+- [ ] `items` の問いを、次の順に本文でまとめて示す。問いには番号を振る
+  1. 現在地: 取り込んだフェーズの PR と、答えを待っているビルドを数行で
+  2. 問いごとに
+     - どのフェーズ・ビルドの、どの作業で出た問いか（`id` と種別。ビルドならそのビルドが何をするものか）
+     - そこに至った経緯: その子がそれまでに決めたことと、これまでの判断のうち、この問いに関わるもの
+     - 問いの本文・選択肢・推奨（要約しない。子が選択肢ごとに失うものを示していれば、それも）
+     - 判断の拠り所になる成果物の記述（パスと節、要点）
+     - 監督が自分で答えなかった理由（会話に控えたもの。無ければ `conductor asks` の振り分けから示す）
+     - 答えると再開されるビルドと、答えを待ち続けるビルド
+  3. 答え方: 番号ごとに、選択肢か自由文で答えればよいこと
   - `ask` が `deferred-consent` の待ち（最後のビルドの同意ゲート）は、先にそのビルドの worktree を Step 2 で用意し
     （答えを待つ blocked で外しているため）、conductor ブランチを取り込んでから、その worktree で次の出力を要約せずに示し、
     **項目ごとに**ユーザーの決定（同意 / 退ける など）を受け取る。高として扱う異議には、ユーザーが受け入れると書いた言葉も受け取る
@@ -199,6 +215,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" ledger consent-list build-NN {c
 ```
 
   （`--all` は、最後のビルドの子の同意ゲートと同じくサイクル全体の項目を並べるため）
+- [ ] 返事を問いごとに対応づける。答えの無い問いや、どの選択肢か読み取れない答えは推測で埋めず、その問いだけを
+  本文で尋ね直す
 - [ ] 答えを渡すビルドを `conductor slots {cycle} --answered {build,...} --json` に渡し、`launch` に返ったビルドだけを
   再開する（並列数と事後同意の制限は再開にも効く）。残りのビルドの答えは会話に控え、次に `launch` に返ったときに渡す。
   architect・close の待ちはそのまま再開する
@@ -306,8 +324,9 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor parse {出力ファ�
   指示ファイルにある（成果物のパスは `step.directory` から辿る）。答えの値は `ask.safe.safe` から選ぶ（迷ったら
   `ask.safe.default`）。`ask.declaresRisk` の問いで受け入れうる答え（questions、review-findings の `proceed`）には、
   受け入れるリスクの申告（`--harm 高|中 --premises <ref,...>`、無ければ `--no-risk`）を添える
-- **`user`**: `AskUserQuestion` を出さず、子に問いを記録させる。同意ゲート（`ask.category` が `consent`）も
-  こちらに固定され、監督は答えない
+- **`user`**: その場では尋ねず、子に問いを記録させる。同意ゲート（`ask.category` が `consent`）も
+  こちらに固定され、監督は答えない。自分で答えなかった理由（ユーザーに固定された種別、`escalate` の設定、
+  「問いへの答え方」の上げる条件、launch が拒んだ理由）を会話に控える（「待っている問いを尋ねる」で示す）
 
 ```bash
 # supervisor: 監督の答え（拒まれたら答えずに、下の user の手順でユーザーに上げる）
@@ -614,14 +633,15 @@ Step 0 で控えたリポジトリの指示が人に選ばせると定めてい�
 
 ## ユーザーに上げるとき
 
-子の問いは `--escalate` で記録させて積み、「待っている問いを尋ねる」でまとめて尋ねる。障害（error）・
-2回目の violation・stepProblems・`check-pr` の不合格・設定の変化（digest の食い違い）は、その場で尋ねる。
-どちらも `AskUserQuestion` で、次を含めて尋ねる。
+子の問いは `--escalate` で記録させて積み、「待っている問いを尋ねる」でまとめて、本文で経緯を説明してから
+尋ねる（`AskUserQuestion` は使わない）。
 
-- どのフェーズの、どの問いか（`id` と種別）
-- 子の問いの本文（要約しない）
-- 監督が自分で答えなかった理由（launch が拒んだならその理由）
-- 選択肢（子が示したもの）
+障害（error）・2回目の violation・stepProblems・`check-pr` の不合格・設定の変化（digest の食い違い）は、その場で
+`AskUserQuestion` で尋ねる。次を含める。
+
+- どのフェーズの、何が起きたか
+- 子の出力・`problems`（要約しない）
+- 選択肢
 
 ユーザーの回答は「回答（ユーザーの判断）」として `--from user` で子に渡す。ユーザーが「監督に任せる」と
 答えても、監督は判断しない。ユーザーが答える問いへの `--from supervisor` は launch が拒むので、ユーザーに答えを求める。
