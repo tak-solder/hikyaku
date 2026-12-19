@@ -25,14 +25,23 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr body close {cycle}
   - 手を入れなかったが気づいた点（このサイクルの記録に根拠の無い、古そうな記述）と、G10 で示したリファクタの提案
     （宛先 `refactor`）があれば、本文に並べる
   - Hikyaku への報告（宛先 `upstream` の候補と、G10 で `workflow` から移したもの）があれば、「Hikyaku への報告」の節に
-    次のコードブロックで並べる。ユーザーがそのままコピーして Hikyaku の issue（簡易フィードバック）に貼れるようにする
-    - 1件1行の `- [ ] {報告内容}` にする。報告内容は、どのスキル・手順で何が起きたかを1文で書く
+    次のコードブロックで並べる。コードブロックの中身が、そのまま Hikyaku の issue（簡易フィードバック）の本文になるようにする
+    - 「Hikyaku の版」には `node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" version` の出力を書く
+    - 「報告」は1件1行の `- [ ] {報告内容}` にする。報告内容は、どのスキル・手順で何が起きたかを1文で書く
     - プロジェクトの名前・機能名・ファイル名・コードを含めず、一般化して書く（Hikyaku のリポジトリは公開されている）
-    - コードブロックの直後に、貼り先（`https://github.com/tak-solder/hikyaku/issues/new?template=feedback-quick.yml`）と
-      「詳しく伝えたい項目は、詳しいフィードバックの issue を別に立ててください」を1行ずつ添える
+    - コードブロックの直後に、次の3つを1行ずつ添える
+      - 起票先: `https://github.com/tak-solder/hikyaku/issues/new?template=feedback-quick.md`（本文をコードブロックの中身で置き換える）
+      - 「Hikyaku のリポジトリは公開されています。起票する前に全文を読み、プロジェクトの固有名が残っていないか確かめてください」
+      - 「詳しく伝えたい項目は、詳しいフィードバックの issue を別に立ててください」
 
 ````markdown
-```
+```markdown
+## Hikyaku の版
+
+3.3.2
+
+## 報告
+
 - [ ] tasklist add --dry-run を続けて実行すると、新しいビルド同士の依存を評価できない
 - [ ] G3 で、どの案でも同じになる判断が示されず、選ばずに決まったことに気づけない
 ```

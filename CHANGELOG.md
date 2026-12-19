@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.3.2]
+
+### Changed
+
+- **close の PR の「Hikyaku への報告」のコードブロックを、そのまま issue の本文として起票できる形にした**: `skills/close-cycle/steps/pr.md` は、コードブロックに「Hikyaku の版」（`hikyaku version` の出力）と「報告」（`- [ ] {報告内容}` の1件1行）の見出しを並べ、中身全体を issue の本文にする。コードブロックの直後には、起票先のリンク・公開リポジトリなので全文を読む案内・詳しいフィードバックの案内を添える。あわせて「簡易フィードバック」の issue テンプレートを、フォーム（`feedback-quick.yml`）から本文を置き換えるだけの Markdown テンプレート（`.github/ISSUE_TEMPLATE/feedback-quick.md`）にした。フォームでは報告を1つの欄に貼り、版を別の欄に書く必要があったため
+
+### Migration
+
+- 対応は不要です。簡易フィードバックの起票先が `issues/new?template=feedback-quick.md` に変わりました。フォームにあった「公開してよいかの確認」の必須のチェックは無くなり、PR の本文とテンプレートの案内で、起票する前に全文を読むよう伝えます
+
 ## [3.3.1]
 
 ### Changed
