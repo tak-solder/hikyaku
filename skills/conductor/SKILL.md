@@ -48,7 +48,7 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
   監督は選ばない（並列数が 1 でも同じ）。architect・close-cycle は常に1つずつ
 - **走りきる。** ユーザーに上げる問いは、その場で尋ねずに子に記録させ（`--escalate`）、それに依存しない
   ビルドを先に進める。待っている問いは、走っている子も着手できるビルドも無くなったときにまとめて尋ねる
-  （走っている子がいる間に `AskUserQuestion` で止まると、その子の完了を処理できない）。待ちは
+  （走っている子がいる間に答えを待って止まると、その子の完了を処理できない）。待ちは
   `conductor waiting` が記録から導く（保存しない）。障害（error）・2回目の violation・stepProblems・
   `check-pr` の不合格は、従来どおりその場でユーザーに上げる
 - **監督は安全側にだけ倒す。** 監督の答えは `conductor launch --from supervisor` で渡し、CLI が
@@ -106,7 +106,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context architect {cycle}
     null なら、下の確認に「子の worktree には依存関係が無い。`[conductor] worktree_setup` にインストールのコマンドを書いて
     コミットする」と添える
 
-- [ ] **ユーザーに1回だけ確認する**（`AskUserQuestion`）。次を示し、進めてよいかを尋ねる
+- [ ] **ユーザーに1回だけ確認する**。次を本文で示し、進めてよいかを尋ねてターンを終える（前提が問いと選択肢に
+  収まらないので `AskUserQuestion` は使わない。「ユーザーに上げるとき」）
 
 ```
 サイクル {cycle}（profile: {profile}）を {ARCHITECT / BUILD / CLOSE} から進めます。
@@ -187,9 +188,17 @@ git push origin {conductor}
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor waiting {cycle} --json
 ```
 
-- [ ] `items` の問いを、`AskUserQuestion` でまとめて尋ねる。各問いの本文・選択肢・推奨は、問いを出した
-  子の記録先（builder なら `build-NN/questions.md`、architect なら `design/design-questions.md`。`source` の
-  ブランチの上にある）から読み、要約せずに示す
+子の問いの前提（子の出力・成果物・それまでの判断）はユーザーに伝わっていないので、「ユーザーに上げるとき」に従い、
+`AskUserQuestion` を使わずに本文で説明してから尋ねる。
+
+- [ ] 判断に必要な情報を集める
+  - 進捗: メインの作業ツリー（conductor ブランチ）での `cycle status {cycle}` と、`conductor waiting` のテキスト出力
+  - これまでの判断: `ledger answers {cycle}`（監督が答えた問い）と、この会話でユーザーが答えた問い
+  - 各問いの本文・選択肢・推奨: 問いを出した子の記録先（builder なら `build-NN/questions.md`、architect なら
+    `design/design-questions.md`。`source` のブランチの上にある）から読む
+  - 問いが指す成果物の記述（issue.md の受け入れ基準、design-delta の該当節など）
+- [ ] `items` の問いを、「ユーザーに上げるとき」の本文の形でまとめて示す。監督が自分で答えなかった理由は会話に
+  控えたものを示し、無ければ `conductor asks` の振り分けから示す
   - `ask` が `deferred-consent` の待ち（最後のビルドの同意ゲート）は、先にそのビルドの worktree を Step 2 で用意し
     （答えを待つ blocked で外しているため）、conductor ブランチを取り込んでから、その worktree で次の出力を要約せずに示し、
     **項目ごとに**ユーザーの決定（同意 / 退ける など）を受け取る。高として扱う異議には、ユーザーが受け入れると書いた言葉も受け取る
@@ -199,6 +208,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" ledger consent-list build-NN {c
 ```
 
   （`--all` は、最後のビルドの子の同意ゲートと同じくサイクル全体の項目を並べるため）
+- [ ] 返事を問いごとに対応づける（「ユーザーに上げるとき」）
 - [ ] 答えを渡すビルドを `conductor slots {cycle} --answered {build,...} --json` に渡し、`launch` に返ったビルドだけを
   再開する（並列数と事後同意の制限は再開にも効く）。残りのビルドの答えは会話に控え、次に `launch` に返ったときに渡す。
   architect・close の待ちはそのまま再開する
@@ -295,7 +305,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor parse {出力ファ�
   2回目も食い違えば、`stepProblems` と `body` を示してユーザーに上げる。`--cwd` の付け忘れ（記録が別の worktree にある）
   なら、示された `--cwd` で読み直す
 - 障害・2回目の violation・stepProblems・`check-pr` の不合格をその場で尋ねている間も、ほかの子は走り続ける。
-  答えを受け取ったら、届いていた通知を順に処理する
+  返事を待つ間に届いた通知は処理する（「ユーザーに上げるとき」）
 
 #### gate
 
@@ -306,8 +316,9 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor parse {出力ファ�
   指示ファイルにある（成果物のパスは `step.directory` から辿る）。答えの値は `ask.safe.safe` から選ぶ（迷ったら
   `ask.safe.default`）。`ask.declaresRisk` の問いで受け入れうる答え（questions、review-findings の `proceed`）には、
   受け入れるリスクの申告（`--harm 高|中 --premises <ref,...>`、無ければ `--no-risk`）を添える
-- **`user`**: `AskUserQuestion` を出さず、子に問いを記録させる。同意ゲート（`ask.category` が `consent`）も
-  こちらに固定され、監督は答えない
+- **`user`**: その場では尋ねず、子に問いを記録させる。同意ゲート（`ask.category` が `consent`）も
+  こちらに固定され、監督は答えない。自分で答えなかった理由（ユーザーに固定された種別、`escalate` の設定、
+  「問いへの答え方」の上げる条件、launch が拒んだ理由）を会話に控える（「待っている問いを尋ねる」で示す）
 
 ```bash
 # supervisor: 監督の答え（拒まれたら答えずに、下の user の手順でユーザーに上げる）
@@ -546,8 +557,9 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready conductor {cycle} --pr
   architect とビルドの PR）、本文の一覧に追記する（追記した本文をファイルに書き、`pr update-body --pr {PR} --body-file {ファイル}`）。
   レビュアーのアサイン（上の手順。依頼済みの相手には重ねて依頼しない）を行い、PR の URL を示して
   **終了**する
-- [ ] 追記するものが無ければ、PR の URL を示し、最後の PR の指摘にビルドを足して対応するかをユーザーに
-  尋ねる（`AskUserQuestion`）。対応しないなら、マージ後の再開を案内して**終了**する
+- [ ] 追記するものが無ければ、最後の PR の指摘にビルドを足して対応するかをユーザーに尋ねる（指摘はユーザーが
+  PR で読んでいるので、PR の URL を問いの文に入れれば `AskUserQuestion` でよい）。対応しないなら、マージ後の
+  再開を案内して**終了**する
 - [ ] 対応するなら、対応する指摘をユーザーから受け取る（PR のコメントの URL と内容。監督は指摘を選ばない）。
   architect のブランチ（`branch verify architect {cycle}` の `expected`）が残っていれば、前回の追加設計が
   途中で止まっている。そのこともユーザーに示す
@@ -615,13 +627,32 @@ Step 0 で控えたリポジトリの指示が人に選ばせると定めてい�
 ## ユーザーに上げるとき
 
 子の問いは `--escalate` で記録させて積み、「待っている問いを尋ねる」でまとめて尋ねる。障害（error）・
-2回目の violation・stepProblems・`check-pr` の不合格・設定の変化（digest の食い違い）は、その場で尋ねる。
-どちらも `AskUserQuestion` で、次を含めて尋ねる。
+2回目の violation・stepProblems・`check-pr` の不合格・設定の変化（digest の食い違い）などは、その場で尋ねる。
 
-- どのフェーズの、どの問いか（`id` と種別）
-- 子の問いの本文（要約しない）
-- 監督が自分で答えなかった理由（launch が拒んだならその理由）
-- 選択肢（子が示したもの）
+**尋ね方は、判断に必要な前提がユーザーに伝わっているかで決める。** 監督が読んだ子の出力・成果物・記録と、
+監督がそれまでに下した判断は、ユーザーには見えていない。`AskUserQuestion` のダイアログには問いと選択肢しか
+載らず、開いている間は直前の本文も見えないことがある。
+
+- 前提が問いと選択肢の文に収まるとき（ユーザーが自分で見ているもの、たとえば PR の URL を添えれば足りるとき）だけ、
+  `AskUserQuestion` で尋ねる
+- 収まらなければ、`AskUserQuestion` を使わず、前提を本文で説明してから判断を求め、ターンを終えて返事を待つ。
+  子の問いは常にこちら
+
+本文では、次のうち当てはまるものを示す。問いが複数なら番号を振る。
+
+- 現在地: 取り込んだフェーズの PR、走っている子、答えを待っているビルドを数行で
+- 何が起きたか: どのフェーズ・ビルドの、どの作業か（子の問いなら `id` と種別。ビルドならそのビルドが何をするものか）
+- そこに至った経緯: 子がそれまでに決めたことと、これまでの判断（`ledger answers` とユーザーの答え）のうち関わるもの
+- 子の問いの本文・選択肢・推奨、または子の出力・`problems`・`reason`（要約しない。子が選択肢ごとに失うものを
+  示していれば、それも）
+- 判断の拠り所になる成果物の記述（パスと節、要点）
+- 監督が自分で答えなかった・対処しなかった理由（launch が拒んだならその理由）
+- 答えごとに監督が次に何をするか（再開・取り込み・終了と、再開されるビルド・待ち続けるビルド）
+- 答え方: 番号ごとに、選択肢か自由文で答えればよいこと
+
+返事は問いごとに対応づける。答えの無い問いや、どの選択肢か読み取れない答えは推測で埋めず、その問いだけを
+本文で尋ね直す。返事を待つ間に子の完了の通知が届いたら、ふだんどおり処理する。処理を終えても返事が無ければ、
+待っている問いを番号で1行指してターンを終える（新しい本文に埋もれさせない）。
 
 ユーザーの回答は「回答（ユーザーの判断）」として `--from user` で子に渡す。ユーザーが「監督に任せる」と
 答えても、監督は判断しない。ユーザーが答える問いへの `--from supervisor` は launch が拒むので、ユーザーに答えを求める。
