@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
-- **close の PR の「Hikyaku への報告」のコードブロックを、そのまま issue の本文として起票できる形にした**: `skills/close-cycle/steps/pr.md` は、報告を `- [ ] [影響度] {報告内容}（発生した版: {版}）` の1件1行で影響度の高い順に並べ、影響度の尺度の行と合わせてコードブロックの中身全体を issue の本文にする。起票のリンク（Markdown のリンク）・公開リポジトリなので全文を読む案内・詳しいフィードバックの案内は、コードブロックの外に置く。あわせて「簡易フィードバック」の issue テンプレートを、フォーム（`feedback-quick.yml`）から本文を置き換えるだけの Markdown テンプレート（`.github/ISSUE_TEMPLATE/feedback-quick.md`）にした。フォームでは報告を1つの欄に貼り、版を別の欄に書く必要があったため
+- **close の PR の「Hikyaku への報告」のコードブロックを、そのまま issue の本文として起票できる形にした**: `skills/close-cycle/steps/pr.md` は、報告を `- [ ] [影響度] {報告内容}（発生した版: {版}）` の1件1行で影響度の高い順に並べ、コードブロックの中身全体を issue の本文にする。起票のリンク（Markdown のリンク）・公開リポジトリなので全文を読む案内・詳しいフィードバックの案内は、コードブロックの外に置く。あわせて「簡易フィードバック」の issue テンプレートを、フォーム（`feedback-quick.yml`）から本文を置き換えるだけの Markdown テンプレート（`.github/ISSUE_TEMPLATE/feedback-quick.md`）にした。フォームでは報告を1つの欄に貼り、版を別の欄に書く必要があったため
 - **`upstream` の候補に重要度（影響度）を付ける**: 「永続化すること」の `upstream` の行は `[高]`・`[中]`・`[低]` を付けられるようになり、`upstream` に限って低も書ける（Hikyaku への報告で、リポジトリのどの置き場にも載らないため）。close-cycle の G10 は Hikyaku への報告を重要度で落とさず、当て直した重要度を影響度にする。基準は `skills/close-cycle/references/persistence.md`
 - **`hikyaku promotions` が、`upstream` と `workflow` の候補に発生した版を添える**: 出どころ（`build-NN/handoff.md` など）と同じ作業単位の `progress.jsonl` に現れた Hikyaku の版を、JSON では `versions`、テキストでは `（版: …）` で返す
 
