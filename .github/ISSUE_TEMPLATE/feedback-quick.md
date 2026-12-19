@@ -2,6 +2,7 @@
 name: 簡易フィードバック
 about: close-cycle の PR の「Hikyaku への報告」のコードブロックを、本文にそのまま貼って送る
 title: "[feedback] Hikyaku への報告"
+labels: ["feedback"]
 ---
 
 <!--

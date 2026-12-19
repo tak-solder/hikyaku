@@ -1,6 +1,7 @@
 name: 詳しいフィードバック
 description: Hikyaku を使っていて起きた問題や改善の提案を、1件ずつ詳しく送る
 title: "[feedback] "
+labels: ["feedback"]
 body:
   - type: markdown
     attributes:
