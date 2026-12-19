@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 各エントリには「何が変わったか」と「利用者に必要な対応」を書きます。設計判断の経緯は issue と `docs/` を参照してください。
 
+## [3.3.2]
+
+### Changed
+
+- **close の PR の「Hikyaku への報告」のコードブロックを、そのまま issue の本文として起票できる形にした**: `skills/close-cycle/steps/pr.md` は、報告を `- [ ] [影響度] {報告内容}（発生した版: {版}）` の1件1行で影響度の高い順に並べ、コードブロックの中身全体を issue の本文にする。起票のリンク（Markdown のリンク）・公開リポジトリなので全文を読む案内・詳しいフィードバックの案内は、コードブロックの外に置く。あわせて「簡易フィードバック」の issue テンプレートを、フォーム（`feedback-quick.yml`）から本文を置き換えるだけの Markdown テンプレート（`.github/ISSUE_TEMPLATE/feedback-quick.md`）にした。フォームでは報告を1つの欄に貼り、版を別の欄に書く必要があったため
+- **`upstream` の候補に重要度（影響度）を付ける**: 「永続化すること」の `upstream` の行は `[高]`・`[中]`・`[低]` を付けられるようになり、`upstream` に限って低も書ける（Hikyaku への報告で、リポジトリのどの置き場にも載らないため）。close-cycle の G10 は Hikyaku への報告を重要度で落とさず、当て直した重要度を影響度にする。基準は `skills/close-cycle/references/persistence.md`
+- **`hikyaku promotions` が、`upstream` と `workflow` の候補に発生した版を添える**: 出どころ（`build-NN/handoff.md` など）と同じ作業単位の `progress.jsonl` に現れた Hikyaku の版を、JSON では `versions`、テキストでは `（版: …）` で返す
+
+### Migration
+
+- 対応は不要です。影響度の無い `upstream` の行もこれまでどおり読めます（close-cycle が G10 で重要度を当て直します）。簡易フィードバックの起票先は `issues/new?template=feedback-quick.md` に変わりました。フォームにあった「公開してよいかの確認」の必須のチェックは無くなり、PR の本文とテンプレートの案内で、起票する前に全文を読むよう伝えます
+
 ## [3.3.1]
 
 ### Changed

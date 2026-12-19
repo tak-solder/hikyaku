@@ -15,6 +15,9 @@ import {
 import { register } from "../lib/registry.mts";
 import { openCycle } from "../lib/workspace.mts";
 
+/** Hikyaku への報告に回りうる宛先 */
+const REPORTABLE_KINDS: Candidate["kind"][] = ["upstream", "workflow"];
+
 register({
   name: "promotions",
   summary: "サイクルの記録から、永続化の候補と役に立たなかった記述を集める",
@@ -36,6 +39,9 @@ register({
     "",
     "宛先ごと・候補ごとに approval を返します。decisions・constraints 宛ては consent（同意が要る変更）、",
     "それ以外は confirm（確認）です。G10 はこの区分で提示を分けます。",
+    "",
+    "宛先が upstream と workflow の候補には、出どころと同じ作業単位の progress.jsonl に現れた",
+    "Hikyaku の版（versions）を添えます。Hikyaku への報告に、どの版で起きたかを書くためです。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const { config, context: ctx } = openCycle(args, operands[0]);
@@ -51,7 +57,12 @@ register({
       // decisions・constraints 宛ては同意（G10 で同意と確認を分けて示す）
       approval: candidateApproval(items[0] as Candidate),
       note: excluded.has(target) ? "対象外" : uncreated.has(target) ? "未作成" : undefined,
-      items: items.map((item) => ({ ...item, approval: candidateApproval(item) })),
+      items: items.map((item) => ({
+        ...item,
+        approval: candidateApproval(item),
+        // Hikyaku への報告に回りうる宛先だけ（upstream と、G10 で upstream に移しうる workflow）
+        ...(REPORTABLE_KINDS.includes(item.kind) ? { versions: collected.versions[item.source] ?? [] } : {}),
+      })),
     }));
     const unhelpful = groupUnhelpful(collected.unhelpful);
 
@@ -77,7 +88,8 @@ register({
           for (const item of group.items) {
             const tags = [item.importance, item.written ? "済" : undefined].filter((t) => t !== undefined).join("・");
             const reasons = item.reasons === undefined ? "" : `（防ぐ: ${item.reasons.prevents} / 立つ: ${item.reasons.basis}）`;
-            lines.push(`  ${tags === "" ? "" : `[${tags}] `}${item.text}${reasons}  ← ${item.source}`);
+            const versions = item.versions === undefined ? "" : `（版: ${item.versions.length === 0 ? "記録なし" : item.versions.join(", ")}）`;
+            lines.push(`  ${tags === "" ? "" : `[${tags}] `}${item.text}${reasons}  ← ${item.source}${versions}`);
           }
           lines.push("");
         }

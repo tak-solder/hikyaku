@@ -22,6 +22,8 @@ rule の書き方は [rule-writing.md](rule-writing.md)、close-cycle での扱�
 - **低は、どの置き場にも書かない。** 高は必ず残す。中は下の表の 0〜2 に当てはまるときだけ残す
   （機械で防げず、狭い rule にもできない中は書かない。rule を読むコストが、守りたいセッションの
   コストを上回るため）
+- **`upstream` だけは低も書く。** Hikyaku への報告で、このリポジトリのどの置き場にも載らず、読むコストを
+  生まないため。重要度は、Hikyaku を使う人の誰に起きても同じ害が出るとして、この表で判定する（報告では影響度と呼ぶ）
 - **3〜5 と 7（スキル・`workflow`・`conventions`・フック）には高だけを置く。** ユーザーの指示でも、
   複数のフェーズで挙がっていても、中をここへ上げない
 - **ユーザーに直された・指示されたことは、それだけでは重要度の根拠にならない。** 進め方への指示
@@ -88,12 +90,12 @@ handoff.md と retrospective.md は、同じ見出しと行の形で書く。`hi
 - `conventions` [高]: マイグレーションは 1 PR 1 ファイルに保つ（ユーザーの指示）（防ぐ: 2 ファイルの移行の片方だけが戻され、本番のスキーマとコードがずれた / 立つ: いまのリリースの手順 / 重要度: 高）
 - `skill:release-db` [高]: 破壊的な移行の公開手順。順を誤ると本番のデータが消える（build-02 と build-05 で同じ手順を踏んだ）
 - `rule:.claude/rules/billing-tests.md` [高] 済: 請求バッチのテストは並列で実行すると通ってしまう
-- `upstream`: tasklist add --dry-run が相互依存を評価できない
+- `upstream` [中]: tasklist add --dry-run が相互依存を評価できない
 ```
 
 - 宛先: `refactor`（なくす）、`overview` / `decisions` / `constraints` / `conventions` / `glossary`（`document-guide.md` の論理名）、
   `workflow`、`skill:<名前>`、`rule:<rule ファイルのパスか glob>`、`hook`、`upstream`
-- 重要度: `[高]` か `[中]`。低は書かない。`upstream` には付けない
+- 重要度: `[高]` か `[中]`。低は書かない。`upstream` は `[高]`・`[中]`・`[低]` のどれか（1. の表で判定する）
 - `済`: そのビルドの PR で既に書いたもの（rule）。close-cycle は書き直さず、束ねる・見直す対象にする
 - 本文: そのまま置き場に書ける文面と、根拠を括弧で。1件1行（続きは字下げして書く）
 - 理由: 基準になるもの（`conventions`・`workflow`・`constraints`・`skill:` など、守らせる文面）は、行末に
