@@ -41,6 +41,9 @@ test("parseCandidate: 宛先・重要度・済を読み、書式の崩れは理�
   assert.deepEqual(parseCandidate("`upstream`: dry-run が評価できない"), {
     target: "upstream", kind: "upstream", importance: undefined, written: false, text: "dry-run が評価できない",
   });
+  assert.deepEqual(parseCandidate("`upstream` [低]: 案内の語が揺れる"), {
+    target: "upstream", kind: "upstream", importance: "低", written: false, text: "案内の語が揺れる",
+  }, "upstream は Hikyaku への報告なので、影響度の低も書ける");
   assert.match(String(parseCandidate("`learnings` [高]: 落とし穴")), /宛先が不明/);
   assert.match(String(parseCandidate("`conventions`: 重要度なし")), /重要度/);
   assert.match(String(parseCandidate("`conventions` [低]: 些細")), /低の知見は書きません/);
@@ -100,6 +103,34 @@ test("promotions: handoff・振り返り・design-delta から集め、読めな
   const text = succeeds(directory, "promotions", "001");
   assert.match(text, /constraints（未作成）/);
   assert.match(text, /読めなかった行/);
+});
+
+test("promotions: upstream と workflow の候補に、出どころの作業単位の記録に現れた版を添える", (t) => {
+  const directory = workspace(t, true);
+  write(directory, `${CYCLE}/build-01/handoff.md`, [
+    "# Build 01 申し送り", "", "## 永続化すること", "",
+    "- `upstream` [中]: dry-run が相互依存を評価できない",
+    "- `constraints` [高]: 1 分あたり 100 件まで（build-01 で確認）",
+  ].join("\n"));
+  write(directory, `${CYCLE}/build-01/progress.jsonl`, [
+    { at: "2026-12-01T00:00:00Z", skill: "builder", step: "plan", result: "done", hikyaku: "3.3.0" },
+    { at: "2026-12-02T00:00:00Z", skill: "builder", step: "implement", result: "done", hikyaku: "3.3.1" },
+    { at: "2026-12-03T00:00:00Z", skill: "builder", step: "review", result: "done", hikyaku: "3.3.1" },
+  ].map((event) => JSON.stringify(event)).join("\n") + "\n");
+  write(directory, `${CYCLE}/build-02/retrospective.md`, "## 永続化すること\n\n- `workflow` [中]: 承認の前に要約を示す\n");
+
+  const output = JSON.parse(succeeds(directory, "promotions", "001", "--json")) as {
+    candidates: { target: string; items: { importance: string; versions?: string[] }[] }[];
+  };
+  const items = (target: string) => output.candidates.find((c) => c.target === target)?.items ?? [];
+  assert.deepEqual(items("upstream")[0]?.versions, ["3.3.0", "3.3.1"]);
+  assert.equal(items("upstream")[0]?.importance, "中");
+  assert.deepEqual(items("workflow")[0]?.versions, [], "記録の無い作業単位は空");
+  assert.equal(items("constraints")[0]?.versions, undefined, "報告に回らない宛先には添えない");
+
+  const text = succeeds(directory, "promotions", "001");
+  assert.match(text, /dry-run が相互依存を評価できない {2}← build-01\/handoff\.md（版: 3\.3\.0, 3\.3\.1）/);
+  assert.match(text, /承認の前に要約を示す {2}← build-02\/retrospective\.md（版: 記録なし）/);
 });
 
 test("context build-NN: overview などは出さず、自動で読み込まれない conventions だけを出す", (t) => {

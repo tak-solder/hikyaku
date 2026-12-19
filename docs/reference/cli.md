@@ -91,7 +91,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 |---|---|
 | `promotions [<cycle>]` | サイクルを締めるとき。各ビルドとサイクルに属す patch の `handoff.md`、各フェーズの `retrospective.md`、`design-delta.md` から、永続化の候補と「役に立たなかった記述」を集めて束ねる |
 
-`promotions` は集めて束ねるだけで、取捨選択はしません。重複の判定、マージ済みのコードとの照合、重要度の見直しは close-cycle が行います。書式どおりに読めなかった行も捨てずに返すので、候補を落としたまま気づかないことはありません。考え方は [知見の置き場](../configuration/persistence.md) にあります。
+`promotions` は集めて束ねるだけで、取捨選択はしません。重複の判定、マージ済みのコードとの照合、重要度の見直しは close-cycle が行います。書式どおりに読めなかった行も捨てずに返すので、候補を落としたまま気づかないことはありません。`upstream` と `workflow` 宛ての候補には、出どころと同じ作業単位の `progress.jsonl` に現れた Hikyaku の版を添えます。close の PR の「Hikyaku への報告」に、どの版で起きたかを書くためです。考え方は [知見の置き場](../configuration/persistence.md) にあります。
 
 | コマンド | いつ使うか |
 |---|---|

@@ -26,6 +26,11 @@ export const UNHELPFUL_HEADING = "役に立たなかった記述";
 export const PLANNED_HEADING = "永続ドキュメントの更新予定";
 
 export type Importance = "高" | "中";
+/**
+ * upstream の影響度。重要度と同じ尺度で、低も書ける（Hikyaku への報告で、このリポジトリに置く知見ではないため、
+ * 読むコストを生まない。persistence.md）
+ */
+export type CandidateImportance = Importance | "低";
 export const UNHELPFUL_REASONS = ["古い", "自明", "無関係"] as const;
 export type UnhelpfulReason = (typeof UNHELPFUL_REASONS)[number];
 
@@ -41,7 +46,7 @@ export interface Candidate {
   target: string;
   /** 宛先の種類。論理名は doc */
   kind: "doc" | "refactor" | "workflow" | "skill" | "rule" | "hook" | "upstream";
-  importance: Importance | undefined;
+  importance: CandidateImportance | undefined;
   /** 行末の `（防ぐ: … / 立つ: … / 重要度: …）`。書かれていなければ持たない */
   reasons?: CriterionReasons;
   /** そのビルドの PR で既に書いたもの */
@@ -80,6 +85,11 @@ export interface Collected {
   unparsed: Unparsed[];
   /** 読んだファイル（サイクルのディレクトリからの相対パス） */
   sources: string[];
+  /**
+   * 出どころごとの、同じ作業単位の progress.jsonl に現れた Hikyaku の版（現れた順）。
+   * Hikyaku への報告に、どの版で起きたかを添えるため。記録が無い・読めなければ空
+   */
+  versions: Record<string, string[]>;
 }
 
 /**
@@ -206,8 +216,8 @@ export function parseCandidate(item: string): Omit<Candidate, "source"> | string
   if (kind === undefined) {
     return `宛先が不明です: ${target}（使えるのは ${[...DOC_DEFINITIONS.map((d) => d.name), ...PLAIN_TARGETS, "skill:<名前>", "rule:<パス>"].join(" / ")}）`;
   }
-  if (match[2] === "低") return "重要度が低の知見は書きません（persistence.md）";
-  const importance = match[2] as Importance | undefined;
+  if (match[2] === "低" && kind !== "upstream") return "重要度が低の知見は書きません（persistence.md）";
+  const importance = match[2] as CandidateImportance | undefined;
   if (importance === undefined && kind !== "upstream") return "重要度（[高] か [中]）がありません";
   const body = parseCriterionReasons(match[4] as string);
   if (typeof body === "string") return body;
@@ -266,12 +276,22 @@ export function promotionSources(cycleDirectory: string): string[] {
   return found;
 }
 
+/** 作業単位の progress.jsonl に現れた Hikyaku の版（現れた順に重複なく）。読めなければ空 */
+export function unitVersions(unitDirectory: string): string[] {
+  try {
+    return [...new Set(readProgress(unitDirectory).flatMap((event) => (event.hikyaku === undefined ? [] : [event.hikyaku])))];
+  } catch {
+    return [];
+  }
+}
+
 export function collectPromotions(cycleDirectory: string): Collected {
-  const collected: Collected = { candidates: [], unhelpful: [], planned: [], unparsed: [], sources: [] };
+  const collected: Collected = { candidates: [], unhelpful: [], planned: [], unparsed: [], sources: [], versions: {} };
 
   for (const source of promotionSources(cycleDirectory)) {
     const text = readFileSync(join(cycleDirectory, source), "utf8");
     collected.sources.push(source);
+    collected.versions[source] = unitVersions(dirname(join(cycleDirectory, source)));
 
     for (const item of sectionItems(text, PLANNED_HEADING)) {
       if (!isNone(item)) collected.planned.push({ text: item, source });
