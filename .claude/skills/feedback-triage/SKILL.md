@@ -54,7 +54,6 @@ gh api "repos/tak-solder/hikyaku/issues?state=open&per_page=100&page=1" --jq '[.
 
 - [ ] issue ごとに、報告・影響度・分類・根拠・直し方の案を並べて示す。直すものは影響度の高い順に並べる
 - [ ] どれを直すか、どう束ねて PR にするかをユーザーに尋ねる。決まるまで修正に入らない。
-  問いが4つ以上になるなら、AskUserQuestion の前に質問ボード（ask-on-artifact）を使う
 
 ## 4. 直す
 
