@@ -18,7 +18,8 @@
     - 設計質問の回答: `cycles/{cycle}/design/design-questions.md`（存在する場合）
     - 既存コード調査: `cycles/{cycle}/design/codebase-survey.md`（存在する場合）
     - 永続ドキュメント: `overview` / `constraints` / `decisions` のパス
-  - 観点の例: Minimal（既存資産の最大活用・低リスク）/ Clean（関心分離・長期保守性）/ Pragmatic（中間）
+  - 観点の例: Minimal（新しい部品・層・依存を足さない。既存の部品をなくすことも含む）/ Clean（関心分離・長期保守性）/
+    Pragmatic（中間）。部品を足す判断では Minimal を必ず入れる
   - 既存データの移行が要る判断では、移行せずに既存データを消す（作り直す）案も1つ入れる。消してよいかは
     ユーザーが G3 で決める（この案を入れたら、`--harm` は全案で最も重い害として申告する）
   - 各案に「影響ファイル」「主要コンポーネントの責務」「Trade-off」を返させる

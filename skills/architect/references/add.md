@@ -24,4 +24,4 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step restart architect {cycle} 
 ```
 
   既に architect のブランチがあり、`step status architect {cycle}` でこの回が途中まで進んでいれば、
-  中断からの再開として区切り直さない
+  中断からの再開として区切り直さない（残りが publish だけなら前の回の終わりなので、区切る）

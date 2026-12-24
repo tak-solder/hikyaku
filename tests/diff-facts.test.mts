@@ -185,12 +185,12 @@ test("collectMarkerFacts: 同じファイルでの移動だけの行は事実に
     ]),
     PATTERNS,
   );
-  assert.deepEqual(facts, { deletedTests: [], addedSkips: [], assertionChanges: [] });
+  assert.deepEqual(facts, { deletedTests: [], renamedTests: [], addedSkips: [], assertionChanges: [] });
 });
 
 test("collectMarkerFacts: テストでないファイルの行は印を含んでも数えない", () => {
   const facts = collectMarkerFacts(hunks("src/runner.ts", [["-", 3, '  test("x")'], ["+", 4, "  foo.skip(1)"]]), PATTERNS);
-  assert.deepEqual(facts, { deletedTests: [], addedSkips: [], assertionChanges: [] });
+  assert.deepEqual(facts, { deletedTests: [], renamedTests: [], addedSkips: [], assertionChanges: [] });
 });
 
 test("collectMarkerFacts: [diff] で足した印で拾える", () => {
@@ -277,6 +277,7 @@ function emptyFacts(overrides: Partial<DiffFacts> = {}): DiffFacts {
     base: { name: "main", ref: "main", mergeBase: "0123456789" },
     files: [],
     deletedTests: [],
+    renamedTests: [],
     addedSkips: [],
     assertionChanges: [],
     deletedTestFiles: [],
@@ -315,6 +316,50 @@ test("renderFactsPr: 調べきれなかったときは「該当なし」と書�
   assert.doesNotMatch(out, /該当なし/);
   assert.match(out, /最後まで調べられませんでした/);
   assert.match(out, /merge-base を求められません/);
+});
+
+/** tests/a.test.ts の hunk を並べた diff から、印の事実を集める */
+function factsOf(...bodies: [removed: string[], added: string[]][]) {
+  const diff = ["diff --git a/tests/a.test.ts b/tests/a.test.ts", "--- a/tests/a.test.ts", "+++ b/tests/a.test.ts"];
+  bodies.forEach(([removed, added], index) => {
+    diff.push(`@@ -${index * 100 + 1},${removed.length} +${index * 100 + 1},${added.length} @@`);
+    diff.push(...removed.map((line) => `-${line}`), ...added.map((line) => `+${line}`));
+  });
+  return collectMarkerFacts(parseUnifiedDiff(`${diff.join("\n")}\n`), PATTERNS);
+}
+
+test("renderFactsPr: 足しただけのアサーションは件数にまとめ、消したアサーションを打ち切りで隠さない", () => {
+  const added = Array.from({ length: 25 }, (_, index) => `  expect(a${index}).toBe(1);`);
+  const facts = factsOf([[], added], [["  expect(gone).toBe(1);"], []], [["  expect(b).toBe(1);"], ["  expect(b).toBeTruthy();"]]);
+  assert.equal(facts.assertionChanges.length, 28, "事実としては全件を持つ（--format json で読める）");
+  const out = renderFactsPr(emptyFacts(facts), "");
+  assert.match(out, /（削除） `expect\(gone\)/);
+  assert.match(out, /（追加） `expect\(b\)\.toBeTruthy/, "書き換えた側の追加は1行ずつ並べる");
+  assert.match(out, /`tests\/a\.test\.ts`: 足しただけの行 25 件/);
+  assert.doesNotMatch(out, /expect\(a0\)|ほか/);
+});
+
+test("collectMarkerFacts: 同じ hunk で1対1に対応する宣言は、削除ではなく文言の変更にする", () => {
+  const renamed = factsOf([['test("adds two", () => {'], ['test("adds two numbers", () => {']]);
+  assert.deepEqual(renamed.deletedTests, []);
+  assert.deepEqual(renamed.renamedTests.map((fact) => [fact.text, fact.to]), [['test("adds two", () => {', 'test("adds two numbers", () => {']]);
+  assert.match(renderFactsPr(emptyFacts(renamed), ""), /文言の変更（旧 → 新）[\s\S]*adds two.* → .*adds two numbers/);
+
+  const merged = factsOf([['test("a", () => {', 'test("b", () => {'], ['test("a and b", () => {']]);
+  assert.deepEqual([merged.deletedTests.length, merged.renamedTests.length], [2, 0], "数がそろわなければ削除として並べる");
+  const apart = factsOf([['test("a", () => {'], []], [[], ['test("z", () => {']]);
+  assert.equal(apart.deletedTests.length, 1, "別の hunk の宣言とは対応させない");
+  const skipped = factsOf([['it("a", () => {'], ['it.skip("a", () => {']]);
+  assert.deepEqual([skipped.deletedTests.length, skipped.addedSkips.length], [1, 1], "スキップへの書き換えは文言の変更にしない");
+});
+
+test("findMarker: 読み飛ばす件数の skip は印として数えず、条件つきのスキップは数える", () => {
+  for (const line of ["const page = { skip: 10, take: 5 };", "items.skip(10)", "findMany({ skip: 0 })"]) {
+    assert.equal(findMarker(DEFAULT_SKIP_MARKERS, line), undefined, line);
+  }
+  for (const line of ['test("x", { skip: true }, () => {', 'test("x", { skip: !process.env.CI }, () => {', 'test.skip("x", () => {', "test.skip(isCI)"]) {
+    assert.notEqual(findMarker(DEFAULT_SKIP_MARKERS, line), undefined, line);
+  }
 });
 
 // ---------------------------------------------------------------------------

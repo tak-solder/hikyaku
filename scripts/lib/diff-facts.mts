@@ -64,6 +64,8 @@ export interface FileHunks {
   path: string;
   from?: string;
   lines: HunkLine[];
+  /** 各 hunk の先頭の、lines での位置。無ければ全体を1つの hunk とみなす */
+  hunkStarts?: number[];
 }
 
 const C_ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\", a: "\x07", b: "\b", f: "\f", v: "\v" };
@@ -168,6 +170,7 @@ export function parseUnifiedDiff(diff: string): FileHunks[] {
         // 0 行の側は、行番号が「直前の行」を指す
         if (oldLeft === 0) oldLine += 1;
         if (newLeft === 0) newLine += 1;
+        (current.hunkStarts ??= []).push(current.lines.length);
       }
     }
     if (current.path === "" && renameTo !== undefined) {
@@ -190,39 +193,63 @@ export interface MarkerFact {
 
 export interface AssertionFact extends MarkerFact {
   side: "-" | "+";
+  /** 同じ hunk に消した行が無い追加。既存の行を変えていないので、描画では件数にまとめる */
+  addedOnly?: true;
+}
+
+/** 文言だけが変わったとみられるテストの宣言（line と text は変更前、to は変更後） */
+export interface RenamedTestFact extends MarkerFact {
+  to: string;
 }
 
 export interface MarkerFacts {
   deletedTests: MarkerFact[];
+  renamedTests: RenamedTestFact[];
   addedSkips: MarkerFact[];
   assertionChanges: AssertionFact[];
 }
 
+/** hunk ごとの行 */
+function hunksOf(file: FileHunks): HunkLine[][] {
+  const starts = file.hunkStarts ?? [0];
+  return starts.map((start, index) => file.lines.slice(start, starts[index + 1]));
+}
+
 /**
  * テストファイルの増減の行から、印の事実を集める。
- * 同じファイルの反対側に同じ文（前後の空白を除く）がある行は、移動・字下げの変更とみなして並べない
+ * 同じファイルの反対側に同じ文（前後の空白を除く）がある行は、移動・字下げの変更とみなして並べない。
+ * 同じ hunk で消えた宣言と足した宣言の印と数がそろえば、削除ではなく文言の変更として並べる
  */
 export function collectMarkerFacts(hunks: FileHunks[], patterns: DiffPatterns, skipPaths: Set<string> = new Set()): MarkerFacts {
-  const facts: MarkerFacts = { deletedTests: [], addedSkips: [], assertionChanges: [] };
+  const facts: MarkerFacts = { deletedTests: [], renamedTests: [], addedSkips: [], assertionChanges: [] };
   for (const file of hunks) {
     if (skipPaths.has(file.path) || classifyPath(patterns, file.path) !== "test") continue;
     const removed = new Set(file.lines.filter((line) => line.side === "-").map((line) => line.text.trim()));
     const added = new Set(file.lines.filter((line) => line.side === "+").map((line) => line.text.trim()));
-    for (const line of file.lines) {
-      const text = line.text.trim();
-      if (text === "") continue;
-      const opposite = line.side === "-" ? added : removed;
-      if (opposite.has(text)) continue;
-      const base = { path: file.path, line: line.line, text };
-      if (line.side === "-") {
-        const marker = findMarker(patterns.testDeclarations, line.text);
-        if (marker !== undefined) facts.deletedTests.push({ ...base, marker });
-      } else {
-        const marker = findMarker(patterns.skipMarkers, line.text);
-        if (marker !== undefined) facts.addedSkips.push({ ...base, marker });
+    for (const hunk of hunksOf(file)) {
+      const addedOnly = !hunk.some((line) => line.side === "-");
+      const oldTests: MarkerFact[] = [];
+      const newTests: MarkerFact[] = [];
+      for (const line of hunk) {
+        const text = line.text.trim();
+        if (text === "") continue;
+        const opposite = line.side === "-" ? added : removed;
+        if (opposite.has(text)) continue;
+        const base = { path: file.path, line: line.line, text };
+        const declaration = findMarker(patterns.testDeclarations, line.text);
+        if (declaration !== undefined) (line.side === "-" ? oldTests : newTests).push({ ...base, marker: declaration });
+        if (line.side === "+") {
+          const marker = findMarker(patterns.skipMarkers, line.text);
+          if (marker !== undefined) facts.addedSkips.push({ ...base, marker });
+        }
+        const assertion = findMarker(patterns.assertionMarkers, line.text);
+        if (assertion !== undefined) {
+          facts.assertionChanges.push({ ...base, marker: assertion, side: line.side, ...(addedOnly ? { addedOnly: true as const } : {}) });
+        }
       }
-      const assertion = findMarker(patterns.assertionMarkers, line.text);
-      if (assertion !== undefined) facts.assertionChanges.push({ ...base, marker: assertion, side: line.side });
+      const paired = oldTests.length === newTests.length && oldTests.every((old, index) => old.marker === newTests[index]?.marker);
+      if (paired) facts.renamedTests.push(...oldTests.map((old, index) => ({ ...old, to: (newTests[index] as MarkerFact).text })));
+      else facts.deletedTests.push(...oldTests);
     }
   }
   return facts;
@@ -420,6 +447,7 @@ function emptyFacts(input: DiffFactsInput, mergeBase: string | undefined, notice
     base: { ...input.base, mergeBase },
     files: [],
     deletedTests: [],
+    renamedTests: [],
     addedSkips: [],
     assertionChanges: [],
     deletedTestFiles: [],
@@ -672,6 +700,21 @@ interface Section {
   lines: string[];
 }
 
+/**
+ * アサーションの行。消した・書き換えた行を先に並べ、足しただけの行はファイルごとの件数にまとめる
+ * （追加が多いと、消したアサーションが PR の節の打ち切りに隠れるため。1行ずつは --format json で読める）
+ */
+function assertionLines(facts: AssertionFact[]): string[] {
+  const line = (fact: AssertionFact) => `- ${code(`${fact.path}:${fact.line}`)}（${fact.side === "-" ? "削除" : "追加"}） ${code(fact.text)}`;
+  const counts = new Map<string, number>();
+  for (const fact of facts) if (fact.addedOnly === true) counts.set(fact.path, (counts.get(fact.path) ?? 0) + 1);
+  return [
+    ...facts.filter((fact) => fact.side === "-").map(line),
+    ...facts.filter((fact) => fact.side === "+" && fact.addedOnly !== true).map(line),
+    ...[...counts].map(([path, count]) => `- ${code(path)}: 足しただけの行 ${count} 件`),
+  ];
+}
+
 function factSections(facts: DiffFacts): Section[] {
   const sections: Section[] = [
     {
@@ -681,10 +724,14 @@ function factSections(facts: DiffFacts): Section[] {
       ),
     },
     { title: "削除されたテストの宣言", lines: facts.deletedTests.map((fact) => `- ${code(`${fact.path}:${fact.line}`)} ${code(fact.text)}`) },
+    {
+      title: "テストの宣言の文言の変更（旧 → 新）",
+      lines: facts.renamedTests.map((fact) => `- ${code(`${fact.path}:${fact.line}`)} ${code(fact.text)} → ${code(fact.to)}`),
+    },
     { title: "追加されたスキップの印", lines: facts.addedSkips.map((fact) => `- ${code(`${fact.path}:${fact.line}`)} ${code(fact.text)}`) },
     {
       title: "アサーションの行の変更（緩和かどうかは判定していない）",
-      lines: facts.assertionChanges.map((fact) => `- ${code(`${fact.path}:${fact.line}`)}（${fact.side === "-" ? "削除" : "追加"}） ${code(fact.text)}`),
+      lines: assertionLines(facts.assertionChanges),
     },
     {
       title: "設定の宣言の変更",

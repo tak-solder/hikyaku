@@ -14,8 +14,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" diff facts build-{NN} {cycle}
 
 - [ ] doc-reviewer を `--context agreement` で起動する（起動方法は SKILL.md の「doc-reviewer の起動」）
   - 渡す情報: 差分の事実、`issue.md`、`test-spec.md`（スキップしたなら無し）、`plan.md`（「実装ステップ」と「マージ時点のデータ安全」の節を見させる）
-  - `mode: agent` なら事実の出力を委任のプロンプトにそのまま含める。`mode: process` なら出力を
-    `.git` の中（`git rev-parse --git-path hikyaku/diff-facts-build-{NN}.md` の場所）に保存し、そのパスを `--files` に含める
+  - 事実の出力は `.git` の中（`git rev-parse --git-path hikyaku/diff-facts-build-{NN}.md` の場所）に保存し、そのパスを渡す
 - [ ] 指摘ごとに、直すか理由を返すかを決める
   - 合意（issue.md・test-spec.md）に沿うように直せるものは直し、verify と同じ検証を通す
   - 直さないもの（合意の範囲内だと説明できる、意図した変更である）は、理由を1行で書く

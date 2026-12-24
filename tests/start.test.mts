@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { cli, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
+import { cli, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 
 // start: フェーズの冒頭の準備（作業サイクルの記録・ブランチ・状態・セッション名）
 
@@ -161,4 +161,44 @@ test("pr title / session title: conductor は --build-title が無ければサ�
 test("pr title: conductor でサイクルの要約が空なら区切りごと詰める", (t) => {
   const directory = workspace(t, true);
   assert.equal(succeeds(directory, "pr", "title", "conductor", "001").trim(), "[hikyaku] 001-test: conductor");
+});
+
+test("start: 状態は、並行する別のビルドではなく対象のビルドの成果物を示す", (t) => {
+  const directory = designed(t);
+  succeeds(directory, "tasklist", "add", "001", "--title", "通知");
+  for (const build of ["build-01", "build-03"]) write(directory, `docs/hikyaku/cycles/001-test/${build}/issue.md`);
+  git(directory, "add", "-A");
+  git(directory, "commit", "-q", "-m", "issues");
+  assert.equal(start(directory, "build-03", "--dry-run").data["state"].resumeAt, "build-03/plan.md");
+});
+
+test("next: origin にブランチがあっても作業の記録が無ければ、着手中と分けて示す", (t) => {
+  const directory = designed(t);
+  const remote = temporaryDirectory(t);
+  git(remote, "init", "--quiet", "--bare");
+  git(directory, "remote", "add", "origin", remote);
+  const branch = "hikyaku/001-test/build-01";
+  git(directory, "push", "-q", "origin", "main", `main:${branch}`);
+  const next = () => JSON.parse(succeeds(directory, "next", "001", "--no-fetch", "--json"));
+  assert.deepEqual([next().available, next().inProgress, next().inProgressWithoutRecord], [[], ["1"], ["1"]]);
+  const text = succeeds(directory, "next", "001", "--no-fetch");
+  assert.match(text, /ブランチあり（記録なし/);
+  assert.doesNotMatch(text, /着手中/);
+
+  git(directory, "switch", "-q", "-c", branch);
+  const event = { at: "2026-11-20T00:00:00.000Z", skill: "builder", step: "plan", result: "done" };
+  write(directory, "docs/hikyaku/cycles/001-test/build-01/progress.jsonl", `${JSON.stringify(event)}\n`);
+  git(directory, "add", "-A");
+  git(directory, "commit", "-q", "-m", "plan");
+  git(directory, "push", "-q", "origin", branch);
+  git(directory, "switch", "-q", "main");
+  assert.deepEqual([next().inProgress, next().inProgressWithoutRecord], [["1"], []]);
+});
+
+test("cycle use: サイクル設定の値の誤りを、次のフェーズまで持ち越さずに止める", (t) => {
+  const directory = committed(t);
+  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", '[consent]\ndeferred = "maybe"\n');
+  const result = cli(directory, "cycle", "use", "001");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /\[consent\]\.deferred/);
 });

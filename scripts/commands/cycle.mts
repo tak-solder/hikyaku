@@ -384,6 +384,8 @@ register({
     }
 
     const record = findCycle(loadCycles(config.hikyakuRoot), key);
+    // サイクルを作った直後に呼ばれるので、サイクル設定の誤りをここで止める（次のフェーズのコマンドまで持ち越さない）
+    loadConfig({ root: flagString(args, "root"), cycleDir: cycleDir(config.hikyakuRoot, record), closedCycle: record.status !== "active" });
     const name = cycleDirName(record);
     const path = localPath(config.hikyakuRoot);
     // 壊れた栞に上書きできないと、復旧手段が無くなる。読めなければ無視して上書きする

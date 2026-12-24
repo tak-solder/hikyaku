@@ -982,9 +982,16 @@ export function itemLine(item: TimedItem): string {
   return `${label} ${item.open.id}（いつ: ${item.open.when}・決める人: ${whoLabel(item.open.who)}）: ${item.open.summary}`;
 }
 
-/** directive の notices に載せる行（1事項1行） */
+/**
+ * directive の notices に載せる行（1事項1行）。ユーザーが決める事項には、推奨を決まったものとして
+ * 成果物に書かせず、すでに出ている決定は記録させるための案内を添える
+ */
 export function noticeLines(summary: LedgerSummary): string[] {
-  return summary.due.map(itemLine);
+  return summary.due.map((item) =>
+    item.open.who === "user"
+      ? `${itemLine(item)} — 推奨を決まったものとして成果物に書かず、ユーザーに尋ねる。答えは（すでに出ていればそれを）ledger decide で記録する`
+      : itemLine(item),
+  );
 }
 
 /** JSON に出す形 */

@@ -125,7 +125,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next {phase} {cycle}
   受け付けない。メッセージに従って直す
 - `skipped` は、指示ファイルがスキップを指示する場合だけ。理由を `--reason` に書く
 - 合意の範囲を変えることになったら（実装中に依頼が広がった、レビューで方針が変わった）、`scope` を
-  `done` で報告し直す。そこから後ろはやり直しになり、P1 の合意も取り直す
+  `done` で報告し直す。そこから後ろはやり直しになり、P1 の合意も取り直す。通常のサイクルへ切り替えるときも同じで、
+  続く fit の「通常のサイクルへ引き継ぐ」を行う
 - 報告したら、progress.jsonl（`patch resolve` の `unitDirectory`）をコミット & push する。
   指示ファイルにコミット・push の時機の定めがあれば（implement / verify / review / publish）、そちらに従う
 - publish（PR の本文の仕上げと公開）の記録はコミットしないローカルの記録に入る。publish では何もコミット・push しない

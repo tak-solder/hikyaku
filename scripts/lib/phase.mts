@@ -127,6 +127,8 @@ export function deriveState(
   record: CycleRecord,
   builds: BuildRecord[],
   mergedIds?: Set<string> | undefined,
+  /** 中断点を求めるビルド。並行するビルドの成果物を示さないために、対象が決まっている呼び出し元が渡す */
+  targetId?: string | undefined,
 ): CycleState {
   const mergePending =
     mergedIds === undefined
@@ -187,7 +189,7 @@ export function deriveState(
   // 中断点の特定は「いま手元で何をしているか」というツリーローカルの問いなので、
   // HEAD 基準の builds を使う。ここで base 基準を使うと、マージ待ちで完了済みの
   // 先行ビルドが「未完了」に混ざり、スタック中に中断点が古いビルドへ戻る。
-  const incomplete = builds.filter((build) => !isComplete(build));
+  const incomplete = builds.filter((build) => !isComplete(build) && (targetId === undefined || build.id === targetId));
 
   // 着手済みの（＝成果物が1つでもある）ビルドがあれば、その中断点を返す
   for (const build of incomplete) {

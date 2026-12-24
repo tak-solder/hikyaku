@@ -305,7 +305,9 @@ test("noticeLines: 期限が来た・過ぎた事項を1事項1行にする", (t
   const lines = noticeLines(summarize(readLedger(dir), timeline({ architect: [ev("10:30", "architect", "survey")], "build-01": [ev("11:00", "builder", "plan")] })));
   assert.equal(lines.length, 2);
   assert.match(lines[0] ?? "", /期限が来た未決事項 plan\.1（いつ: now・決める人: ユーザー）: 対象の利用者/);
+  assert.match(lines[0] ?? "", /ユーザーに尋ねる.*ledger decide/, "ユーザーが決める事項は、推奨のまま進めさせない");
   assert.match(lines[1] ?? "", /期限を過ぎた未決事項 architect\.2.*AI（architect）/);
+  assert.doesNotMatch(lines[1] ?? "", /ユーザーに尋ねる/);
 });
 
 // ---------------------------------------------------------------------------

@@ -27,6 +27,7 @@ import {
   docPrompt,
   nativeSecurityReason,
   parseClaudeResult,
+  nextAction,
   parseCodexResult,
   planReview,
   reviewAction,
@@ -228,6 +229,7 @@ register({
     "",
     "Claude では Edit / Write / NotebookEdit を禁じ、Codex は読み取り専用のサンドボックスで",
     "起動します。レビューは指摘を返すだけで、修正はメインのセッションが行います。",
+    "claude code には、ルートの REVIEW.md を取る git fetch だけを許可します。それでも拒まれたら警告（warnings）を出します。",
     "",
     "空の結果、claude の is_error、0 以外の終了コード、[review] timeout（分）の超過は失敗として",
     "終了コード 1 を返します。空の結果を指摘0件と取り違えないためです。",
@@ -312,8 +314,16 @@ register({
         ].join("\n"),
       );
     }
-    emit({ ...plan, round, dryRun, commandLine, output: outputPath, seconds, result: outcome.text }, () =>
-      [`${plan.kind} のレビュー（${plan.provider}・ラウンド ${round}・${seconds} 秒）: ${outputPath}`, "", outcome.text].join("\n"),
+    const warnings = outcome.warnings ?? [];
+    const next = nextAction(plan, round);
+    emit({ ...plan, round, dryRun, commandLine, output: outputPath, seconds, result: outcome.text, warnings, next: next ?? null }, () =>
+      [
+        `${plan.kind} のレビュー（${plan.provider}・ラウンド ${round}・${seconds} 秒）: ${outputPath}`,
+        ...warnings.map((warning) => `! ${warning}`),
+        "",
+        outcome.text,
+        ...(next === undefined ? [] : ["", next]),
+      ].join("\n"),
     );
   },
 });

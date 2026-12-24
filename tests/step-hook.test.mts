@@ -284,3 +284,15 @@ test("step hook stop: セッションの切り替え（handover）を記録し�
   const message = "切り替えます。\n\n<hikyaku-blocked>\n見込みが上限を超えるため\nhandover: implement\n</hikyaku-blocked>";
   assert.equal(hook(directory, { session_id: SESSION, last_assistant_message: message }), undefined, "handover の blocked は規約どおりの止まり方");
 });
+
+test("step hook stop: 記録した問いを待つ blocked（waiting: <ID>）は、台帳で裏取りできれば止めない", (t) => {
+  const directory = built(t);
+  const opened = JSON.parse(succeeds(directory, "ledger", "open", "build-01", "001", "--type", "question", "--who", "user", "--when", "now", "--summary", "丸め方", "--json"));
+  const id = opened.record.id as string;
+  const blocked = (item: string) => `<hikyaku-blocked>\nwaiting: ${item}\n</hikyaku-blocked>`;
+  assert.equal(hook(directory, { session_id: SESSION, last_assistant_message: blocked(id) }), undefined);
+  assert.match(hook(directory, { session_id: SESSION, last_assistant_message: blocked("build-01.99") })?.reason ?? "", /試したこと/, "指す先が無ければ従来どおり検査する");
+
+  write(directory, `${BUILD}/decisions.jsonl`, "壊れた行\n");
+  assert.equal(hook(directory, { session_id: SESSION, last_assistant_message: blocked(id) }), undefined, "台帳を読めなければ止めない");
+});

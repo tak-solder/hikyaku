@@ -286,6 +286,31 @@ test("pr create: Draft に対応していなければ Draft を外して作り�
   assert.deepEqual(posts.map((call) => call.find((arg) => arg.startsWith("draft="))), ["draft=true", "draft=false"]);
 });
 
+test("pr create: いまの HEAD を含むマージ済みの PR があれば作らずに返し、同じ名前で切り直したブランチでは作る", (t) => {
+  const directory = workspace(t, true);
+  onBranch(directory, "hikyaku/001-test/build-01");
+  const commit = (message: string): string => {
+    const run = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: directory, encoding: "utf8" });
+    run("commit", "-q", "--allow-empty", "-m", message);
+    return run("rev-parse", "HEAD").trim();
+  };
+  const sha = commit("done");
+  const branch = "hikyaku/001-test/build-01";
+  const closed = `GET repos/{owner}/{repo}/pulls?state=closed&base=${encodeURIComponent(CONDUCTOR)}&head={owner}:${encodeURIComponent(branch)}&per_page=100`;
+  const pullOf = (merged_at: string | null) => ({ number: 5, html_url: "https://github.com/o/r/pull/5", title: "t", merged_at, head: { ref: branch, sha } });
+  const gh = cloudGh(t, directory, { "GET repos/{owner}/{repo}/pulls": { stdout: [] }, [closed]: { stdout: [pullOf("2026-12-01T00:00:00Z")] } });
+  const dry = () => JSON.parse(gh.run("pr", "create", "build-01", "001", "--base", CONDUCTOR, "--dry-run", "--json").stdout);
+  assert.deepEqual([dry().pr, dry().merged, dry().created], [5, true, false]);
+  assert.match(dry().note, /publish の done/);
+
+  gh.routes({ "GET repos/{owner}/{repo}/pulls": { stdout: [] }, [closed]: { stdout: [pullOf(null)] } });
+  assert.equal(dry().pr, null, "マージせずに閉じた PR は使わない");
+
+  gh.routes({ "GET repos/{owner}/{repo}/pulls": { stdout: [] }, [closed]: { stdout: [pullOf("2026-12-01T00:00:00Z")] } });
+  commit("次の回");
+  assert.equal(dry().pr, null, "前の回の PR に含まれないコミットがあれば、新しい PR を作る");
+});
+
 test("pr update-body: REST で本文を差し替える", (t) => {
   const directory = workspace(t, true);
   write(directory, "body.md", "新しい本文\n");
