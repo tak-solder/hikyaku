@@ -40,8 +40,8 @@ design-delta が永続側の内容を再掲していたら、それは冗長と�
 
 ### context: tasklist の入力
 - レビュー対象: tasklist.md の変更後の一覧・依存グラフと、今回追加・更新された issue.md の本文。
-  build-manager の承認（G6）前段で、まだファイルに書き込まれていない。委任元プロンプトに
-  内容を直接含めて渡す（ファイルパスでは読めない）
+  build-manager の承認（G6）前段で、まだ元の場所には書き込まれていない。
+  一時ファイルのパスで渡される
 - 参照（ファイルパスで渡される）: `cycles/{cycle}/planning/user-stories.md`, `cycles/{cycle}/design/design-delta.md`（存在する場合）,
   `cycles/{cycle}/design/contracts.md`（存在する場合）,
   見積もりのガイド（委任元が `hikyaku tokens guide` の示すパスを渡す）と、予測ピークの判定の帯（`mergeHint` / `estimateLimit`。委任元プロンプトで渡される）
@@ -80,7 +80,7 @@ builder フェーズ段階の成分が整合しているか。tasklist.md 側の
   `cycles/{cycle}/design/design-delta.md`, `cycles/{cycle}/design/contracts.md`（存在する場合）
 
 ### context: agreement の入力
-- 差分の事実（`hikyaku diff facts` の出力。委任元プロンプトに含めるか、ファイルパスで渡される）
+- 差分の事実（`hikyaku diff facts` の出力。ファイルパスで渡される）
 - 参照: `cycles/{cycle}/build-{NN}/issue.md`, `cycles/{cycle}/build-{NN}/test-spec.md`（スキップしたビルドには無い）,
   `cycles/{cycle}/build-{NN}/plan.md`（「実装ステップ」と「マージ時点のデータ安全」の節）
 - 必要なら、事実に挙がったファイルの差分を作業ツリーで読んでよい（Read のみ）
@@ -180,7 +180,7 @@ builder フェーズ段階の成分が整合しているか。tasklist.md 側の
   - 根拠: 該当する実装ステップの引用と、対応シナリオが無いことを示せる
 - 境界値・異常系の欠落: 正常系のシナリオしか無く、境界値・異常系の記述が無い
   - 根拠: 対象のメソッド/機能と、欠けている観点（境界値/異常系のどちらか）を示せる
-- Given/When/Then具体性不足: フォーマットで求められる具体的な値を欠き、検証可能性が無い記述
+- Given/When/Then具体性不足: フォーマットで求められる具体的な値を欠き、検証可能性が無い記述（Then の「変更前の実行結果と同じ」は具体的とみなす）
   - 根拠: 該当シナリオを引用し、何が具体的でないかを示せる
 - 重複シナリオ: 同一の検証観点を持つシナリオが複数存在する
   - 根拠: 重複する2つのシナリオを示せる

@@ -121,8 +121,8 @@ register({
     // 止まるとき（待機中のビルドなど）は作らない（残ったブランチが着手中の印に見えるため）
     const remote = await listRemoteBranches(config.repoRoot);
     const views = await resolveViews(config, context, { remoteTips: remote.tips, fetch: !flagBoolean(args, "no-fetch") });
-    const state = deriveState(context.directory, context.record, views.builds, views.mergedIds);
     const build = /^build-\d+$/.test(phase) ? findBuild(views.builds, phase) : undefined;
+    const state = deriveState(context.directory, context.record, views.builds, views.mergedIds, build?.id);
     // サイクルの依存（#161）。ビルドの着手と、スパイクに依存する設計の着手（#151）のときだけ読む（git を読むため）
     const readsDependencies = (build !== undefined && state.phase === "building") || (phase === "architect" && state.phase === "architecting");
     const cycleWaits = readsDependencies ? await pendingCycleDependencies(config, context.record) : [];

@@ -5,7 +5,7 @@ import { basename, dirname, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
 import { branchName, defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
-import { currentBranch } from "../lib/git.mts";
+import { currentBranch, gitSync } from "../lib/git.mts";
 import { ghRest, prRef } from "../lib/github.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
@@ -40,6 +40,26 @@ function removeDraft(path: string | undefined, repoRoot: string): boolean {
   return true;
 }
 
+/**
+ * 同じ向きのマージ済みの PR のうち、いまの HEAD を含むもの。ブランチ名は回をまたいで使い回されるので、
+ * 名前だけでは決めない。確かめられなければ undefined（これまでどおり PR を作る側に進む）
+ */
+async function mergedPull(cwd: string, base: string, head: string): Promise<any | undefined> {
+  let closed: any;
+  try {
+    closed = await ghRest(cwd, `repos/{owner}/{repo}/pulls?state=closed&base=${encodeURIComponent(base)}&head={owner}:${encodeURIComponent(head)}&per_page=100`);
+  } catch {
+    return undefined;
+  }
+  return (Array.isArray(closed) ? closed : []).find(
+    (pull) =>
+      pull?.head?.ref === head &&
+      typeof pull.merged_at === "string" &&
+      typeof pull.head.sha === "string" &&
+      gitSync(cwd, ["merge-base", "--is-ancestor", "HEAD", pull.head.sha]) !== undefined,
+  );
+}
+
 register({
   name: "pr create",
   summary: "フェーズの Draft PR を作る（同じ向きで開いている PR があれば作らずに返す）",
@@ -55,6 +75,9 @@ register({
     "",
     "GitHub の REST（gh api）で作るので、gh の GraphQL が使えない環境（Claude Code のクラウドのセッションなど）でも",
     "動きます。作る前に、同じ head と base で開いている PR を探し、あれば作らずにそれを返します（created: false）。",
+    "開いている PR が無くても、いまの HEAD を含む PR がマージ済みなら、作らずにそれを返します（merged: true）。公開の記録は",
+    "ローカルにしか無く、別のマシンでは公開が済んでいないように見えるためです。同じ名前のブランチを切り直して",
+    "コミットを足した回（追加設計など）の HEAD は前の PR に含まれないので、新しい PR を作ります。",
     "Draft に対応していないリポジトリでは、Draft を外して作り直し、draft: false を返します。",
     "",
     "--dry-run は、作る PR（タイトル・base・head）と、開いている PR があればそれを返し、作りません。",
@@ -104,6 +127,14 @@ register({
       const draftRemoved = dryRun ? false : removeDraft(bodyFile, cwd);
       const found = { pr: existing.number, url: existing.html_url, base, head, title: existing.title, draft: existing.draft === true, created: false, dryRun, draftRemoved };
       emit(found, () => `同じ向きの PR が開いています（作りません）: ${found.url}`);
+      return;
+    }
+    const merged = await mergedPull(cwd, base, head);
+    if (merged !== undefined) {
+      const draftRemoved = dryRun ? false : removeDraft(bodyFile, cwd);
+      const note = "この PR はマージ済みです。公開とレビュアーの依頼は飛ばし、この URL を --pr に添えて publish の done を報告してください";
+      const found = { pr: merged.number, url: merged.html_url, base, head, title: merged.title, draft: false, created: false, merged: true, note, dryRun, draftRemoved };
+      emit(found, () => `マージ済みの PR があります（作りません）: ${found.url}\n${note}`);
       return;
     }
     if (dryRun) {

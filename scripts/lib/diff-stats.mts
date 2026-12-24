@@ -103,10 +103,11 @@ const IDENTIFIER = /[A-Za-z0-9_$]/;
  * （`it(` が `submit(` に、`test(` が `latest(` に当たらないように）
  */
 /**
- * 印に見えるが印ではない書き方。照合の前に行から消す（正規表現リテラルの `.test(`、`require.resolve(`）。
+ * 印に見えるが印ではない書き方。照合の前に行から消す（正規表現リテラルの `.test(`、`require.resolve(`、
+ * 読み飛ばす件数の `.skip(10)` と `{ skip: 10`）。件数が変数や式のときは本物のスキップの条件と区別できないので消さない。
  * 既定の印の誤検出を防ぐためのもので、[diff] の追加の印にも同じく効く
  */
-const NOT_MARKERS = [/\/[gimsuyd]*\.test\(/g, /\brequire\.resolve\(/g];
+const NOT_MARKERS = [/\/[gimsuyd]*\.test\(/g, /\brequire\.resolve\(/g, /\.skip\(\s*\d[\d_]*\s*\)/g, /\{\s*skip:\s*\d[\d_]*(?=\s*[,}]|\s*$)/g];
 
 export function findMarker(markers: string[], rawLine: string): string | undefined {
   const line = NOT_MARKERS.reduce((text, pattern) => text.replace(pattern, (match) => " ".repeat(match.length)), rawLine);

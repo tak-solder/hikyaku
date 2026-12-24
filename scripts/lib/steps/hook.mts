@@ -23,7 +23,8 @@ import { join } from "node:path";
 import { loadConfig, type ResolvedConfig } from "../config.mts";
 import { currentPatchPhase, patchUnitDirectory } from "../patch.mts";
 import { parseFinalText } from "../conductor.mts";
-import { cyclesPath, loadCycles } from "../cycles.mts";
+import { cycleDir, cyclesPath, loadCycles } from "../cycles.mts";
+import { isWaitingItem, readLedger } from "../ledger.mts";
 import { repoRoot } from "../paths.mts";
 import { nextCommand, type Directive } from "./directive.mts";
 import { directiveOf, locateSession } from "./locate.mts";
@@ -45,9 +46,10 @@ export function stopReason(input: StopInput): string | undefined {
   if (input.stop_hook_active === true) return undefined;
   if (typeof input.session_id !== "string" || input.session_id === "") return undefined;
   if (hasRunningBackgroundTask(input.background_tasks)) return undefined;
+  const from = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
   if (typeof input.last_assistant_message === "string") {
     // 切り替え（handover）の blocked は、下で記録を確かめるので、ここでは規約どおりの止まり方として読む
-    const parsed = parseFinalText(input.last_assistant_message, { isHandover: () => true });
+    const parsed = parseFinalText(input.last_assistant_message, { isHandover: () => true, isWaitingItem: (id) => waitsForAnswer(from, id) });
     if (parsed.outcome === "gate" || parsed.outcome === "done" || parsed.outcome === "blocked") return undefined;
     // blocked を出したが行き詰まりの報告が欠けている。続きを促さず、欠けた節を書き足すよう返す（1回だけ）
     if (parsed.outcome === "violation" && /<hikyaku-blocked>/.test(input.last_assistant_message) && /行き詰まりの報告/.test(parsed.reason ?? "")) {
@@ -55,7 +57,6 @@ export function stopReason(input: StopInput): string | undefined {
     }
   }
 
-  const from = typeof input.cwd === "string" && input.cwd !== "" ? input.cwd : process.cwd();
   if (!existsSync(join(repoRoot(from), ".hikyaku.config"))) return undefined;
   if (from !== process.cwd()) process.chdir(from);
 
@@ -78,6 +79,22 @@ export function stopReason(input: StopInput): string | undefined {
     "ユーザーへの問いで止まるところ、またはユーザーが中断や別の作業を指示したところなら、そのまま終えてかまいません（止めるのは1回だけです）。",
     "非対話で起動されている（conductor の子）なら、規約どおり最後にブロックを1つ出して終えてください。",
   ].join("\n");
+}
+
+/**
+ * blocked の waiting: <id> が、進行中のサイクルの台帳でユーザーの答えを待つ事項か。
+ * 台帳を読めなければ、止めない側（待っている）に倒す。裏取りは監督の conductor parse がもう一度行う
+ */
+function waitsForAnswer(from: string, id: string): boolean {
+  if (from !== process.cwd()) process.chdir(from);
+  try {
+    const { hikyakuRoot } = loadConfig();
+    return loadCycles(hikyakuRoot)
+      .filter((record) => record.status === "active")
+      .some((record) => readLedger(cycleDir(hikyakuRoot, record)).items.some((item) => item.open.id === id && isWaitingItem(item)));
+  } catch {
+    return true;
+  }
 }
 
 /** 終わった作業の状態。これ以外（実行中・待機中・不明）は、まだ動いているとみなす */

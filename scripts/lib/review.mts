@@ -124,6 +124,13 @@ export interface ReviewInvocation {
   outputFile: string | undefined;
 }
 
+/**
+ * /code-review が、origin/HEAD の参照の無いクローンでルートの REVIEW.md を取るために実行するコマンド。
+ * 許可が無いと拒まれ、リポジトリの観点が当たらないままレビューが終わる。`git fetch origin:*` のような前方一致で
+ * 許すと --upload-pack で任意のコマンドを実行できるので、この1本だけを完全一致で許す
+ */
+const REVIEW_MD_FETCH = "git fetch origin +HEAD:refs/code-review/origin-head";
+
 /** Claude で書き換えを伴うツールを禁じる。レビューは指摘だけを返し、修正はメインのセッションが行う */
 const CLAUDE_DISALLOWED = ["Edit", "Write", "NotebookEdit"];
 
@@ -160,6 +167,7 @@ export function buildInvocation(
     const args = ["-p", prompt, "--output-format", "json"];
     if (plan.model !== undefined) args.push("--model", plan.model);
     if (plan.effort !== undefined) args.push("--effort", plan.effort);
+    if (plan.style === "code-review") args.push("--allowedTools", `Bash(${REVIEW_MD_FETCH})`);
     args.push("--disallowedTools", ...CLAUDE_DISALLOWED);
     return { command: "claude", args, outputFile: undefined };
   }
@@ -238,6 +246,21 @@ export interface ReviewOutcome {
   text: string;
   /** ok でないときの理由 */
   problem: string | undefined;
+  /** 結果は使えるが、ユーザーに伝えること（REVIEW.md を取れなかったなど） */
+  warnings?: string[];
+}
+
+/**
+ * REVIEW.md の取得が拒まれていれば、その警告。ほかの拒否はレビューが別のコマンドで読み直すので知らせない。
+ * REVIEW.md の無いリポジトリでも取得は試みられるので、失敗にはしない
+ */
+function reviewMdWarnings(denials: unknown): string[] {
+  if (!Array.isArray(denials)) return [];
+  const commands = denials
+    .map((denial) => (denial as { tool_input?: { command?: unknown } } | null)?.tool_input?.command)
+    .filter((command): command is string => typeof command === "string" && /\bgit fetch\b|REVIEW\.md/.test(command));
+  if (commands.length === 0) return [];
+  return [`REVIEW.md を取るコマンドが拒否されました。REVIEW.md があるリポジトリなら、その観点はこのレビューに当たっていません: ${commands.join(" / ")}`];
 }
 
 /**
@@ -256,7 +279,7 @@ export function parseClaudeResult(stdout: string): ReviewOutcome {
   } catch {
     return { ok: false, text: "", problem: `claude の出力を JSON として読めません: ${stdout.slice(0, 200)}` };
   }
-  const record = (raw ?? {}) as { is_error?: unknown; result?: unknown; subtype?: unknown };
+  const record = (raw ?? {}) as { is_error?: unknown; result?: unknown; subtype?: unknown; permission_denials?: unknown };
   const text = typeof record.result === "string" ? record.result : "";
   if (record.is_error === true) {
     return { ok: false, text, problem: `claude がエラーを返しました（${String(record.subtype ?? "unknown")}）` };
@@ -268,7 +291,7 @@ export function parseClaudeResult(stdout: string): ReviewOutcome {
       problem: "claude が空の結果を返しました（/security-review なら origin/HEAD を確認してください）",
     };
   }
-  return { ok: true, text, problem: undefined };
+  return { ok: true, text, problem: undefined, warnings: reviewMdWarnings(record.permission_denials) };
 }
 
 /** codex exec -o が書き出した最後のメッセージを読む */
@@ -277,6 +300,19 @@ export function parseCodexResult(fileContent: string | undefined): ReviewOutcome
     return { ok: false, text: "", problem: "codex が結果を書き出しませんでした" };
   }
   return { ok: true, text: fileContent, problem: undefined };
+}
+
+/**
+ * review run の結果に添える、次にすること。直したあとに review action を呼ぶと、ユーザーに確かめるはずの
+ * 指摘が確かめられないまま入るので、結果を読む場所で知らせる（doc の対応は review action を通さない）
+ */
+export function nextAction(plan: Pick<ReviewPlan, "kind" | "maxRounds">, round: number): string | undefined {
+  if (plan.kind === "doc") return undefined;
+  const last = plan.maxRounds > 1 && round === plan.maxRounds;
+  return (
+    `次: 指摘を直す前に、review action ${plan.kind} を --round ${round} で呼ぶ` +
+    (last ? "（最後のラウンドなので、妥当な指摘があれば confirm が返る。ユーザーの答えを得てから直す）" : "")
+  );
 }
 
 /** ラウンドの境目は機械で決め、指摘の妥当性・重複・修正文は呼び出し元が判断する。 */

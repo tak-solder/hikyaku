@@ -5,7 +5,7 @@ import { join, relative } from "node:path";
 import { flagBoolean } from "../lib/args.mts";
 import { dependencyJson, pendingCycleDependencies } from "../lib/cycle-deps.mts";
 import { branchName, buildPhase } from "../lib/branch.mts";
-import { listRemoteBranches } from "../lib/git.mts";
+import { listRemoteBranches, readFileAtRef } from "../lib/git.mts";
 import { deriveState, phaseLabel, suggestCommand, suggestFor } from "../lib/phase.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
@@ -53,7 +53,9 @@ register({
     "更新します（作業ツリーにもローカルの {base} にも触りません）。失敗しても",
     "警告するだけで、着手可能・待機の判定は変わりません。--no-fetch で無効にできます。",
     "",
-    "着手中の表示には origin のブランチ一覧を使いますが、これも判定には影響しません。",
+    "origin にブランチがあるビルドは、着手可能から外して「着手中」に並べます。ブランチの先端に作業の記録",
+    "（build-NN/progress.jsonl）が無いと分かれば「ブランチあり（記録なし）」に分けます（JSON の inProgressWithoutRecord。",
+    "inProgress にも入ります）。先端のコミットが手元に無ければ分けません。",
     "マージ後にブランチを削除しない設定のリポジトリでは残存ブランチが「着手中」に",
     "見えるため、完了したビルドは着手中として扱いません。",
     "",
@@ -104,6 +106,13 @@ register({
     // 差し戻し中は設計が確定していないので、どのビルドにも着手させない
     const available = state.returned !== undefined || cycleWaits.length > 0 ? [] : ready.filter((build) => !hasBranch(build));
     const inProgress = ready.filter((build) => hasBranch(build));
+    // ブランチはあるが作業の記録が無いと確かめられたもの（ブランチだけを割り当てられた場合など）
+    const withoutRecord = new Set<string>();
+    for (const build of inProgress) {
+      const tip = remote.tips.get(branchFor(build));
+      const path = relative(config.repoRoot, join(ctx.directory, buildDirName(build.id), "progress.jsonl"));
+      if (tip !== undefined && (await readFileAtRef(config.repoRoot, tip, path)).state === "absent") withoutRecord.add(build.id);
+    }
     // 待機中のビルドにブランチがあるなら、他セッションが積んで作業している可能性がある
     const blockedWithBranch = blocked.filter((build) => hasBranch(build));
 
@@ -129,6 +138,7 @@ register({
         available: available.map((b) => b.id),
         recommended: recommended?.id ?? null,
         inProgress: inProgress.map((b) => b.id),
+        inProgressWithoutRecord: [...withoutRecord],
         blocked: blocked.map((b) => b.id),
         cycleDependencies: cycleWaits.map(dependencyJson),
         blockedWithBranch: blockedWithBranch.map((b) => b.id),
@@ -206,11 +216,13 @@ register({
           }
         }
 
-        if (inProgress.length > 0) {
-          lines.push("", "着手中（他セッションが作業中の可能性）:");
-          for (const build of inProgress) {
-            lines.push(`  ${buildDirName(build.id)}  ${build.title}  ${branchFor(build)}`);
-          }
+        for (const [title, group] of [
+          ["着手中（他セッションが作業中の可能性）:", inProgress.filter((build) => !withoutRecord.has(build.id))],
+          ["ブランチあり（記録なし。割り当てられただけか、着手して間もない可能性）:", inProgress.filter((build) => withoutRecord.has(build.id))],
+        ] as const) {
+          if (group.length === 0) continue;
+          lines.push("", title);
+          for (const build of group) lines.push(`  ${buildDirName(build.id)}  ${build.title}  ${branchFor(build)}`);
         }
 
         if (blocked.length > 0) {

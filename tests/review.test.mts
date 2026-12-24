@@ -8,6 +8,7 @@ import type { ReviewKindSettings, ReviewProviderChoice } from "../scripts/lib/co
 import {
   buildInvocation,
   nativeSecurityReason,
+  nextAction,
   parseClaudeResult,
   parseCodexResult,
   planReview,
@@ -153,6 +154,8 @@ test("レビューのコマンド: プロバイダと種類ごとに組み立て
   assert.deepEqual(claudeCode.args.slice(0, 4), ["-p", "/code-review high origin/main...HEAD", "--output-format", "json"]);
   assert.ok(claudeCode.args.includes("--disallowedTools"));
   assert.equal(claudeCode.outputFile, undefined);
+  // REVIEW.md の取得だけを完全一致で許す（前方一致だと --upload-pack で任意のコマンドを実行できる）
+  assert.equal(claudeCode.args[claudeCode.args.indexOf("--allowedTools") + 1], "Bash(git fetch origin +HEAD:refs/code-review/origin-head)");
 
   const noEffort = buildInvocation(planReview({ kind: "code", settings: settings() }), {
     baseRef: "main",
@@ -432,4 +435,21 @@ test("CLI: review action は設定から対応を決め、余分な引数と上�
   assert.deepEqual(JSON.parse(run("--round", "1", "--uncertain").stdout), { action: "done", nextRound: null, deferUncertain: true });
   assert.equal(run("--round", "3", "--has-findings").status, 1);
   assert.equal(run("--round", "1", "--has-finding").status, 1);
+});
+
+test("claude の結果: REVIEW.md の取得が拒まれたら、成功のまま警告を添える", () => {
+  const denied = (command: string) =>
+    parseClaudeResult(JSON.stringify({ is_error: false, result: "指摘なし", permission_denials: [{ tool_name: "Bash", tool_input: { command } }] }));
+  const fetch = denied("git fetch origin +HEAD:refs/code-review/origin-head");
+  assert.equal(fetch.ok, true);
+  assert.match(fetch.warnings?.[0] ?? "", /REVIEW\.md/);
+  assert.deepEqual(denied("(git diff HEAD) | head -c 60000").warnings, [], "ほかの拒否は知らせない");
+});
+
+test("nextAction: 直す前に review action を呼ばせ、最後のラウンドでは confirm が返ることを知らせる", () => {
+  assert.match(nextAction({ kind: "code", maxRounds: 3 }, 1) ?? "", /直す前に、review action code を --round 1/);
+  assert.doesNotMatch(nextAction({ kind: "code", maxRounds: 3 }, 1) ?? "", /confirm/);
+  assert.match(nextAction({ kind: "security", maxRounds: 3 }, 3) ?? "", /confirm/);
+  assert.doesNotMatch(nextAction({ kind: "code", maxRounds: 1 }, 1) ?? "", /confirm/, "1回だけの設定では confirm は返らない");
+  assert.equal(nextAction({ kind: "doc", maxRounds: 1 }, 1), undefined);
 });

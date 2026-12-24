@@ -22,13 +22,16 @@ directive の `値` に、scope で見積もった予測ピーク（`peak`）と
 
 ## 通常のサイクルへ引き継ぐ（2・3）
 
+P1 の合意のあとに切り替えると決めたときも、ここから行う（Draft PR があれば閉じる）。
+
 - [ ] 引き継ぐ項目の調査結果と、ここまでの合意を `${CLAUDE_PLUGIN_ROOT}/skills/patch/references/templates.md`
   （[templates.md](../references/templates.md)）の「intake.md」の形にまとめる
+- [ ] 3 なら、ここで `skipped` を報告し（`--reason` に引き継ぐ slug）、記録をコミット・push する。以後 step は止まり、
+  patch のブランチは PR にしない
 - [ ] デフォルトブランチ（`patch resolve` の `baseBranch`）に移ってから、`/hikyaku:create-cycle {slug}` を呼ぶ。
   patch からの引き継ぎであることと、まとめた内容を渡す。create-cycle はサイクルを作ったあとに
   `planning/intake.md` を書き、planner はそれを企画の入力として読む
   - 2 のときは、PLAN へ進むかの確認で「いいえ（単独で終える）」を選ぶよう伝える。PR を作り終えたら
     patch のブランチへ戻る
 - [ ] 2 なら、残りの項目で `done` を報告する
-- [ ] 3 なら、`skipped` を報告する（`--reason` に引き継いだサイクル）。以後 step は止まり、patch のブランチは
-  PR にしない。引き継いだサイクルと、次に `/hikyaku:planner {NNN}-{slug}` を実行することを伝える
+- [ ] 3 なら、引き継いだサイクルと、次に `/hikyaku:planner {NNN}-{slug}` を実行することを伝える
