@@ -20,6 +20,7 @@ argument-hint: "[major|minor|patch|<issue 番号>]"
 gh api "repos/tak-solder/hikyaku/issues?state=open&labels=triage&per_page=100&page=1"
 ```
 
+- [ ] `[triage] declined v<N>` は採らなかった報告の置き場で、直す項目を持たないので扱わない
 - [ ] 「## 項目」の `- [ ]` の行を項目として読む（形は `/feedback-triage` の「トリアージ issue」）。`- [x]` は扱わない
 - [ ] 前回までの対応を確かめる。issue に紐づく PR（タイムラインの参照）がマージ済みで、直した項目がまだ `- [ ]` なら、「チェックを付ける」候補として 4. に回す
 
