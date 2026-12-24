@@ -13,7 +13,7 @@ argument-hint: "[<issue 番号>...]"
 
 ## トリアージ issue
 
-直すと決めた項目の置き場で、変更の大きさごとに1つずつ、開いているものを最大1つ持つ。タイトルで見分ける。
+直すと決めた項目の置き場で、変更の大きさごとに1つずつ、開いているものを最大1つ持つ。ラベル `triage` を付け、大きさはタイトルで見分ける。
 
 | タイトル | 積むもの |
 |---|---|
@@ -40,11 +40,12 @@ argument-hint: "[<issue 番号>...]"
 
 ```bash
 gh api "repos/tak-solder/hikyaku/issues?state=open&labels=feedback&per_page=100&page=1"
-gh api "repos/tak-solder/hikyaku/issues?state=open&per_page=100&page=1" --jq '[.[] | select(.pull_request == null and (.title | startswith("[feedback]") or startswith("[triage]")))]'
+gh api "repos/tak-solder/hikyaku/issues?state=open&per_page=100&page=1" --jq '[.[] | select(.pull_request == null and (.title | startswith("[feedback]")))]'
+gh api "repos/tak-solder/hikyaku/issues?state=open&labels=triage&per_page=100&page=1"
 ```
 
   `--paginate` は使わず、100件ちょうど返ったら `page` を上げて続きを読む。コメントは `issues/{n}/comments` で読む
-- [ ] 同じ一覧から、開いているトリアージ issue（`[triage] major` / `minor` / `patch`）の本文を読む。積み済みの項目との重複を見るため
+- [ ] 3つめの一覧から、開いているトリアージ issue（`[triage] major` / `minor` / `patch`）の本文を読む。積み済みの項目との重複を見るため
 - [ ] 報告を1件ずつに分ける
   - 簡易フィードバック: 「## 報告」の `- [ ] [影響度] {内容}（発生した版: {版}）` の1行が1件。`- [x]` の行は捌き済みなので扱わない。
     形の崩れた行も捨てずに1件として読む（影響度・版が無ければ「不明」）
@@ -84,7 +85,7 @@ gh api "repos/tak-solder/hikyaku/issues?state=open&per_page=100&page=1" --jq '[.
   無ければ作る。本文は書き換えた全体をファイルに書いて渡し、ほかの行は変えない
 
 ```bash
-gh api -X POST repos/tak-solder/hikyaku/issues -f title="[triage] patch" -F body=@<本文のファイル>
+gh api -X POST repos/tak-solder/hikyaku/issues -f title="[triage] patch" -f "labels[]=triage" -F body=@<本文のファイル>
 gh api -X PATCH repos/tak-solder/hikyaku/issues/{n} -F body=@<本文のファイル>
 ```
 

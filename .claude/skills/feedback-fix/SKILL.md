@@ -17,7 +17,7 @@ argument-hint: "[major|minor|patch|<issue 番号>]"
 - [ ] 引数の大きさ（または issue 番号）のトリアージ issue を読む。引数が無ければ、開いている `[triage] patch` / `minor` / `major` を並べ、どれを扱うかを尋ねる
 
 ```bash
-gh api "repos/tak-solder/hikyaku/issues?state=open&per_page=100&page=1" --jq '[.[] | select(.pull_request == null and (.title | startswith("[triage]")))]'
+gh api "repos/tak-solder/hikyaku/issues?state=open&labels=triage&per_page=100&page=1"
 ```
 
 - [ ] 「## 項目」の `- [ ]` の行を項目として読む（形は `/feedback-triage` の「トリアージ issue」）。`- [x]` は扱わない
@@ -45,5 +45,5 @@ issue への書き込みは、下書きを示してユーザーが承認して�
 
 - [ ] チェックを付けるのは、直した PR がマージされた項目と、すでに直っていた項目だけ。本文を書き換えた全体をファイルに書いて
   `gh api -X PATCH repos/tak-solder/hikyaku/issues/{n} -F body=@<本文のファイル>` で渡し、ほかの行と文面は変えない
-- [ ] 直さないと決まった項目、大きさが変わった項目は、理由をコメントに書く。大きさが変わったものは、行を該当のトリアージ issue へ移す（無ければ作る）
+- [ ] 直さないと決まった項目、大きさが変わった項目は、理由をコメントに書く。大きさが変わったものは、行を該当のトリアージ issue へ移す（無ければラベル `triage` を付けて作る）
 - [ ] すべての項目にチェックが付いたトリアージ issue は、閉じるかをユーザーに尋ねる（次のトリアージで新しく作られる）
