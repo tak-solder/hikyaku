@@ -105,6 +105,7 @@ export async function deriveWaiting(config: ResolvedConfig, cycle: CycleContext,
   const pairs: [Phase, Phase][] = [
     ["architect", "architect"],
     ["close", "close"],
+    ["through", "through"],
     ...builds.flatMap((build): [Phase, Phase][] => [[buildPhase(build.id), buildPhase(build.id)], [buildPhase(build.id), "architect"]]),
   ];
   const reads = await Promise.all(pairs.map(async ([branchUnit, unit]) => {

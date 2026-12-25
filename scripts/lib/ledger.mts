@@ -397,7 +397,7 @@ export interface RefContext {
 
 const WHEN_HINT = "使用できる値: now | phase:<フェーズ> | gate:<G?>[@<作業単位>] | merge[@<作業単位>] | close";
 /** 固定のフェーズ。gate の @unit を省いたとき、ゲートを持つスキルがこれを担えばそれを補う */
-const FIXED_UNITS = ["plan", "architect", "close", "create"] as const;
+const FIXED_UNITS = ["plan", "architect", "close", "create", "through"] as const;
 
 /** 作業単位を正規化する（build-3 → build-03）。フェーズでなければ undefined */
 function normalizeUnit(raw: string): string | undefined {
@@ -421,7 +421,7 @@ function requireUnit(raw: string, ctx: RefContext): string {
   if (unit === undefined || unit === "init" || unit === "token-guide" || unit === "conductor" || !unitExists(unit, ctx)) {
     throw new HikyakuError(
       `「いつ」の参照先がこのサイクルにありません: ${raw}`,
-      "plan / architect / close / create、tasklist.md にあるビルド（build-NN）、このサイクルの patch（patch-YYYYMM-slug）を指定してください。",
+      "plan / architect / close / create / through（通し実行）、tasklist.md にあるビルド（build-NN）、このサイクルの patch（patch-YYYYMM-slug）を指定してください。",
     );
   }
   return unit;
@@ -528,7 +528,7 @@ export function unitDirectories(cycleDirectory: string): string[] {
         .map((entry) => entry.name)
         .sort((a, b) => Number(a.slice(6)) - Number(b.slice(6)))
     : [];
-  return ["", "planning", "design", ...builds, ...listPatchUnits(cycleDirectory)];
+  return ["", "planning", "design", "through", ...builds, ...listPatchUnits(cycleDirectory)];
 }
 
 /** ディレクトリ（相対パス）が表す作業単位。サイクル直下は close と create の両方 */
@@ -536,6 +536,7 @@ export function unitsOfDirectory(relative: string): string[] {
   if (relative === "") return ["close", "create"];
   if (relative === "planning") return ["plan"];
   if (relative === "design") return ["architect"];
+  if (relative === "through") return ["through"];
   if (/^build-\d+$/.test(relative)) return [relative];
   const patch = patchPhaseOf(relative);
   return patch === undefined ? [] : [patch];
@@ -898,6 +899,8 @@ function phaseTiming(phase: string, item: OpenRecord, timeline: CycleTimeline): 
   const later = (predicate: (unit: string) => boolean): boolean =>
     [...timeline.events.keys()].some((unit) => unit !== item.unit && predicate(unit) && eventsAfter(unit, item.at, timeline).length > 0);
   if (phase === "plan" && later((unit) => unit === "architect")) return "overdue";
+  // 通し実行では、設計も through の作業単位で行う
+  if (phase === "architect" && typeof timeline.current.get("through") === "string") return "due";
   if (phase === "architect" && later((unit) => unit.startsWith("build-"))) return "overdue";
   if (phase.startsWith("build-") && timeline.merged?.has(phase) === true) return "overdue";
   if (eventsAfter(phase, item.at, timeline).length > 0) return "due";

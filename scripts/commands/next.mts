@@ -6,7 +6,7 @@ import { flagBoolean } from "../lib/args.mts";
 import { dependencyJson, pendingCycleDependencies } from "../lib/cycle-deps.mts";
 import { branchName, buildPhase } from "../lib/branch.mts";
 import { listRemoteBranches, readFileAtRef } from "../lib/git.mts";
-import { deriveState, phaseLabel, suggestCommand, suggestFor } from "../lib/phase.mts";
+import { deriveState, phaseLabel, suggestFor } from "../lib/phase.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import {
@@ -183,7 +183,7 @@ register({
           lines.push(
             `このサイクルはまだビルド段階ではありません。`,
             "",
-            `  ${suggestCommand(state.phase, ctx.name)}`,
+            `  ${suggestFor(state, ctx.name)}`,
             "",
             // ARCHITECT の問いを待っている間もビルド段階の前なので、待ちの節はここにも出す
             ...(waitingSection.length > 0 ? [...waitingSection, ""] : []),

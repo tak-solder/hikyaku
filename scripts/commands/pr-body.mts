@@ -12,7 +12,7 @@ import { declarationArgs, premisesPrSection, premisesReview } from "../lib/premi
 import { skippedFindingsPr } from "../lib/review-records.mts";
 import { cycleRefLine } from "../lib/refs.mts";
 import { register } from "../lib/registry.mts";
-import { consentTargets } from "../lib/steps/consent.mts";
+import { consentProblem, consentTargets } from "../lib/steps/consent.mts";
 import { open } from "../lib/steps/directive.mts";
 import { resolvePrBase, scopeFor } from "../lib/stack.mts";
 import { buildDirName, normalizeBuildId } from "../lib/tasklist.mts";
@@ -36,7 +36,7 @@ register({
     "各フェーズの PR の本文を組み立てる手順（planner・architect・builder・close-cycle の pr、patch の publish）が、本文にそのまま貼る",
     "部分を1回で出します。中身は次のコマンドの出力と同じで、中身の無い節は出しません。",
     "",
-    "  差分の事実       diff facts <build-NN> --format pr（ビルドだけ）",
+    "  差分の事実       diff facts <build-NN> --format pr（ビルドと通し実行だけ）",
     "  直さなかった指摘 handoff.md の「レビューの記録」のうち 見送り の行（ビルドだけ）",
     "  宣言の変更       ledger premises --format pr（[app]・[[app.areas]] が変わったときだけ）",
     "  未決事項         ledger pr-section <phase>（サイクルに属す作業単位だけ）",
@@ -75,11 +75,12 @@ export async function composePrBody(args: ParsedArgs, phaseOperand: string | und
   const gate = skill.steps.find((step) => (step.id === "pr" || step.id === "publish") && step.accepts !== undefined);
   if (gate === undefined) throw new HikyakuError(`${phase} には PR を作る手順がありません`);
 
-  const problem = gate.accepts?.(ctx);
+  // 通し実行の pr は、下書きの表とサイクルの終了も確かめる。本文を組み立てる時点ではどちらもまだなので、同意だけを見る
+  const problem = phase === "through" ? consentProblem("through")(ctx) : gate.accepts?.(ctx);
   if (problem !== undefined) return { phase, ok: false, problem };
 
   const sections: { name: string; markdown: string }[] = [];
-  if (/^build-\d+$/.test(phase)) sections.push({ name: "facts", markdown: await factsSection(args, phase, cycleOperand) });
+  if (/^build-\d+$/.test(phase) || phase === "through") sections.push({ name: "facts", markdown: await factsSection(args, phase, cycleOperand) });
   const handoff = join(ctx.unitDirectory, "handoff.md");
   if (/^build-\d+$/.test(phase) && existsSync(handoff)) {
     sections.push({ name: "skipped", markdown: skippedFindingsPr(readFileSync(handoff, "utf8")) });
@@ -122,10 +123,11 @@ async function factsSection(args: Parameters<typeof scopeFor>[0], phase: string,
     base = { name: "(決められない)", ref: undefined };
     notices.push(`PR のマージ先を決められないので、差分を調べていません: ${error.message}`);
   }
-  const buildDirectory = join(scope.context.directory, buildDirName(normalizeBuildId(phase)));
+  const unit = phase === "through" ? phase : buildDirName(normalizeBuildId(phase));
+  const buildDirectory = join(scope.context.directory, unit);
   const facts = await collectDiffFacts({
     config: scope.config,
-    phase: buildDirName(normalizeBuildId(phase)),
+    phase: unit,
     buildDirectory,
     cycleDirectory: scope.context.directory,
     base,

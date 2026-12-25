@@ -377,6 +377,18 @@ function g4Base(ctx: StepContext): ConsentJudgement | Exceeded {
   return false;
 }
 
+/**
+ * 通し実行（through）の設計に、ユーザーの同意が要る理由。G3・G4 と同じ条件で判定する。通し実行には同意を
+ * 後へ回すゲートが無いので、事後同意を選んだサイクルでもその場の同意にする。要らなければ undefined
+ */
+export function designConsent(ctx: StepContext): string | undefined {
+  const reasons = [g3Base(ctx, true), g4Base(ctx)].flatMap((judged) => {
+    if (judged === false) return [];
+    return [isExceeded(judged) ? judged.exceeded.reason : judged.reason];
+  });
+  return reasons.length === 0 ? undefined : [...new Set(reasons)].join("。");
+}
+
 /** 基準の宣言を読めなかったこと。宣言がどこにも無く、厳しさの分からない基準も無い回は出さない（提示を変えない） */
 function declarationNotices(ctx: StepContext): string[] {
   if (undeclared(ctx)) return [];

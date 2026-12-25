@@ -3,13 +3,14 @@
 import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
-import { branchName, defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
+import { defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { currentBranch, gitSync } from "../lib/git.mts";
 import { ghRest, prRef } from "../lib/github.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { requirePhase, scopeFor } from "../lib/stack.mts";
+import { expectedBranch } from "../lib/through.mts";
 import { composePrBody, FACTS_BEGIN, FACTS_END, replaceFacts } from "./pr-body.mts";
 
 /** gh の失敗の stderr（gh api は API のエラーの本文を stderr に出す） */
@@ -100,7 +101,7 @@ register({
     const bodyFile = flagString(args, "body-file");
     const body = dryRun && bodyFile === undefined ? "" : readBody(bodyFile);
     const head = currentBranch(config.repoRoot);
-    const expected = branchName(config.branch, phase, cycle);
+    const expected = expectedBranch(config, phase, cycle, context);
     if (head !== expected) {
       throw new HikyakuError(
         `いま居るブランチ（${head ?? "不明"}）が、${phase} のブランチ（${expected}）ではありません`,

@@ -11,7 +11,7 @@
  * 判定は scripts/lib/steps/ にある。ここは引数の解釈と出力だけを行う。
  */
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
@@ -714,7 +714,7 @@ register({
     "プラグイン本体の開発用です。CI（check-scripts）が実行します。",
     "",
     "scripts/lib/steps/ の各ステップに skills/<skill>/steps/<id>.md があるか、",
-    "定義に無い指示ファイルが残っていないかを検査します。",
+    "定義に無い指示ファイルが残っていないかを検査します。手順書が1つのファイルのスキル（through）では、ステップごとの節を見ます。",
     `区切りの定義（${Object.keys(CHECKPOINT_STEPS).join(" / ")}）が実在するステップを指しているかも見ます。`,
     "gate が承認の種類（consent。確認なら false）を持つか、gate でないステップが consent / enabled を",
     "持っていないかも検査します。",
@@ -727,6 +727,12 @@ register({
       const duplicated = ids.filter((id, index) => ids.indexOf(id) !== index);
       for (const id of new Set(duplicated)) problems.push(`${skill.skill}: ステップ ${id} が重複しています`);
       problems.push(...lintApproval(skill));
+      if (skill.manual !== undefined) {
+        const path = join(pluginRoot(), "skills", skill.manual);
+        const headings = existsSync(path) ? readFileSync(path, "utf8").split("\n").filter((line) => line.startsWith("## ")).map((line) => line.slice(3).trim()) : [];
+        for (const id of ids) if (!headings.includes(id)) problems.push(`skills/${skill.manual} に ${id} の節（## ${id}）がありません`);
+        continue;
+      }
       for (const id of ids) {
         if (!existsSync(instructionPath(skill.skill, id))) problems.push(`skills/${skill.skill}/steps/${id}.md がありません`);
       }

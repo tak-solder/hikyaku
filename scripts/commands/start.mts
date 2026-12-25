@@ -12,6 +12,7 @@ import { register } from "../lib/registry.mts";
 import { dueRevisits, revisitLine, type Revisit } from "../lib/revisits.mts";
 import { requirePhase, verifyBranch, type BranchCheck } from "../lib/stack.mts";
 import { buildDirName, isComplete, normalizeBuildId, readyBuilds, type BuildRecord } from "../lib/tasklist.mts";
+import { throughFit, type ThroughFit } from "../lib/through.mts";
 import { resolveViews } from "../lib/views.mts";
 import { pendingCycleDependencies, type CycleDependencyState } from "../lib/cycle-deps.mts";
 import { describeSource, openCycle } from "../lib/workspace.mts";
@@ -27,14 +28,14 @@ interface Outcome {
 }
 
 function isStartPhase(phase: Phase): boolean {
-  return phase === "plan" || phase === "architect" || phase === "close" || /^build-\d+$/.test(phase);
+  return phase === "plan" || phase === "architect" || phase === "close" || phase === "through" || /^build-\d+$/.test(phase);
 }
 
 register({
   name: "start",
   summary: "フェーズの冒頭の準備（作業サイクルの記録・ブランチ・状態・セッション名）をまとめて行う",
   usage:
-    "hikyaku start <plan|architect|build-NN|close> [<cycle>] [--keep-branch] [--build-title <text>] [--no-fetch] [--dry-run] [--root <path>] [--json]",
+    "hikyaku start <plan|architect|build-NN|close|through> [<cycle>] [--keep-branch] [--build-title <text>] [--no-fetch] [--dry-run] [--root <path>] [--json]",
   writes: true,
   details: [
     "planner / architect / builder / close-cycle の冒頭で、次を順に行います。",
@@ -60,6 +61,9 @@ register({
     "plan では、期日の過ぎた・近い再評価条件（hikyaku revisits と同じ）も示します。",
     "",
     "build-NN では、tasklist.md のタイトルをセッション名に入れます（--build-title で上書き）。",
+    "through は通し実行（設計から PR までを1つのセッションで進める）です。できるかをここで判定し、できなければ理由を",
+    "添えて stop を返します。planner から続けて始めたときは、企画のブランチのまま進めます。",
+    "",
     "どのビルドを選ぶかは決めません。省略されたら、先に next で着手可能なビルドを選んでください。",
     "",
     "サイクルを決められないとき（候補が複数・未初期化・サイクルが未作成）は、config と同じエラーで終わります。",
@@ -68,7 +72,7 @@ register({
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
     if (!isStartPhase(phase)) {
-      throw new HikyakuError(`start が扱うのは plan / architect / build-NN / close です（指定: ${phase}）`);
+      throw new HikyakuError(`start が扱うのは plan / architect / build-NN / close / through です（指定: ${phase}）`);
     }
     const { config, context } = openCycle(args, operands[1]);
     const cycle = context.name;
@@ -129,7 +133,8 @@ register({
     // サイクルの依存（#161）。ビルドの着手と、スパイクに依存する設計の着手（#151）のときだけ読む（git を読むため）
     const readsDependencies = (build !== undefined && state.phase === "building") || (phase === "architect" && state.phase === "architecting");
     const cycleWaits = readsDependencies ? await pendingCycleDependencies(config, context.record) : [];
-    const outcome = outcomeFor(phase, state, cycle, views.builds, build, cycleWaits);
+    const fit = phase === "through" ? throughFit(config, context) : undefined;
+    const outcome = fit === undefined ? outcomeFor(phase, state, cycle, views.builds, build, cycleWaits) : throughOutcome(fit);
     if (branch === "created" && outcome.kind === "stop") branch = "skipped";
     if (branch === "created" && !dryRun && gitSync(config.repoRoot, ["switch", "-c", check.expected]) === undefined) {
       throw new HikyakuError(
@@ -158,12 +163,14 @@ register({
         ...(build === undefined ? {} : { build: { id: build.id, title: build.title } }),
         sessionTitle: sessionTitle ?? null,
         ...(unsafeSplit === undefined ? {} : { unsafeSplit }),
+        ...(fit === undefined ? {} : { fit }),
         ...(phase === "plan" ? { revisits, revisitProblem: revisitProblem ?? null } : {}),
         outcome,
         next: outcome.kind === "continue" ? `step next ${phase} ${cycle}` : null,
       },
       () => {
-        const lines = [...header(), `状態: ${phaseLabel(state)}${state.resumeAt === undefined ? "" : `（次に作る成果物: ${state.resumeAt}）`}`];
+        const lines = [...header(), `状態: ${phaseLabel(state)}${state.resumeAt === undefined || phase === "through" ? "" : `（次に作る成果物: ${state.resumeAt}）`}`];
+        for (const notice of fit?.notices ?? []) lines.push(`注意: ${notice}`);
         if (unsafeSplit?.allowed) lines.push(`安全でない分割: ${unsafeSplit.message}`);
         if (revisits.length > 0) lines.push("期日の過ぎた・近い再評価条件（このサイクルで扱うかをユーザーに尋ねる）:", ...revisits.map((revisit) => `  - ${revisitLine(revisit)}`));
         if (revisitProblem !== undefined) lines.push(`! 再評価条件の期日を読めませんでした: ${revisitProblem}`);
@@ -205,6 +212,12 @@ function branchLine(check: BranchCheck, status: BranchStatus, dryRun: boolean): 
 function findBuild(builds: BuildRecord[], phase: Phase): BuildRecord | undefined {
   const id = normalizeBuildId(phase);
   return builds.find((build) => build.id === id);
+}
+
+function throughOutcome(fit: ThroughFit): Outcome {
+  return fit.fit
+    ? { kind: "continue" }
+    : { kind: "stop", message: `通し実行にできません（${fit.reasons.join(" / ")}）。フェーズごとの経路で進める` };
 }
 
 function outcomeFor(

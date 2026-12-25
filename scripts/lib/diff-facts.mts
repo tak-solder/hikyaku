@@ -563,7 +563,7 @@ export async function collectDiffFacts(input: DiffFactsInput): Promise<DiffFacts
   }
 
   const buildRelative = relative(repoRoot, input.buildDirectory);
-  const excluded = BUILD_ARTIFACTS.map((name) => `${buildRelative}/${name}`);
+  const excluded = input.phase === "through" ? [relative(repoRoot, input.cycleDirectory)] : BUILD_ARTIFACTS.map((name) => `${buildRelative}/${name}`);
   const patterns = config.diff;
 
   const [entries, listedUntracked] = await Promise.all([nameStatus(repoRoot, mergeBase, excluded), untrackedFiles(repoRoot, excluded)]);
@@ -792,6 +792,8 @@ export function renderFactsPr(facts: DiffFacts, agreement: string | undefined): 
     out.push("", `### ${section.title}`, "", ...limited(section.lines, PR_LIMIT, facts.phase));
   }
   if (facts.notices.length > 0) out.push("", "### 注意", "", ...facts.notices.map((notice) => `- ${notice}`));
+  // 通し実行の合意との突き合わせはレビューが行い、結果は本文の「見てほしいところ」と基準ごとの表に載る
+  if (facts.phase === "through") return out.join("\n");
   out.push("", "### 合意に無いと指摘された変更と、返した理由", "");
   if (agreement === undefined) {
     out.push(`${AGREEMENT_FILE} がありません（agreement-review を終えていません）。`);

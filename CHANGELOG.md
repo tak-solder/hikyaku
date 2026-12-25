@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **通し実行**: 1つのセッションに収まるサイクルは、`/hikyaku:planner` が G1 のあと同じセッションで設計・ビルド・レビュー・CLOSE まで進め、PR を1本だけ作る。企画を終えたサイクルは `/hikyaku:conductor` から同じ経路に入る。止まるのは、ユーザーへの問いと同意が要る回（G4・G10）だけ。`tasklist.md`・`issue.md`・`plan.md`・`test-spec.md`・`handoff.md`・`retrospective.md` は作らない（[docs](docs/workflow/through.md)）
+- **`start through`・フェーズ `through`**: 通し実行にできるかをスクリプトが判定し、できなければ理由を返す。`step`・`gate brief G4`・`diff facts`・`pr body`・`pr create`・`ledger` なども `through` を受け付ける。`[pr] reviewers_skip` にも書ける
+- **`build-worker`・`change-reviewer` エージェント**: 通し実行で、ビルド1つの実装と、差分のレビュー（合意・正しさ・セキュリティを1回で）を受け持つ
 - **`implementer` エージェント**: builder が `plan.md` の「実装の単位」（モジュールとそのテスト）ごとに実装を任せる。メインのセッションは計画・統合・検証を受け持つ
 - **`tasklist add --from <JSON>`**: 複数のビルドを1回で追加する。新しいビルド同士の依存や、既存のビルドの更新（`id` を書いた件）を含む一覧とグラフを、書き込む前に `--dry-run` で確かめられる
 - **直列だけの鎖**: `tasklist add` / `update` が、分けても並行して進められるビルドが増えない並びを示す（JSON の `serialChains`）
@@ -28,6 +31,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **planner**: G1 のあとに、通し実行で続けるかを決めるステップ（`route`）が入る。通し実行なら企画の振り返りと PR は行わない
+- **conductor**: 先に通し実行にできるかを判定する。子セッションで進める手順は変えず、`references/sessions.md` に移した
+- **navigator**: 設計がまだのサイクルには conductor を勧める
 - **ビルドの分け方**: 分けるのは、予測ピークが見積もりの上限を超えるとき、並行に進められるとき、移行の段階を別々にリリースしないと本番データを守れないときに限る。直列に依存するだけのビルドは1つにまとめる
 - **`test-spec.md`**: Given/When/Then のシナリオをやめ、受け入れ基準ごとに確かめること1行ずつと、例外（テストで確かめないこと、既存テストの削除・スキップ・期待値の変更）だけにした。サブエージェントではなく builder が書く
 - **builder のレビュー**: `plan-review` が `plan.md` と `test-spec.md` を1回で見る。`test-spec-review` のステップと doc-reviewer の `context: test-spec` は無くなり、分割の検討（`split`）と G7 の位置も変わった（plan → G7 → test-spec → plan-review → split → G8）。レビューは永続ドキュメントの全文ではなく、指された節と見出しの一覧から選んだ節を読む
@@ -56,6 +62,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
+- **小さなサイクルは、既定で通し実行になります。** これまでどおりフェーズごとに進めたいときは、企画の途中でそう伝えるか、企画のあと `/hikyaku:architect` を起動してください。確認のゲート（標準のプロファイルの G3・G4・G8 など）では止まらなくなり、確かめることは PR に並びます。すべての確認で止まりたいサイクルは `thorough` を選んでください
+- **進行中のサイクル**: 設計をもう始めているサイクルは、これまでの経路のまま進みます
 - **進行中の企画**: 出所の無い受け入れ基準は、G1 で「出所を確かめられない」と並びます。行末に出所を足せば消えます。止まることはありません
 - **設定ファイルに同じテーブルが2回あると、エラーで止まります。** `hikyaku config validate` が行を示すので、1つにまとめてください
 - **`test_spec_review` を設定から削除してください。** 残っているとエラーで止まります。レビューを外すなら `plan_review = false` を書きます

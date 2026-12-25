@@ -29,6 +29,7 @@ import { FIXED_PHASES, isCyclelessPhase, isPatchPhase, isPhase, type Phase } fro
 import { listPatchUnits, patchPhaseOf } from "../patch.mts";
 import { cycleDir, cycleDirName, type CycleRecord } from "../cycles.mts";
 import { PROGRESS_FILE, readProgress, RESTART, type ProgressEvent } from "../progress.mts";
+import { THROUGH_DIRECTORY } from "../through.mts";
 import { buildDirective, open, type Directive, type Opened } from "./directive.mts";
 import { evaluate, type SkillSteps } from "./engine.mts";
 import { stepsOf } from "./index.mts";
@@ -106,6 +107,9 @@ function progressFiles(hikyakuRoot: string, scope: Scope): ProgressFile[] {
     // 終えたサイクルは、CLOSE の手順（cycle close のあとの pr・followups）が残っているときだけ見る
     const root = read(cycleDir(hikyakuRoot, record), "", record);
     if (root !== undefined && closeUnfinished(root.events)) files.push(root);
+    // 通し実行は、手順の途中（PR の本文を書く前）でサイクルを閉じる
+    const through = read(cycleDir(hikyakuRoot, record), THROUGH_DIRECTORY, record);
+    if (through !== undefined && !through.events.some((event) => event.step === "publish" && event.result === "done")) files.push(through);
   }
   return files;
 }

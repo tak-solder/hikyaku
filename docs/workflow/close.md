@@ -14,7 +14,7 @@
 
 ## 誰が何を書くか
 
-知見の置き場は読み込まれ方で選び、書く人は置き場で決まります（[知見の置き場](../configuration/persistence.md)）。コードとパス指定の rule は、見つけたビルドの builder がその PR で書きます。close-cycle が書くのは、永続ドキュメント、`{HIKYAKU_ROOT}/instructions.md`、スキルです。サイクルの中で永続ドキュメントと `instructions.md` を書けるのは close-cycle だけで、例外は architect による ADR の追記です（サイクルに属さない [patch](patch.md) は、コードと同じ PR で直します）。走行中の他サイクルの planner や architect が読む文書なので、フェーズの途中で書き換えると前提が途中で変わります。
+知見の置き場は読み込まれ方で選び、書く人は置き場で決まります（[知見の置き場](../configuration/persistence.md)）。コードとパス指定の rule は、見つけたビルドの builder がその PR で書きます。close-cycle が書くのは、永続ドキュメント、`{HIKYAKU_ROOT}/instructions.md`、スキルです。サイクルの中で永続ドキュメントと `instructions.md` を書けるのは close-cycle だけで、例外は architect による ADR の追記です（[通し実行](through.md) とサイクルに属さない [patch](patch.md) は、コードと同じ PR で直します）。走行中の他サイクルの planner や architect が読む文書なので、フェーズの途中で書き換えると前提が途中で変わります。
 
 ## 進み方
 

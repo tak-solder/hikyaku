@@ -174,7 +174,7 @@ register({
   summary: "そのフェーズで読むべきドキュメントの候補を返す",
   usage: "hikyaku context <phase> [<cycle>] [--root <path>] [--json]",
   details: [
-    "phase: plan | architect | build-NN | close | patch-YYYYMM-slug",
+    "phase: plan | architect | build-NN | close | through（architect と同じ候補） | patch-YYYYMM-slug",
     "",
     "patch はサイクルに属さなくても使えます。進行中のサイクルに属す patch では、そのサイクルの",
     "要件と設計も返します。",
@@ -217,7 +217,8 @@ register({
         "使用できる値: plan | architect | build-NN | close | patch-YYYYMM-slug",
       );
     }
-    const phase = rawPhase;
+    // 通し実行の設計が読むものは、architect と同じ
+    const phase: Phase = rawPhase === "through" ? "architect" : rawPhase;
 
     // patch はサイクルに属さないことがある（ctx が undefined）。それ以外のフェーズは必ずサイクルを開く
     const { config, context: ctx } = isPatchPhase(phase) ? scopeFor(args, phase, operands[1]) : openCycle(args, operands[1]);

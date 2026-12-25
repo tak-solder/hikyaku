@@ -25,7 +25,7 @@ color: cyan
 
 ## 調査手順
 
-1. 各サイクルの `design/design-delta.md` を読む
+1. 各サイクルの `design/design-delta.md`（通し実行のサイクルでは `through/design-delta.md`）を読む
    - そのサイクルが何を作ろうとしているか（to-be）
    - 永続ドキュメントのどこを更新する予定か
    - `design/contracts.md` があれば、どの外との契約（API・DB スキーマ・イベント・保存形式など）を変えるか

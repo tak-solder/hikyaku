@@ -9,6 +9,7 @@ import { register } from "../lib/registry.mts";
 import { open } from "../lib/steps/directive.mts";
 // directive.mts（steps/index.mts）より後に読む（architect.mts を先に読むと、risk.mts 経由の循環で初期化前に参照される）
 import { g4Verification } from "../lib/steps/architect.mts";
+import { designView } from "../lib/steps/through.mts";
 
 const GATES = ["G1", "G4", "G8"] as const;
 
@@ -19,7 +20,7 @@ register({
   options: ["full", "root"],
   maxOperands: 3,
   details: [
-    "G1 は plan、G4 は architect、G8 は build-NN のフェーズでだけ実行します。",
+    "G1 は plan、G4 は architect（通し実行では through）、G8 は build-NN のフェーズでだけ実行します。",
     "",
     "  G1  user-stories.md の受け入れ基準の行末の `（出所: チケット | Q2 | 補完）` を読み、AI が補ったものと、出所が無い・",
     "      指す質問の回答が questions.md に無いものを抜き出します。受け入れ基準の外の「（推測）」などの行も並べます",
@@ -47,8 +48,8 @@ register({
     if (gate === "G1" && phase !== "plan") {
       throw new HikyakuError(`G1 は plan のフェーズでだけ実行します: ${phase}`);
     }
-    if (gate === "G4" && phase !== "architect") {
-      throw new HikyakuError(`G4 は architect のフェーズでだけ実行します: ${phase}`);
+    if (gate === "G4" && phase !== "architect" && phase !== "through") {
+      throw new HikyakuError(`G4 は architect・through のフェーズでだけ実行します: ${phase}`);
     }
     if (gate === "G8" && !phase?.startsWith("build-")) {
       throw new HikyakuError(`G8 はビルド（build-NN）のフェーズでだけ実行します: ${phase}`);
@@ -66,7 +67,7 @@ register({
     if (gate === "G4") {
       const changes = boundaryChanges(opened.ctx.config, directory);
       // G3 の申告の裏取りは、G4 の args と同じ関数で、step next と同じ文脈から求める
-      const brief: G4Brief = { operations: operationChanges(directory), boundaries: changes instanceof Error ? { error: changes.message } : changes, ...g4Verification(opened.ctx) };
+      const brief: G4Brief = { operations: operationChanges(directory), boundaries: changes instanceof Error ? { error: changes.message } : changes, ...g4Verification(phase === "through" ? designView(opened.ctx) : opened.ctx) };
       const delta = readIfExists(join(directory, DESIGN_DELTA));
       const contracts = readIfExists(join(directory, CONTRACTS));
       // contracts は --full が無くても添える（外との契約の変更はユーザーが判断する中身そのもの）

@@ -200,6 +200,11 @@ export interface SkillSteps {
    * スキルごとに意味が違うので、エンジンでは一律に判定しない
    */
   stop?: (ctx: StepContext) => string | undefined;
+  /**
+   * 手順書が1つのファイルなら、そのパス（skills/ から）。ステップごとの節（`## <id>`）を持つ。
+   * 省略したスキルは skills/<skill>/steps/<id>.md を読む
+   */
+  manual?: string;
   /** step restart --round で指定できる回の種類。定義は currentRound で読む */
   rounds?: string[];
   steps: StepDefinition[];

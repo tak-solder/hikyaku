@@ -140,6 +140,8 @@ export interface Directive {
   title?: string;
   /** 読む指示ファイル */
   read?: string;
+  /** 指示ファイルのうち、このステップの節（手順書が1つのファイルのスキル） */
+  section?: string;
   args?: Record<string, unknown>;
   /** 結果ごとの報告コマンド */
   report?: Partial<Record<StepResult, string>>;
@@ -363,6 +365,7 @@ export function buildDirective(opened: Opened, evaluation: Evaluation, options: 
     step: definition.id,
     title: definition.title,
     read: instructionPath(skill.skill, definition.id),
+    ...(skill.manual === undefined ? {} : { section: definition.id }),
     report: Object.fromEntries(allowedResults(definition).map((result) => [result, reportCommand(opened, definition.id, result)])),
   };
   // 手順の位置だけを読む側は、args と承認の種類を同じ positionOnly の ctx で評価する（directiveOf の評価とそろえる）
@@ -405,7 +408,7 @@ export function renderDirective(directive: Directive): string {
     return lines.join("\n");
   }
 
-  lines.push(head, "", `${directive.kind}: ${directive.step}（${directive.title}）`, `指示: ${directive.read} を読んで行う`);
+  lines.push(head, "", `${directive.kind}: ${directive.step}（${directive.title}）`, directive.section === undefined ? `指示: ${directive.read} を読んで行う` : `指示: ${directive.read} の「${directive.section}」の節（このセッションで読んでいれば読み直さない）`);
   if (directive.kind === "gate") {
     lines.push(`問いの ID: ${directive.ask}`);
     lines.push(directive.approval === "consent" ? `承認: 同意（${directive.approvalReason ?? ""}）` : "承認: 確認");

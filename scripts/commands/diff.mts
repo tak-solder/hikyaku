@@ -16,12 +16,13 @@ type Format = (typeof FORMATS)[number];
 register({
   name: "diff facts",
   summary: "ビルドの差分から、テストの削除・スキップ・アサーション・設定の宣言・合意の文書の書き換えを事実として並べる",
-  usage: "hikyaku diff facts <build-NN> [<cycle>] [--format text|json|pr] [--no-fetch] [--root <path>] [--json]",
+  usage: "hikyaku diff facts <build-NN|through> [<cycle>] [--format text|json|pr] [--no-fetch] [--root <path>] [--json]",
   options: ["format", "no-fetch"],
   maxOperands: 2,
   details: [
     "PR のマージ先（hikyaku pr base と同じ）と HEAD の merge-base から、作業ツリーまでを比べます。",
     "未コミットの変更と未追跡のファイルも含めます。このビルドの成果物（plan.md・progress.jsonl など）は一覧から除きます。",
+    "through（通し実行）では、サイクルのディレクトリをまるごと一覧から除きます（企画と設計の文書も同じ PR に入るため）。",
     "",
     "並べるもの:",
     "  変更ファイルと種類（追加・変更・削除・リネームと、実装・テスト・生成物の分類）",
@@ -41,8 +42,8 @@ register({
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
-    if (!phase.startsWith("build-")) {
-      throw new HikyakuError(`diff facts はビルド（build-NN）でだけ実行します: ${phase}`);
+    if (!phase.startsWith("build-") && phase !== "through") {
+      throw new HikyakuError(`diff facts はビルド（build-NN）と通し実行（through）でだけ実行します: ${phase}`);
     }
     const raw = flagString(args, "format") ?? (isJsonMode() ? "json" : "text");
     if (!(FORMATS as readonly string[]).includes(raw)) {
@@ -63,10 +64,11 @@ register({
       notices.push(`PR のマージ先を決められないので、差分を調べていません: ${error.message}`);
     }
     // build-001 と build-01 は同じビルド。ディレクトリ名はほかのコマンドと同じく正規化して引く
-    const buildDirectory = join(scope.context.directory, buildDirName(normalizeBuildId(phase)));
+    const unit = phase === "through" ? phase : buildDirName(normalizeBuildId(phase));
+    const buildDirectory = join(scope.context.directory, unit);
     const facts = await collectDiffFacts({
       config: scope.config,
-      phase: buildDirName(normalizeBuildId(phase)),
+      phase: unit,
       buildDirectory,
       cycleDirectory: scope.context.directory,
       base,
