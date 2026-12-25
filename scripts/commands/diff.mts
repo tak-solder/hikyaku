@@ -7,6 +7,7 @@ import { AGREEMENT_FILE, collectDiffFacts, renderFactsPr, renderFactsText } from
 import { HikyakuError } from "../lib/errors.mts";
 import { emit, isJsonMode } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
+import { judgeSecurity, renderSecurity } from "../lib/security-signals.mts";
 import { requirePhase, resolvePrBase, scopeFor } from "../lib/stack.mts";
 import { buildDirName, normalizeBuildId } from "../lib/tasklist.mts";
 
@@ -23,6 +24,8 @@ register({
     "PR のマージ先（hikyaku pr base と同じ）と HEAD の merge-base から、作業ツリーまでを比べます。",
     "未コミットの変更と未追跡のファイルも含めます。このビルドの成果物（plan.md・progress.jsonl など）は一覧から除きます。",
     "through（通し実行）では、サイクルのディレクトリをまるごと一覧から除きます（企画と設計の文書も同じ PR に入るため）。",
+    "あわせて、セキュリティ専任のレビューが要るかを、設計が触れる外との境界と、差分のパス・増減した行の語から判定します",
+    "（security_review が on なら常に要り、off なら起動しません。差分を読めなければ要る側に倒します。JSON は security）。",
     "",
     "並べるもの:",
     "  変更ファイルと種類（追加・変更・削除・リネームと、実装・テスト・生成物の分類）",
@@ -66,7 +69,7 @@ register({
     // build-001 と build-01 は同じビルド。ディレクトリ名はほかのコマンドと同じく正規化して引く
     const unit = phase === "through" ? phase : buildDirName(normalizeBuildId(phase));
     // 通し実行の記録はサイクルの直下にある
-  const buildDirectory = phase === "through" ? scope.context.directory : join(scope.context.directory, unit);
+    const buildDirectory = phase === "through" ? scope.context.directory : join(scope.context.directory, unit);
     const facts = await collectDiffFacts({
       config: scope.config,
       phase: unit,
@@ -81,10 +84,13 @@ register({
       process.stdout.write(`${renderFactsPr(facts, agreement)}\n`);
       return;
     }
+    // 専任のセキュリティレビューが要るか。通し実行はこの出力を見てレビューを起動するので、同じ1回で返す
+    const security = phase === "through" ? await judgeSecurity(scope.config, scope.context.directory, facts) : undefined;
+    const output = security === undefined ? facts : { ...facts, security };
     if (format === "json") {
-      process.stdout.write(`${JSON.stringify(facts, null, 2)}\n`);
+      process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
       return;
     }
-    emit(facts, () => renderFactsText(facts));
+    emit(output, () => (security === undefined ? renderFactsText(facts) : `${renderFactsText(facts)}\n\n${renderSecurity(security)}`));
   },
 });

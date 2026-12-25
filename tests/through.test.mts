@@ -267,3 +267,25 @@ test("step hook stop: 通し実行は、サイクルを閉じたあとも PR を
   const result = cliInput(directory, JSON.stringify({ session_id: "s1", cwd: directory }), {}, "step", "hook", "stop");
   assert.match(result.stdout, /block[\s\S]*through through/);
 });
+
+test("diff facts through: セキュリティ専任のレビューが要るかを、設計と差分と設定から判定する", (t) => {
+  const directory = planned(t);
+  start(directory);
+  write(directory, DELTA, "# 設計差分\n");
+  const security = () => (JSON.parse(succeeds(directory, "diff", "facts", "through", "001", "--no-fetch", "--json")) as { security: { required: boolean; signals: { title: string }[] } }).security;
+  write(directory, "src/a.ts", "export const a = 2;\n");
+  assert.deepEqual([security().required, security().signals], [false, []]);
+  assert.match(succeeds(directory, "diff", "facts", "through", "001", "--no-fetch"), /当たる区分なし/);
+
+  write(directory, "src/new.ts", "app.post('/x', h);\n");
+  assert.equal(security().required, true, "未追跡のファイルも見る");
+  assert.match(succeeds(directory, "diff", "facts", "through", "001", "--no-fetch"), /起動する（省かない）[\s\S]*src\/new\.ts:1/);
+  rmSync(join(directory, "src/new.ts"));
+
+  write(directory, `${CYCLE}/design/contracts.md`);
+  assert.deepEqual(security().signals.map((signal) => signal.title), ["設計が外との境界に触れる"]);
+  const config = join(directory, ".hikyaku.config");
+  writeFileSync(config, `security_review = "off"\n${readFileSync(config, "utf8")}`);
+  assert.equal(security().required, false);
+  assert.match(succeeds(directory, "diff", "facts", "through", "001", "--no-fetch"), /off と設定.*見てほしいところ/);
+});

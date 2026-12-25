@@ -468,7 +468,7 @@ function readWorking(path: string): string | undefined {
 }
 
 /** 未追跡のファイルを、全行が + の hunk として読む。バイナリ（NUL を含む）と大きなファイルは行を持たない */
-function untrackedHunks(repoRoot: string, path: string): FileHunks {
+export function untrackedHunks(repoRoot: string, path: string): FileHunks {
   const absolute = join(repoRoot, path);
   try {
     if (statSync(absolute).size > 2 * 1024 * 1024) return { path, lines: [] };

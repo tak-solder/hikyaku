@@ -43,7 +43,8 @@ Hikyaku の手順そのものに穴があると思える場合も、このリポ
 | `doc-reviewer` | planner / architect / build-manager / builder | 中間成果物の整合性・網羅性・曖昧さを証拠ベースで報告する |
 | `implementer` | builder | plan.md の「実装の単位」1つ分のコードとテストを書き、変えたファイルと計画との違いだけを返す |
 | `build-worker` | planner / conductor（通し実行） | ビルド1つ分のコードとテストを書き、変えたファイル・違えた点・確かめていない点だけを返す |
-| `change-reviewer` | planner / conductor（通し実行） | 作った本人ではない立場から、合意との突き合わせ・正しさ・セキュリティを1回で見る |
+| `change-reviewer` | planner / conductor（通し実行） | 作った本人ではない立場から、合意との突き合わせ・正しさ・テストの効き目・セキュリティを1回で見る |
+| `security-reviewer` | planner / conductor（通し実行） | セキュリティに関わる差分だけ、`change-reviewer` と並行に1回、セキュリティに絞って見る |
 | `doc-triager` | init（移行の回） | 既存の文書を項目ごとに読み、コードと突き合わせて、重要度と置き場を判定する |
 
 `doc-reviewer` は plan のレビューで、`issue.md` が指す節に加えて `decisions` / `constraints` / `conventions` の見出しの一覧を見て、効きそうな節だけを読みます。builder は `issue.md` が指す節しか読まないので、architect の選び漏れや、選んだあとに他サイクルが足した記述を拾えるのはここだけです。
