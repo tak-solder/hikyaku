@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 import type { ReviewKindSettings, ReviewProviderChoice } from "../scripts/lib/config.mts";
 import {
   buildInvocation,
-  inheritModel,
   nativeSecurityReason,
   nextAction,
   parseClaudeResult,
@@ -15,7 +14,7 @@ import {
   planReview,
   stripFrontmatter,
 } from "../scripts/lib/review.mts";
-import { cli, cliWith, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
+import { cli, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 
 const cliPath = fileURLToPath(new URL("../scripts/hikyaku.mts", import.meta.url));
 
@@ -455,30 +454,3 @@ test("nextAction: 直す前に review action を呼ばせ、最後のラウン�
   assert.equal(nextAction({ kind: "doc", maxRounds: 1 }, 1), undefined);
 });
 
-test("inheritModel: 別プロセスの Claude のレビューで、指定が無いときだけ conductor のモデルを継ぐ", () => {
-  const plan = (kind: "code" | "doc", provider: "claude" | "codex", model?: string) => inheritModel({
-    kind, provider, providerSource: "default", mode: kind === "doc" && provider === "claude" ? "agent" : "process", style: "prompt",
-    model, modelSource: model === undefined ? "default" : "review", effort: undefined, maxRounds: 1, autoFix: false,
-  }, "opus");
-  assert.deepEqual([plan("code", "claude").model, plan("code", "claude").modelSource], ["opus", "conductor"]);
-  assert.equal(plan("code", "claude", "sonnet").model, "sonnet");
-  assert.equal(plan("code", "codex").model, undefined, "Codex には Claude のモデル名を渡さない");
-  assert.equal(plan("doc", "claude").model, undefined, "サブエージェントは子のモデルで動く");
-});
-
-test("CLI: conductor の子の review は [conductor] のモデルを継ぎ、子でなければ継がない。asks がレビューのモデルを示す", (t) => {
-  const directory = workspace(t, true);
-  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbase_branch = "main"\n[conductor]\nmodel = "opus"\n[agents]\ncycle_scanner = "sonnet"\n');
-  succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
-  const model = (env: NodeJS.ProcessEnv) => {
-    const result = cliWith(directory, env, "review", "resolve", "code", "build-01", "001", "--no-fetch", "--json");
-    assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout).model ?? null;
-  };
-  assert.equal(model({ HIKYAKU_CONDUCTOR_CHILD: "1" }), "opus");
-  assert.equal(model({}), null);
-  const asks = JSON.parse(succeeds(directory, "conductor", "asks", "001", "--json"));
-  assert.equal(asks.reviewModels.code.model, "opus");
-  assert.equal(asks.scannerModel, "sonnet");
-  assert.match(succeeds(directory, "conductor", "asks", "001"), /^レビューのモデル: code=opus/m);
-});

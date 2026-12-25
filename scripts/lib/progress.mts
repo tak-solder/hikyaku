@@ -146,7 +146,7 @@ export function appendProgress(unitDirectory: string, event: ProgressEvent, opti
 
 /**
  * ローカルの記録を git の除外（共通の .git/info/exclude。worktree にも効く）に入れる。
- * 未追跡のファイルとして残ると、コミットを促されたり、conductor の子の worktree を外せなくなったりする。
+ * 未追跡のファイルとして残ると、コミットを促される。
  * git を実行できなければ何もしない（記録は書く）
  */
 function excludeLocalProgress(unitDirectory: string): void {

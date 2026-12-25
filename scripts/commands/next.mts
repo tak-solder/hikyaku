@@ -19,7 +19,6 @@ import {
   type BuildRecord,
 } from "../lib/tasklist.mts";
 import { resolveViews, sectionNote, type TasklistViews } from "../lib/views.mts";
-import { deriveWaiting, waitingLines } from "../lib/waiting.mts";
 import { openCycle } from "../lib/workspace.mts";
 
 register({
@@ -66,18 +65,12 @@ register({
     "HEAD に無ければ、着手可能なビルドを返しません（JSON の cycleDependencies に依存先と理由が入ります）。",
     "依存先の成果がこのツリーに入るまで、どのビルドもその前提を満たさないためです。",
     "",
-    "JSON の waiting には、ユーザーの答えを待っている問い（items）と、それを待っているビルド（builds）が入ります",
-    "（導出は conductor waiting と同じ）。着手可否の判定は変えません。テキストでは、待ちがあれば",
-    "「答えを待っているビルド」の節を足します。",
-    "",
     "{HIKYAKU_ROOT}/instructions.md があれば、そのパスを JSON の instructions とテキストの先頭に出します。",
     "ビルドの選び方の指示が書かれていることがあり、builder はビルドを選ぶ前に読みます。",
     "",
     "available は着手する順に並びます。直接依存されている数（そのビルドを dependencies に持つビルドの数）が",
-    "多い順で、同数ならビルド番号の小さい順です。JSON の recommended は、そのうちユーザーの答えを待っていない",
-    "（waiting.builds に無い）先頭の1件で、テキストでは「← 推奨」を付けます。builder が buildID を省略したとき",
-    "（instructions.md に選び方の指示が無ければ）と、conductor が次のビルドを選ぶときに使います。",
-    "着手可能なビルドがすべて答えを待っていれば null です。",
+    "多い順で、同数ならビルド番号の小さい順です。JSON の recommended は先頭の1件で、テキストでは「← 推奨」を付けます。",
+    "builder が buildID を省略したとき（instructions.md に選び方の指示が無ければ）に使います。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const { config, context: ctx } = openCycle(args, operands[0]);
@@ -116,10 +109,8 @@ register({
     // 待機中のビルドにブランチがあるなら、他セッションが積んで作業している可能性がある
     const blockedWithBranch = blocked.filter((build) => hasBranch(build));
 
-    // ユーザーの答えを待っている問いとビルド（conductor が積んだ問い）。着手可否は変えない
-    const waiting = await deriveWaiting(config, ctx, builds);
-    // 次に着手するビルド。答えを待っているビルドは、答えが出るまで選ばない
-    const recommended = available.find((build) => !waiting.builds.some((w) => w.id === build.id));
+    // 次に着手するビルド
+    const recommended = available[0];
 
     // このリポジトリの指示（ビルドの選び方を含むことがある）。builder はビルドを選ぶ前に読む
     const instructionsPath = join(config.hikyakuRoot, "instructions.md");
@@ -158,8 +149,6 @@ register({
           fetched: views.fetched,
         },
         remoteUnavailable: remote.unavailable,
-        waiting: { items: waiting.items, builds: waiting.builds },
-        waitingUnavailable: waiting.unavailable,
         instructions,
       },
       () => {
@@ -178,15 +167,12 @@ register({
           return lines.join("\n");
         }
 
-        const waitingSection = waitingLines(waiting, builds);
         if (state.phase !== "building") {
           lines.push(
             `このサイクルはまだビルド段階ではありません。`,
             "",
             `  ${suggestFor(state, ctx.name)}`,
             "",
-            // ARCHITECT の問いを待っている間もビルド段階の前なので、待ちの節はここにも出す
-            ...(waitingSection.length > 0 ? [...waitingSection, ""] : []),
             sectionNote("判定", views.head, " の完了の記録（未コミットの変更は数えません）"),
             sectionNote("マージ状況", views.base, " の完了の記録"),
           );
@@ -239,8 +225,6 @@ register({
             );
           }
         }
-
-        if (waitingSection.length > 0) lines.push("", ...waitingSection);
 
         if (ready.length === 0 && blocked.length === 0 && state.mergePending.length > 0) {
           lines.push(

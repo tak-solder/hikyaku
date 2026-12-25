@@ -6,17 +6,16 @@
  * （状態は保存しない）。合意は次の2つで、どちらもユーザー自身の決定だけを数える。
  *
  *   split  builder の split を見送った（skipped）。そのときに最後に報告していた予測ピーク
- *   G6     ビルド分割の承認（build-manager の G6）を、監督ではなくユーザーが承認した。tasklist.md の
+ *   G6     ビルド分割の承認（build-manager の G6）。tasklist.md の
  *          このビルドの予測ピークが上限（[context] limit）を超えていれば、その値で合意したとみなす
  *
  * G6 は、architect（design/）とこのビルド（build-NN/）の記録のうち最後の承認だけを見る。tasklist.md の行は
- * G6 を経てしか変わらないので、最後の承認がいまの行を承認している。最後の承認が監督の答え（conductor の子が
- * ledger conductor-answer で記録した、ask が G6 の決定）なら、それより前のユーザーの承認は数えない（安全側）。
+ * G6 を経てしか変わらないので、最後の承認がいまの行を承認している。4.0.0 より前の記録で、
+ * 最後の承認が廃止した監督のもの（by が supervisor で ask が G6 の決定）なら、ユーザーの合意として数えない。
  */
 
 import { join } from "node:path";
-import type { DecideRecord } from "./ledger.mts";
-import { readLedger } from "./ledger.mts";
+import { readLedger, SUPERVISOR, type DecideRecord } from "./ledger.mts";
 import { readProgress, type ProgressEvent } from "./progress.mts";
 import type { StepContext } from "./steps/engine.mts";
 import { buildDirName, normalizeBuildId } from "./tasklist.mts";
@@ -33,7 +32,7 @@ export interface AcceptanceInput {
   buildEvents: ProgressEvent[];
   /** architect の記録（design/progress.jsonl） */
   designEvents: ProgressEvent[];
-  /** 監督の答え（by: supervisor の決定）。作業単位は unit で見分ける */
+  /** 廃止した監督の決定（以前の記録にだけある）。作業単位は unit で見分ける */
   supervisorDecisions: DecideRecord[];
   /** このビルドの作業単位（build-01 など） */
   unit: string;
@@ -118,9 +117,9 @@ export function acceptedPeakOf(ctx: StepContext): PeakAcceptance | undefined {
     // 読めなければ G6 の合意は数えない（尋ね直す側に倒す）
   }
   try {
-    supervisorDecisions = readLedger(cycle.directory).items.flatMap((item) => item.decisions.filter((decision) => decision.by === "supervisor"));
+    supervisorDecisions = readLedger(cycle.directory).items.flatMap((item) => item.decisions.filter((decision) => (decision.by as string) === SUPERVISOR));
   } catch {
-    // 監督の答えを確かめられなければ、G6 の承認（architect のものも、このビルドの build-manager のものも）をユーザーのものとして数えない
+    // 記録を確かめられなければ、G6 の承認（architect のものも、このビルドの build-manager のものも）をユーザーのものとして数えない
     countG6 = false;
   }
   return acceptedPeak({

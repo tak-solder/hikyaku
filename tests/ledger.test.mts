@@ -83,10 +83,11 @@ test("parseWhen: 語彙外・存在しないゲート・存在しない参照先
   assert.equal(formatWhen(parseWhen("gate:P1@patch-202611-fix-typo", ctx)), "gate:P1@patch-202611-fix-typo");
 });
 
-test("parseWho / whoLabel: 3種を受け付け、語彙外とフェーズでない ai を拒否する", () => {
+test("parseWho / whoLabel: user と ai:<フェーズ> を受け付け、語彙外とフェーズでない ai を拒否する", () => {
   assert.equal(parseWho("user"), "user");
   assert.equal(whoLabel(parseWho("ai:build-03")), "AI（build-03）");
-  assert.equal(whoLabel(parseWho("supervisor")), "監督");
+  assert.throws(() => parseWho("supervisor"), Error, "廃止した監督は、読むだけで書けない");
+  assert.equal(whoLabel("supervisor"), "監督（廃止）");
   assert.equal(whoLabel("user"), "ユーザー");
   assert.equal(parseWho("ai:build-3"), "ai:build-03", "--when と同じくビルド番号を正規化する");
   for (const raw of ["human", "ai", "ai:", "ai:reviewer", "conductor"]) assert.throws(() => parseWho(raw), Error, raw);
@@ -105,8 +106,8 @@ test("parsePremise / parsePremises: 書式の8種だけを受け付ける", () =
 
 test("assertDecider: who=user はユーザーだけ（答えが必須）、ほかは同じ種類かユーザー", () => {
   const user = { id: "x.1", who: "user" as const };
-  assert.throws(() => assertDecider(user, "supervisor", "OK"), (error: Error & { hint?: string }) =>
-    /監督 は決められません/.test(error.message) && /付け替える手順はありません/.test(error.hint ?? ""));
+  assert.throws(() => assertDecider(user, "ai:build-02", "OK"), (error: Error & { hint?: string }) =>
+    /AI（build-02） は決められません/.test(error.message) && /付け替える手順はありません/.test(error.hint ?? ""));
   assert.throws(() => assertDecider(user, "ai:build-03", undefined));
   assert.throws(() => assertDecider(user, "user", undefined), /--input/);
   assert.doesNotThrow(() => assertDecider(user, "user", "その方針で進めて"));
@@ -114,11 +115,6 @@ test("assertDecider: who=user はユーザーだけ（答えが必須）、ほ�
   assert.doesNotThrow(() => assertDecider(ai, "ai:architect", undefined));
   assert.doesNotThrow(() => assertDecider(ai, "user", "OK"));
   assert.throws(() => assertDecider(ai, "ai:build-02", undefined), /AI（build-02） は決められません/);
-  assert.throws(() => assertDecider(ai, "supervisor", undefined));
-  const supervisor = { id: "x.3", who: "supervisor" as const };
-  assert.doesNotThrow(() => assertDecider(supervisor, "supervisor", undefined));
-  assert.doesNotThrow(() => assertDecider(supervisor, "user", "OK"));
-  assert.throws(() => assertDecider(supervisor, "ai:build-02", undefined));
 });
 
 // ---------------------------------------------------------------------------
@@ -139,9 +135,9 @@ test("openItem / decideItem: 決定は決めた単位に書き、事項のファ
   decideItem(dir, decided("architect.1", "build-02", "2026-11-16T11:00:00Z", "decided"), readLedger(dir));
   assert.equal(readFileSync(join(dir, "design", "decisions.jsonl"), "utf8"), before);
   assert.equal(readFileSync(join(dir, "build-02", "decisions.jsonl"), "utf8").trim().split("\n").length, 1);
-  assert.throws(() => openItem(dir, opened("architect.1", "architect", { who: "supervisor" }), readLedger(dir)), /すでに記録/);
+  assert.throws(() => openItem(dir, opened("architect.1", "architect", { who: "ai:architect" }), readLedger(dir)), /すでに記録/);
   assert.equal(readFileSync(join(dir, "design", "decisions.jsonl"), "utf8"), before);
-  assert.throws(() => decideItem(dir, { ...decided("architect.1", "build-02", "2026-11-16T12:00:00Z", "decided"), by: "supervisor" }, readLedger(dir)));
+  assert.throws(() => decideItem(dir, { ...decided("architect.1", "build-02", "2026-11-16T12:00:00Z", "decided"), by: "ai:build-02" }, readLedger(dir)));
 });
 
 test("nextItemId: 連番に乱数を添え、同じツリーから2つのブランチが採番しても重ならない", (t) => {
@@ -409,7 +405,7 @@ test("ledger decide: 決めた単位に書き、付け替えと答えの無い u
 
   const before = snapshot(directory);
   succeeds(directory, "ledger", "decide", "build-02", question, "001", "--decision", "decided", "--by", "user", "--input", "OK", "--dry-run");
-  assert.notEqual(cli(directory, "ledger", "decide", "build-02", question, "001", "--decision", "decided", "--by", "supervisor", "--input", "x").status, 0);
+  assert.notEqual(cli(directory, "ledger", "decide", "build-02", question, "001", "--decision", "decided", "--by", "ai:build-02", "--input", "x").status, 0);
   assert.notEqual(cli(directory, "ledger", "decide", "build-02", question, "001", "--decision", "decided", "--by", "ai:build-02").status, 0);
   assert.notEqual(cli(directory, "ledger", "decide", "build-02", question, "001", "--decision", "decided", "--by", "user").status, 0);
   assert.deepEqual(snapshot(directory), before);

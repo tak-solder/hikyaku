@@ -17,7 +17,6 @@ import { cli, snapshot, succeeds, temporaryDirectory, workspace, write } from ".
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const BUILD = `${CYCLE}/build-01`;
-delete process.env["HIKYAKU_CONDUCTOR_CHILD"];
 
 // ---------------------------------------------------------------------------
 // 単体

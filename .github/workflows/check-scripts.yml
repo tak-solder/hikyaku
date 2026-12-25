@@ -8,7 +8,7 @@ on:
     paths:
       - "scripts/**"
       - "tests/**"
-      # conductor lint がスキルのタグを読むため
+      # step lint とテストがスキルのファイルを読むため
       - "skills/**"
       - "package.json"
       - "package-lock.json"
@@ -38,10 +38,6 @@ jobs:
           node scripts/hikyaku.mts version
           node scripts/hikyaku.mts help > /dev/null
           node scripts/hikyaku.mts doctor --json > /dev/null || true
-
-      # スキルに付けた問いの ID（（G8）/（ask: branch））と、conductor の ID の表の突き合わせ
-      - name: Conductor ask tags
-        run: node scripts/hikyaku.mts conductor lint
 
       # ステップの定義（scripts/lib/steps/）と、スキルの指示ファイル（skills/<skill>/steps/）の対応
       - name: Step definitions

@@ -3,10 +3,9 @@
  * G1 のプロファイル、記録する側の手順。
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { CONSENT_WHEN, DEFAULT_CONDUCTOR, checkConductorAsks, resolveAsk, type AskSettings } from "../scripts/lib/conductor.mts";
 import {
   latestOpenAt,
   readLedger,
@@ -60,8 +59,8 @@ test("unacceptedObjections: 決定の無い高の異議は止め、accepts 付�
 });
 
 test("unacceptedObjections: ユーザー以外の決定では片づかず、最新の決定で判定する", () => {
-  assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { by: "supervisor", accepts: "受け入れる" })]]), "build-02", "G8")), ["a"]);
-  assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { by: "supervisor", decision: "decided" })]]), "build-02", "G8")), ["a"]);
+  assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { by: "ai:build-02", accepts: "受け入れる" })]]), "build-02", "G8")), ["a"]);
+  assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { by: "ai:build-02", decision: "decided" })]]), "build-02", "G8")), ["a"]);
   const later = decide("a", { at: "2026-11-16T02:00:00.000Z" });
   assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { accepts: "受け入れる" }), later]]), "build-02", "G8")), ["a"]);
 });
@@ -423,7 +422,7 @@ test("delegation（builder）: decisions.jsonl が壊れていたら止まる（
   assert.match(stopped.message ?? "", /未決事項の記録を読めません/);
 });
 
-test("delegation（builder）: 割り込みの間は報告し直しも拒否し、監督の答えなど同じ ask の question 以外では出ない", (t) => {
+test("delegation（builder）: 割り込みの間は報告し直しも拒否し、暫定の決定など同じ ask の question 以外では出ない", (t) => {
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`, "# plan\n");
   report(directory, "plan", "--result", "done", "--peak", "350k");
@@ -434,7 +433,7 @@ test("delegation（builder）: 割り込みの間は報告し直しも拒否し�
   report(directory, "delegation", "--result", "approved", "--input", "続ける");
   const wait = Date.now() + 5;
   while (Date.now() < wait) { /* 時刻を進める */ }
-  openId(directory, "build-01", "001", "--type", "provisional", "--ask", "design-conflict", "--when", "now", "--who", "supervisor", "--summary", "監督の答え: 差し戻す");
+  openId(directory, "build-01", "001", "--type", "provisional", "--ask", "design-conflict", "--when", "now", "--who", "ai:build-01", "--summary", "差し戻す");
   assert.equal(next(directory).step, "test-spec");
 });
 
@@ -480,19 +479,6 @@ test("delegation（architect）: 再設計の回の先頭にだけ出て、承�
   const result = cli(directory, "step", "report", "architect", "delegation", "001", "--result", "approved", "--input", "委任を続ける", "--json");
   assert.equal(result.status, 0, result.stderr);
   assert.equal((JSON.parse(result.stdout) as { directive: Directive }).directive.step, "survey");
-});
-
-test("conductor: delegation はユーザーに固定され、delegate に書けず、CONSENT_WHEN には入らない", () => {
-  const settings: AskSettings = {
-    gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
-    reviews: { userStories: true, architecture: true, tasklist: true, plan: true, code: true, security: "recommended", retrospective: "auto", validate: "manual" },
-  };
-  for (const approval of [undefined, "consent" as const]) {
-    const resolved = resolveAsk("delegation", DEFAULT_CONDUCTOR, settings, approval);
-    assert.deepEqual([resolved.category, resolved.handler, resolved.source], ["consent", "user", "fixed"]);
-  }
-  assert.throws(() => checkConductorAsks({ ...DEFAULT_CONDUCTOR, delegate: ["delegation"] }, "[conductor]"), /delegation は指定できません/);
-  assert.equal("delegation" in CONSENT_WHEN, false);
 });
 
 // ---------------------------------------------------------------------------
@@ -544,7 +530,6 @@ test("記録する側: 各スキルの指示ファイルが ledger open（close-
     "skills/builder/steps/handoff.md",
     "skills/builder/references/return.md",
     "skills/patch/steps/persist.md",
-    "skills/conductor/references/headless-protocol.md",
   ]) {
     assert.match(read(path), /ledger open/, path);
   }
@@ -557,7 +542,6 @@ test("記録する側: 各スキルの指示ファイルが ledger open（close-
   assert.match(read("skills/builder/steps/pr.md"), /未決事項の ID と要点/);
   // design-conflict を記録してから step next で delegation に従い、そのあと選択肢を示す
   const ret = read("skills/builder/references/return.md");
-  assert.ok(ret.indexOf("--ask design-conflict") < ret.indexOf("（ask: design-conflict）"));
-  for (const skill of ["architect", "builder"]) assert.match(read(`skills/${skill}/steps/delegation.md`), /（ask: delegation）/);
-  assert.equal(existsSync(join(ROOT, "skills/conductor/references/headless-protocol.md")), true);
+  assert.ok(ret.indexOf("--ask design-conflict") < ret.indexOf("ユーザーに提示して方針を確認"));
+  for (const skill of ["architect", "builder"]) assert.match(read(`skills/${skill}/steps/delegation.md`), /委任を/);
 });

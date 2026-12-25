@@ -82,7 +82,7 @@ const userItemsCache = new WeakMap<object, UserItemsState>();
  * close で決める、ユーザーが決める未決の事項（#162）。express では G10 が省かれ、決める場が無いまま閉じていたため、
  * あれば G10 を同意にする。cycle close のあと（閉じたサイクル）は数えない。cycle close が未決の事項で止まるので
  * 閉じた時点では残っておらず、閉じたあとに pr などで記録した事項で、終えた G10 と write をやり直しにしないため。
- * 位置だけを読む経路でも同じ評価にする（ずれると Stop フックや監督が子の位置を読み違える）
+ * 位置だけを読む経路でも同じ評価にする（ずれると Stop フックが位置を読み違える）
  */
 function userItemsState(ctx: StepContext): UserItemsState {
   if (ctx.cycle === undefined || cycleClosed(ctx)) return { items: [] };

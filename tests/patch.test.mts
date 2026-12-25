@@ -7,7 +7,7 @@ import { branchName, parseBranch } from "../scripts/lib/branch.mts";
 import { currentMonth } from "../scripts/lib/patch.mts";
 import { collectPromotions } from "../scripts/lib/promotions.mts";
 import { skipTargetOf } from "../scripts/lib/reviewers.mts";
-import { cli, cliInput, cliWith, recordBuildPr, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
+import { cli, cliInput, cliWith, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 
 const MONTH = currentMonth();
 const PHASE = `patch-${MONTH}-list-sort`;
@@ -92,61 +92,9 @@ test("CLI: patch resolve は同じ月の同じ slug の記録があれば confli
   assert.equal(resumed["conflict"], null);
 });
 
-/** conductor ブランチで build-01 を完了させる（完了の記録を書いてコミットする） */
-function conductorWithBuild(directory: string): void {
-  succeeds(directory, "tasklist", "add", "001", "--title", "export", "--peak", "350k");
-  git(directory, "add", "-A");
-  git(directory, "commit", "-q", "-m", "architect");
-  git(directory, "switch", "-q", "-c", "hikyaku/001-test/conductor");
-  recordBuildPr(directory, 1, "https://github.com/o/r/pull/9");
-  git(directory, "add", "-A");
-  git(directory, "commit", "-q", "-m", "build-01");
-  git(directory, "switch", "-q", "main");
-}
-
-test("CLI: 統合ブランチ（未マージの conductor ブランチ）から切った patch は、そこへ PR を向ける", (t) => {
+test("CLI: サイクルに属す patch も、サイクルの base_branch から切る", (t) => {
   const directory = committed(t);
-  conductorWithBuild(directory);
-
-  assert.equal(json(directory, "patch", "resolve", "list-sort", "--cycle", "001")["startPoint"], "hikyaku/001-test/conductor");
-
-  git(directory, "switch", "-q", "hikyaku/001-test/conductor");
-  const verify = cli(directory, "branch", "verify", PHASE, "001", "--json");
-  assert.equal(verify.status, 2);
-  assert.equal(JSON.parse(verify.stdout).onBaseBranch, true, "統合ブランチに居るなら、まだ切っていないだけ");
-
-  git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
-  assert.equal(json(directory, "pr", "base", PHASE, "001", "--no-fetch")["base"], "hikyaku/001-test/conductor");
-  // サイクルに属さない patch はデフォルトブランチへ向く
-  assert.equal(json(directory, "pr", "base", PHASE, "--no-fetch")["base"], "main");
-});
-
-test("CLI: squash merge で取り込んだ conductor ブランチは、切る元にしない", (t) => {
-  const directory = committed(t);
-  conductorWithBuild(directory);
-  git(directory, "merge", "-q", "--squash", "hikyaku/001-test/conductor");
-  git(directory, "commit", "-q", "-m", "squash conductor");
-  const resolved = json(directory, "patch", "resolve", "list-sort", "--cycle", "001");
-  assert.equal(resolved["startPoint"], "main", "conductor で完了したビルドがすべて main にあれば取り込み済み");
-});
-
-test("CLI: 追跡参照しか無い conductor ブランチは、切る元の ref を origin/ で返し、作成コマンドもそこから切る", (t) => {
-  const directory = committed(t);
-  conductorWithBuild(directory);
-  const remote = temporaryDirectory(t);
-  git(remote, "init", "-q", "--bare");
-  git(directory, "remote", "add", "origin", remote);
-  git(directory, "push", "-q", "origin", "main", "hikyaku/001-test/conductor");
-  git(directory, "fetch", "-q", "origin");
-  git(directory, "branch", "-q", "-D", "hikyaku/001-test/conductor");
-
-  const resolved = json(directory, "patch", "resolve", "list-sort", "--cycle", "001");
-  assert.equal(resolved["startPoint"], "hikyaku/001-test/conductor");
-  assert.equal(resolved["startPointRef"], "origin/hikyaku/001-test/conductor");
-
-  const verify = cli(directory, "branch", "verify", PHASE, "001");
-  assert.equal(verify.status, 2);
-  assert.match(verify.stdout, new RegExp(`git switch --no-track -c hikyaku/patch/${MONTH}/list-sort origin/hikyaku/001-test/conductor`));
+  assert.equal(json(directory, "patch", "resolve", "list-sort", "--cycle", "001")["startPoint"], "main");
 });
 
 test("CLI: patch resolve は、ローカルにしか無い同名のブランチも重複として返す", (t) => {

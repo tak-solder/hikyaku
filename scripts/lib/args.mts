@@ -17,7 +17,6 @@ const BOOLEAN_FLAGS = new Set([
   "all",
   "verbose",
   "no-fetch",
-  "for-merge",
   "require-cycle",
   "no-cycle",
   "has-findings",
@@ -26,13 +25,13 @@ const BOOLEAN_FLAGS = new Set([
   "ref",
   "full",
   "defer",
+  "security",
+  "continuing",
   "notice",
-  "escalate",
-  "no-risk",
 ]);
 
 /** すべてのコマンドが受け付けるグローバルオプション */
-export const GLOBAL_FLAGS: ReadonlySet<string> = new Set(["json", "root", "profile", "help", "version", "dry-run", "cwd"]);
+export const GLOBAL_FLAGS: ReadonlySet<string> = new Set(["json", "root", "profile", "help", "version", "dry-run"]);
 
 export interface ParsedArgs {
   positional: string[];

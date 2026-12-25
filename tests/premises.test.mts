@@ -254,7 +254,7 @@ test("declarationChanges: 基準を1つも読めないときは宣言された�
   write(directory, ".hikyaku.config", app(`exposure = "public"\ndata = "none"\nimpact = "low"\n`) + AREA);
   commit(directory, "only");
   git(directory, "checkout", "-q", "-b", "hikyaku/001-x/build-01");
-  const changes = declarationChanges(configOf(directory, "hikyaku/001-x/conductor"));
+  const changes = declarationChanges(configOf(directory, "hikyaku/001-x/architect"));
   assert.equal(changes.uncertain, true);
   assert.deepEqual(changes.changed, ["app.data", "app.exposure", "app.impact", "area:billing"]);
   assert.ok(changes.notices.length > 0);

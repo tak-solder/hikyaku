@@ -20,7 +20,6 @@ export type Phase =
   | "architect"
   | "close"
   | "through"
-  | "conductor"
   | `build-${string}`
   | `patch-${string}`;
 
@@ -31,12 +30,9 @@ export type Phase =
 export const CYCLELESS_PHASES = ["init", "token-guide"] as const;
 
 /**
- * conductor はフェーズではなく、/hikyaku:conductor がサイクルの作業を集める統合ブランチ。
- * 各フェーズのブランチはここから切り、PR もここへ向ける。ブランチ名の解析と
- * スタック元の導出に参加させるため、フェーズと同じ閉じた集合に入れる。
  * through は通し実行（企画から CLOSE までを1つのセッションと1本の PR で行う経路）の作業単位
  */
-export const FIXED_PHASES = ["init", "token-guide", "create", "plan", "architect", "close", "through", "conductor"] as const;
+export const FIXED_PHASES = ["init", "token-guide", "create", "plan", "architect", "close", "through"] as const;
 
 export function isCyclelessPhase(phase: string): boolean {
   return (CYCLELESS_PHASES as readonly string[]).includes(phase);
@@ -205,13 +201,13 @@ export function renderPrTitle(
 }
 
 /**
- * {title} の既定値。--build-title（builder・patch の依頼の要約）が優先で、無ければ conductor と through に限り
- * サイクルの要約（cycles.md の summary）を使う。conductor の最後の PR はサイクル全体を表し、
+ * {title} の既定値。--build-title（builder・patch の依頼の要約）が優先で、無ければ通し実行（through）に限り
+ * サイクルの要約（cycles.md の summary）を使う。通し実行の PR はサイクル全体を表し、
  * ビルドのような個別の題を持たないため。ほかのフェーズには入れない
  */
 export function defaultTitleFor(phase: Phase, cycleSummary: string | undefined, buildTitle: string | undefined): string | undefined {
   if (buildTitle !== undefined) return buildTitle;
-  return (phase === "conductor" || phase === "through") && cycleSummary !== undefined && cycleSummary !== "" ? cycleSummary : undefined;
+  return phase === "through" && cycleSummary !== undefined && cycleSummary !== "" ? cycleSummary : undefined;
 }
 
 /** タイトルに出すフェーズ名。patch は年月と slug を落とす（{title} に依頼の要約が入るため） */

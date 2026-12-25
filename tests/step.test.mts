@@ -218,15 +218,15 @@ test("step: 合意した予測ピークより大きく見積もり直したら�
   assert.match(result.stdout, /分割の検討を見送ったときに合意した 650k より大きくなりました/);
 });
 
-/** architect の G6 の承認を記録する（監督の答えなら、その答えの記録も足す） */
+/** architect の G6 の承認を記録する（supervisor なら、以前の版の監督の決定の記録も足す） */
 function approveG6(directory: string, by: "user" | "supervisor"): void {
   const design = "docs/hikyaku/cycles/001-test/design";
   write(directory, `${design}/progress.jsonl`, `${JSON.stringify({ at: "2026-12-01T00:00:10Z", skill: "build-manager", step: "G6", result: "approved", input: "承認" })}\n`);
   if (by === "supervisor") {
     const open = { record: "open", at: "2026-12-01T00:00:05Z", id: "architect.1-aaaa", unit: "architect", step: "G6", type: "provisional",
-      summary: "監督の答え: G6 / 承認する", when: "now", who: "supervisor", ask: "G6" };
+      summary: "G6 / 承認する", when: "now", who: "supervisor", ask: "G6" };
     const decide = { record: "decide", at: "2026-12-01T00:00:05Z", id: "architect.1-aaaa", unit: "architect", decision: "decided",
-      by: "supervisor", input: "承認", from: "supervisor", ask: "G6", choice: "approved" };
+      by: "supervisor", input: "承認", ask: "G6" };
     write(directory, `${design}/decisions.jsonl`, `${JSON.stringify(open)}\n${JSON.stringify(decide)}\n`);
   }
 }
@@ -243,7 +243,7 @@ test("step: tasklist の予測ピークが上限を超えたまま、ユーザ�
   assert.equal(report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "G8");
 });
 
-test("step: G6 の承認が監督の答えなら、合意として数えずに尋ねる", (t) => {
+test("step: G6 の承認が以前の版の監督のものなら、合意として数えずに尋ねる", (t) => {
   const directory = workspace(t, true);
   succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "650k");
   write(directory, `${BUILD}/issue.md`);
@@ -831,7 +831,7 @@ test("step restart builder --round integrate: 取り込みと衝突の解消・�
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /使える値: integrate/);
 
-  const first = JSON.parse(succeeds(directory, "step", "restart", "build-01", "001", "--round", "integrate", "--reason", "conductor ブランチへの取り込みで衝突", "--json")).directive as Directive;
+  const first = JSON.parse(succeeds(directory, "step", "restart", "build-01", "001", "--round", "integrate", "--reason", "マージ先と衝突", "--json")).directive as Directive;
   assert.equal(first.step, "integrate");
   assert.ok(first.read?.endsWith("skills/builder/steps/integrate.md"), String(first.read));
   assert.ok(first.report?.["failed"] !== undefined, "合意を変えないと解けなければ行き詰まりで報告できる");

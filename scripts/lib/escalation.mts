@@ -1,12 +1,11 @@
 /**
  * 行き詰まりの報告の形式の検査（US-3・原則3）。
  *
- * 行き詰まってユーザーに上げる報告（差し戻しの return.md・retry-limit の failed --reason・
- * conductor の子の <hikyaku-blocked>）に、試したこと・問題を変える選択肢とそれぞれで失うもの・推奨が
+ * 行き詰まってユーザーに上げる報告（差し戻しの return.md と、failed の --reason）に、試したこと・問題を変える選択肢とそれぞれで失うもの・推奨が
  * そろっているかだけを判定する。選択肢が本当に問題を変えるものかは判定しない（LLM とユーザーが読む）。
  *
  * 節の名前を変えるときは、テンプレート（skills/builder/references/templates.md の return.md・
- * retry-policy.md・skills/conductor/references/headless-protocol.md）を同じ変更で直す。
+ * retry-policy.md）を同じ変更で直す。
  */
 
 export const ESCALATION_SECTIONS = { tried: "試したこと", options: "選択肢", recommendation: "推奨" } as const;

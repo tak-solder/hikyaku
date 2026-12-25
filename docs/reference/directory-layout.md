@@ -8,8 +8,7 @@
 │   └── hikyaku-pr-{phase}.md  # PR の本文の下書き（コミットしない。pr create が PR を作ったあとに消す）
 ├── .claude/
 │   ├── rules/                 # パス指定の rule（builder がビルドの PR で書く）
-│   ├── skills/                # このリポジトリのスキル（close-cycle が作る）
-│   └── worktrees/             # conductor の子の作業単位ごとの git worktree（hikyaku-{cycle}-{unit}。.git/info/exclude で除外）
+│   └── skills/                # このリポジトリのスキル（close-cycle が作る）
 ├── docs/                      # 永続ドキュメント（所在はリポジトリ規約に従う）
 │   ├── overview.md
 │   ├── constraints.md
@@ -165,7 +164,7 @@ buildID の採番は `max(既存) + 1` で、リナンバリングは行いま�
 | `architect` | `hikyaku/002-billing/architect` |
 | `build-NN` | `hikyaku/002-billing/build-01` |
 | `close` | `hikyaku/002-billing/close` |
-| `conductor` | `hikyaku/002-billing/conductor`（[conductor](../workflow/conductor.md) の統合ブランチ） |
+| `through` | `hikyaku/002-billing/through`（[通し実行](../workflow/through.md)） |
 | `patch-YYYYMM-slug` | `hikyaku/patch/202611/list-sort`（サイクルの有無に関わらずこの形） |
 
 patch はサイクルより先に `patch{separator}` で見分けます。サイクル名は数字で始まるので重なりません。年月をブランチ名に含めるのは、ブランチ名から記録の場所（`patches/{YYYYMM}/{slug}/`）を一意に導くためです。

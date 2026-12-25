@@ -124,7 +124,7 @@ function startedBranches(config: ResolvedConfig, cycle: string): string[] {
   const names = refs.split("\n").map((ref) => ref.replace(/^refs\/(heads|remotes\/origin)\//, ""));
   return [...new Set(names)].filter((name) => {
     const parsed = parseBranch(config.branch, name);
-    return parsed?.cycle === cycle && (parsed.phase === "architect" || parsed.phase === "conductor" || parsed.phase.startsWith("build-"));
+    return parsed?.cycle === cycle && (parsed.phase === "architect" || parsed.phase.startsWith("build-"));
   });
 }
 

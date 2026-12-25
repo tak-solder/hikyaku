@@ -149,18 +149,18 @@ test("start: plan / architect / build-NN / close 以外は受け付けない", (
   assert.match(result.stderr, /start が扱うのは/);
 });
 
-test("pr title / session title: conductor は --build-title が無ければサイクルの要約が {title} に入る", (t) => {
+test("pr title / session title: 通し実行は --build-title が無ければサイクルの要約が {title} に入る", (t) => {
   const directory = workspace(t);
   succeeds(directory, "cycle", "new", "test", "--profile", "standard", "--summary", "請求機能");
-  assert.equal(succeeds(directory, "pr", "title", "conductor", "001").trim(), "[hikyaku] 001-test: conductor 請求機能");
-  assert.equal(succeeds(directory, "session", "title", "conductor", "001").trim(), "001-test conductor 請求機能");
-  assert.equal(succeeds(directory, "pr", "title", "conductor", "001", "--build-title", "別の題").trim(), "[hikyaku] 001-test: conductor 別の題");
+  assert.equal(succeeds(directory, "pr", "title", "through", "001").trim(), "[hikyaku] 001-test: through 請求機能");
+  assert.equal(succeeds(directory, "session", "title", "through", "001").trim(), "001-test through 請求機能");
+  assert.equal(succeeds(directory, "pr", "title", "through", "001", "--build-title", "別の題").trim(), "[hikyaku] 001-test: through 別の題");
   assert.equal(succeeds(directory, "pr", "title", "close", "001").trim(), "[hikyaku] 001-test: close");
 });
 
-test("pr title: conductor でサイクルの要約が空なら区切りごと詰める", (t) => {
+test("pr title: 通し実行でサイクルの要約が空なら区切りごと詰める", (t) => {
   const directory = workspace(t, true);
-  assert.equal(succeeds(directory, "pr", "title", "conductor", "001").trim(), "[hikyaku] 001-test: conductor");
+  assert.equal(succeeds(directory, "pr", "title", "through", "001").trim(), "[hikyaku] 001-test: through");
 });
 
 test("start: 状態は、並行する別のビルドではなく対象のビルドの成果物を示す", (t) => {

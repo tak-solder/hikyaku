@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { flagBoolean, flagList, flagString } from "../lib/args.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit, table } from "../lib/output.mts";
-import { fromInvocation } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
 import {
   buildDirName,
@@ -249,7 +248,7 @@ function readBuildInputs(path: string): BuildInput[] {
   const hint = '例: [{"title":"API","peak":"320k","deps":[]},{"title":"画面","peak":"280k","deps":["new:1"]}]';
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(fromInvocation(path), "utf8"));
+    parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
     throw new HikyakuError(`--from のファイルを読めません: ${path}（${(error as Error).message}）`, hint);
   }

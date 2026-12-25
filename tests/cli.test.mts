@@ -408,7 +408,7 @@ test("CLI: external はサイクルの issue だけを扱い、close だけが�
   const ref = (phase: string): string => JSON.parse(succeeds(directory, "external", "ref", phase, "001", "--json")).line;
   assert.equal(ref("plan"), "Refs #12");
   assert.equal(ref("build-01"), "Refs #12", "ビルドの PR はサイクルの issue を閉じない");
-  assert.equal(ref("conductor"), "Refs #12");
+  assert.equal(ref("through"), "Closes #12");
   assert.equal(ref("close"), "Closes #12");
 
   // origin が GitHub でなければ、サイクルの在り処はリポジトリ相対パスにする（github_repo からは作らない）

@@ -210,7 +210,7 @@ function isExceeded(judged: ConsentJudgement | Exceeded): judged is Exceeded {
  * そのゲート、その回の積んだステップの最後の done 以後）があり、その前提がいまの判定の前提をすべて覆うときだけ
  * deferred。覆っていなければ（設計の文書が変わって新しい重い領域に触れた、など）その場で同意を取る。
  * 事項は design/ の decisions.jsonl 1つだけを読む。手順の位置だけを読む経路でも同じ結果を返し、G3・G4 の
- * 位置（step next・Stop フック・conductor parse の現在地）をずらさない（同意ゲートの when と同じ種類の例外）
+ * 位置（step next・Stop フック の現在地）をずらさない（同意ゲートの when と同じ種類の例外）
  */
 function timingOf(ctx: StepContext, gate: string, step: string, exceeded: Exceeded["exceeded"]): ConsentJudgement {
   const now = { timing: "now", reason: exceeded.reason } as const;
@@ -361,7 +361,7 @@ function g4Base(ctx: StepContext): ConsentJudgement | Exceeded {
   if (passedOver(ctx, "design-delta", "build-split")) return false;
   const boundary = boundaryConsent(ctx);
   if (boundary !== false) return boundary;
-  // 運用する人の行動を変えることは、承認のあとの報告ではなく、承認の前にユーザーへ示す（監督や express で通り過ぎない）
+  // 運用する人の行動を変えることは、承認のあとの報告ではなく、承認の前にユーザーへ示す（express で通り過ぎない）
   if (operationChanges(ctx.unitDirectory).length > 0) return { timing: "now", reason: "設計が運用する人の行動を変える" };
   if (effectiveDeclaration(ctx.config).incomplete) return INCOMPLETE;
   if (undeclared(ctx)) return false;
@@ -547,7 +547,7 @@ export const ARCHITECT_STEPS: SkillSteps = {
       consent: g4Consent,
       reworks: "design-delta",
       // 当たった領域を G4 の提示に使う（宣言が無ければ空）。手順の位置だけを読む経路では組み立てない
-      // 提示の正は gate brief G4。args は G4.md と conductor の分岐に使う。境界は [app] の宣言の有無より先に組む
+      // 提示の正は gate brief G4。args は G4.md が使う。境界は [app] の宣言の有無より先に組む
       args: (ctx) => {
         if (ctx.positionOnly === true) return { undeclaredAreas: [] };
         const changes = boundaries(ctx);

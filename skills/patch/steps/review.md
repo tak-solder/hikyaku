@@ -12,7 +12,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review resolve code {phase} {cy
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review resolve security {phase} {cycle} --json
 ```
 
-`base.ref` が差分の基準（統合ブランチから切っていればそのブランチ）。**デフォルトブランチを決め打ちしない。**
+`base.ref` が差分の基準。**デフォルトブランチを決め打ちしない。**
 
 - [ ] `code` の `enabled` が true なら code のレビューを行う
 - [ ] `security` の `enabled` が `on` なら常に、`recommended` なら差分が `config --json` の

@@ -114,7 +114,6 @@ export function renderOverview(version: string): string {
     "",
     "グローバルオプション:",
     "  --root <path>      HIKYAKU_ROOT を明示指定する",
-    "  --cwd <path>       そのディレクトリで実行したものとして扱う（worktree の中を読むとき）。ファイルを指す引数は移る前の場所から解決する",
     "  --profile <name>   profile を上書きする（express | economy | standard | thorough）",
     "  --json             機械可読な JSON で出力する",
     "  --dry-run          書き込みを行わず、何が起きるかだけを表示する",

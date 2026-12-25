@@ -13,8 +13,7 @@
   `closed` / `abandoned` なら何もせず終了する。完了していないビルドがあれば、指摘はそのビルドか、
   そのビルドの後に扱うよう案内して終了する
 - ブランチ: `branch verify architect {cycle}` の `expected`（architect のブランチ）で作業する。
-  無ければ、全ビルドを取り込んだブランチ（通常はデフォルトブランチ。conductor では conductor ブランチ）
-  から作る
+  無ければ、全ビルドを取り込んだブランチ（通常はデフォルトブランチ）から作る
 - 入力: 渡された指摘を必ず読む。企画成果物・`codebase-survey.md`・`design-delta.md`・`contracts.md`（あれば）・`tasklist.md` も読む
 - 回の区切り: design/progress.jsonl には通常の設計の記録が完了済みで残っているので、`step next` の前に
   追加設計の回を区切る。`--round add` が回の種類を表す。`--reason` には指摘の要約を書く

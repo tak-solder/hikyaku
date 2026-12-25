@@ -70,7 +70,7 @@ test("session: Claude Code は message.id で重複を除き、サイドチェ�
 test("session: 本体はそのブランチでの呼び出しが最も多いセッション。表は計測不可も同じ形で出す", () => {
   const base = parseClaudeTranscript(jsonl([assistant("a", 50_000)]), "/tmp/a.jsonl") as SessionMeasure;
   const candidates = [
-    { measure: { ...base, path: "/tmp/conductor.jsonl", calls: 500 }, branchCalls: 3, current: false },
+    { measure: { ...base, path: "/tmp/long.jsonl", calls: 500 }, branchCalls: 3, current: false },
     { measure: { ...base, path: "/tmp/builder.jsonl", calls: 120 }, branchCalls: 110, current: false },
     { measure: { ...base, path: "/tmp/review.jsonl", calls: 20 }, branchCalls: 20, current: true },
   ];

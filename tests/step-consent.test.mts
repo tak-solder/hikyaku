@@ -1,5 +1,5 @@
 /**
- * 承認の種類（確認と同意）— ステップ定義の consent / enabled と、エンジン・directive・conductor の扱い（原則11）
+ * 承認の種類（確認と同意）— ステップ定義の consent / enabled と、エンジン・directive の扱い（原則11）
  */
 
 import assert from "node:assert/strict";
@@ -19,9 +19,7 @@ import {
 } from "../scripts/lib/steps/engine.mts";
 import { PATCH_STEPS } from "../scripts/lib/steps/patch.mts";
 import { ARCHITECT_STEPS } from "../scripts/lib/steps/architect.mts";
-import { SKILL_STEPS } from "../scripts/lib/steps/index.mts";
-import { CONSENT_WHEN, DEFAULT_CONDUCTOR, resolveAsk, type AskSettings } from "../scripts/lib/conductor.mts";
-import { addTables, cli, cliWith, repository, returnRecord, snapshot, succeeds, temporaryDirectory, write } from "./helpers.mts";
+import { cli, cliWith, repository, returnRecord, snapshot, succeeds, temporaryDirectory, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const DESIGN = `${CYCLE}/design`;
@@ -33,14 +31,6 @@ const ctx = { config: {} as ResolvedConfig, cycle: undefined, unit: "design", un
 function gate(overrides: Partial<StepDefinition>): StepDefinition {
   return { id: "G9", kind: "gate", title: "t", ask: "G9", ...overrides };
 }
-
-const ASK_SETTINGS: AskSettings = {
-  gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
-  reviews: {
-    userStories: true, architecture: true, tasklist: true, plan: true, code: true,
-    security: "recommended", retrospective: "auto", validate: "manual",
-  },
-};
 
 const now = () => ({ timing: "now" as const, reason: "r" });
 const deferred = () => ({ timing: "deferred" as const, reason: "r" });
@@ -119,20 +109,6 @@ test("architect: options をスキップした回でも、G3 を行う設定な�
   const config = (designChoice: boolean) => ({ gates: { designChoice }, repoRoot: "/nonexistent" }) as unknown as ResolvedConfig;
   assert.equal(pr.args?.({ ...ctx, config: config(true), events })["designChoiceGate"], true);
   assert.equal(pr.args?.({ ...ctx, config: config(false), events })["designChoiceGate"], false);
-});
-
-test("conductor: CONSENT_WHEN は、回によって同意になるゲート（consent が関数で enabled を持つ）と一致する", () => {
-  const roundDependent = SKILL_STEPS.flatMap((skill) => skill.steps)
-    .filter((definition) => definition.kind === "gate" && typeof definition.consent === "function" && definition.enabled !== undefined)
-    .map((definition) => definition.ask ?? definition.id);
-  assert.deepEqual([...new Set(roundDependent)].sort(), Object.keys(CONSENT_WHEN).sort());
-});
-
-test("conductor: 中止・分類できない問いは、子の手順が確認と返しても固定のまま", () => {
-  const unknown = resolveAsk("Z9", DEFAULT_CONDUCTOR, ASK_SETTINGS, "confirm");
-  assert.deepEqual([unknown.category, unknown.handler, unknown.source], ["unknown", "user", "fixed"]);
-  const confirm = resolveAsk("G3", DEFAULT_CONDUCTOR, ASK_SETTINGS, "confirm");
-  assert.deepEqual([confirm.category, confirm.handler, confirm.source], ["confirm", "supervisor", "default"]);
 });
 
 // ---------------------------------------------------------------------------
@@ -384,84 +360,11 @@ test("build-manager と close-cycle: express でも G6 は確認、G10 は同意
   assert.equal(afterCollect.step, "write");
 });
 
-// ---------------------------------------------------------------------------
-// conductor parse
-
-function result(id: string): string {
-  return JSON.stringify({
-    type: "result", subtype: "success", is_error: false, result: `<hikyaku-gate id="${id}">\n承認しますか？\n</hikyaku-gate>`,
-    session_id: SESSION, total_cost_usd: 1,
-  });
-}
-
-function parse(directory: string): Record<string, any> {
-  const digest = JSON.parse(succeeds(directory, "conductor", "asks", "001", "--json")).digest;
-  return JSON.parse(succeeds(directory, "conductor", "parse", "r.json", "001", "--expect-digest", digest, "--json"));
-}
-
-test("conductor parse: express の再設計の回の G3 は、delegate に書いてあってもユーザーに上げ、profile を変えない", (t) => {
-  const directory = workspaceWith(t, "express");
-  redesignUpToOptions(t, directory);
-  write(directory, "r.json", result("G3"));
-  const asksBefore = JSON.parse(succeeds(directory, "conductor", "asks", "001", "--json"));
-  const output = parse(directory);
-  assert.deepEqual([output.ask.category, output.ask.handler, output.ask.source], ["consent", "user", "fixed"]);
-  assert.equal(output.step.approval, "consent");
-  assert.match(output.step.approvalReason, /差し戻しからの再設計/);
-  const asksAfter = JSON.parse(succeeds(directory, "conductor", "asks", "001", "--json"));
-  assert.deepEqual([asksAfter.profile, asksAfter.digest], [asksBefore.profile, asksBefore.digest]);
-
-  addTables(directory, '[conductor]\ndelegate = ["G3"]\n');
-  const delegated = parse(directory);
-  assert.deepEqual([delegated.ask.handler, delegated.ask.source], ["user", "fixed"]);
-
-  // ステップの途中の問いには、手順のゲートの承認の種類を当てない
-  write(directory, "r.json", result("questions"));
-  assert.equal(parse(directory).ask.category, "spec");
-});
-
-test("conductor parse: 通常の回の G3 は確認として監督に振る", (t) => {
+test("config: G3 は宣言の上限と申告、G4 は申告の裏取りで同意になることを示す", (t) => {
   const directory = workspaceWith(t, "standard");
-  write(directory, `${DESIGN}/codebase-survey.md`);
-  step(t, directory, "report", "architect", "survey", "001", "--result", "done");
-  step(t, directory, "report", "architect", "questions", "001", "--result", "done");
-  step(t, directory, "report", "architect", "options", "001", "--result", "done");
-  write(directory, "r.json", result("G3"));
-  const output = parse(directory);
-  assert.deepEqual([output.ask.category, output.ask.handler], ["confirm", "supervisor"]);
-  assert.deepEqual([output.step.approval, output.step.approvalReason], ["confirm", null]);
-});
-
-test("conductor asks: G3・G4 が再設計の回に同意になることを示し、「人間」と書かない", (t) => {
-  const directory = workspaceWith(t, "express");
-  const json = JSON.parse(succeeds(directory, "conductor", "asks", "001", "--json"));
-  assert.equal(typeof json.consentWhen.G3, "string");
-  assert.equal(typeof json.consentWhen.G4, "string");
-  const text = succeeds(directory, "conductor", "asks", "001");
-  assert.match(text, /ユーザーに上げる同意ゲート: delegation/);
-  assert.match(text, /G10（decisions・constraints の変更を含む回と、ユーザーが決める未決の事項がある回は同意/);
-  assert.match(text, /この profile では出ない問い: .*G3（差し戻しからの再設計の回と、\[app\] の宣言があって options の申告が上限を超える/);
-  assert.doesNotMatch(text, /人間/);
-});
-
-test("conductor asks と config: G3 は宣言の上限と申告、G4 は申告の裏取りで同意になることを示す", (t) => {
-  const directory = workspaceWith(t, "standard");
-  const json = JSON.parse(succeeds(directory, "conductor", "asks", "001", "--json"));
-  assert.match(json.consentWhen.G3, /上限を超える/);
-  assert.match(json.consentWhen.G3, /重い領域/);
-  assert.match(json.consentWhen.G3, /欠けて/);
-  assert.match(json.consentWhen.G4, /G3 の申告に無い重い領域/);
   const config = succeeds(directory, "config", "001");
   assert.match(config, /G3 設計案の選択.*上限を超える・重い領域に当たる・欠けている/);
   assert.match(config, /G4 architecture.*G3 の申告に無い重い領域/);
-  assert.doesNotMatch(config + JSON.stringify(json.consentWhen), /人間/);
+  assert.doesNotMatch(config, /人間/);
 });
 
-test("conductor parse: 子の手順の位置を確かめられないとき、回によって同意になるゲートは同意の側に倒す", (t) => {
-  const directory = workspaceWith(t, "express");
-  addTables(directory, '[conductor]\ndelegate = ["G4"]\n');
-  write(directory, "r.json", result("G4"));
-  const output = parse(directory);
-  assert.equal(output.step, null, "子の記録が無い");
-  assert.deepEqual([output.ask.category, output.ask.handler, output.ask.source], ["consent", "user", "fixed"]);
-});

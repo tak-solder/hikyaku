@@ -1,6 +1,6 @@
 # サイクルの GitHub issue
 
-`[external] target = "github"` を設定すると、Hikyaku はサイクルごとに GitHub の issue を1つ起票し、そのサイクルのすべての PR からこの issue を参照します。CLOSE の PR には `Closes` が入るので、その PR がデフォルトブランチにマージされると issue が閉じます。`base_branch` をデフォルトブランチ以外にしているサイクルでは GitHub が閉じないので、手で閉じてください。
+`[external] target = "github"` を設定すると、Hikyaku はサイクルごとに GitHub の issue を1つ起票し、そのサイクルのすべての PR からこの issue を参照します。CLOSE の PR（通し実行では1本の PR）には `Closes` が入るので、その PR がデフォルトブランチにマージされると issue が閉じます。`base_branch` をデフォルトブランチ以外にしているサイクルでは GitHub が閉じないので、手で閉じてください。
 
 ```toml
 [external]
@@ -14,7 +14,7 @@ github_repo = "owner/repo"
 
 ## いつ起票されるか
 
-PLAN の PR を作る直前に、planner が1回だけ起票します。その時点なら user-stories があって issue の要約として成立し、以降のすべての PR がこの issue を参照できます。本文はサイクルの要約・profile・チケット・サイクルのディレクトリへのリンクです。起票したあとは、ビルドが進んでも本文を更新しません。
+PLAN の PR（通し実行では、サイクルの1本の PR）を作る直前に、planner が1回だけ起票します。その時点なら user-stories があって issue の要約として成立し、以降のすべての PR がこの issue を参照できます。本文はサイクルの要約・profile・チケット・サイクルのディレクトリへのリンクです。起票したあとは、ビルドが進んでも本文を更新しません。
 
 サイクルのディレクトリへのリンクは、`origin` のリポジトリから作ります。`github_repo` は issue の起票先なので、サイクルのファイルがあるリポジトリとは限らないためです。`origin` が GitHub でなければ、リポジトリ相対のパスを書きます。リンク先のファイルは PLAN の PR がマージされるまで開けません。
 
@@ -26,8 +26,8 @@ PLAN の PR を作る直前に、planner が1回だけ起票します。その�
 
 | フェーズ | 返す行 |
 |---|---|
-| close | `Closes #10` |
-| その他（plan / architect / build-NN / conductor） | `Refs #10`（閉じない） |
+| close / through（通し実行） | `Closes #10` |
+| その他（plan / architect / build-NN） | `Refs #10`（閉じない） |
 
 GitHub のクローズキーワードは `#12` か URL しか解釈しないため、Markdown リンクではなく素の番号で出します（リンクだけ張られて issue が閉じない事故を防ぐため）。
 

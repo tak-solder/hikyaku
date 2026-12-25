@@ -40,7 +40,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" rules check
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" docs link --dry-run
 ```
 
-新しいドキュメントを追加した場合のみ差分が出る。承認を得てから実行する（ask: docs-link）。
+新しいドキュメントを追加した場合のみ差分が出る。承認を得てから実行する。
 
 - [ ] 検証する
 

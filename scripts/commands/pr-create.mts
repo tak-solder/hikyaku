@@ -26,8 +26,7 @@ function readBody(path: string | undefined): string {
 
 /**
  * 各フェーズの手順が PR の本文を書かせる下書き（.tmp/hikyaku-pr-<phase>.md）を、PR を作ったあとに消す。
- * コミットしない・gitignore もされないので、残ると次のビルドの diff facts に「追加・未追跡」として並び、
- * conductor の子の worktree も未追跡のファイルで外せなくなる。手順の下書き以外のファイルは消さない
+ * コミットしない・gitignore もされないので、残ると次のビルドの diff facts に「追加・未追跡」として並ぶ。手順の下書き以外のファイルは消さない
  */
 function removeDraft(path: string | undefined, repoRoot: string): boolean {
   if (path === undefined) return false;
@@ -70,8 +69,7 @@ register({
   writes: true,
   details: [
     "head はいま居るブランチで、フェーズの命名規則のブランチ（branch verify の expected）でなければ止めます。",
-    "push してから実行してください。base は pr base（conductor の最後の PR は branch verify conductor の",
-    "baseBranch）の値を渡します。タイトルは pr title と同じ規則（--build-title は builder と patch）で決めます。",
+    "push してから実行してください。base は pr baseの値を渡します。タイトルは pr title と同じ規則（--build-title は builder と patch）で決めます。",
     "",
     "GitHub の REST（gh api）で作るので、gh の GraphQL が使えない環境（Claude Code のクラウドのセッションなど）でも",
     "動きます。作る前に、同じ head と base で開いている PR を探し、あれば作らずにそれを返します（created: false）。",
@@ -86,7 +84,7 @@ register({
     "",
     "--body-file がリポジトリの .tmp/hikyaku-pr-<phase>.md（各フェーズの手順が書かせる下書き）なら、PR を作ったあと",
     "（開いている PR を返したときも）そのファイルを消します（draftRemoved: true）。コミットしない下書きが残ると、",
-    "次のビルドの diff facts に並び、conductor の子の worktree を外せなくなるためです。PR を作れなかったときは残します。",
+    "次のビルドの diff facts に並ぶためです。PR を作れなかったときは残します。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);

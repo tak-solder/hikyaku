@@ -42,7 +42,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run code build-{NN} {cyc
 
 `recommended` の場合、対象ビルドの `issue.md` と実際の diff が、`config --json` の
 `security.triggers` の基準に該当するか判定する。該当する場合は、code のレビューを起動したあとで、
-判定根拠を一行で示して `AskUserQuestion` で確認する（ask: security-review）。選択肢は「起動する（推奨）」と
+判定根拠を一行で示して `AskUserQuestion` で確認する。選択肢は「起動する（推奨）」と
 「起動しない」にする。外れることがあるので、ユーザーが上書きできる形にする。
 
 ```
@@ -58,8 +58,6 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run security build-{NN} 
 
   - これも `run_in_background` で起動し、code のレビューと並列に動かす。両方の完了を待ってから指摘を統合する。
     2ラウンド目以降は確認をやり直さず、`review action` が次のラウンドを返した種類を並列に起動する
-  - conductor の子ではバックグラウンドの実行が無効になっているので、code・security の順に1つずつ前景で実行する
-    （問いで止まるのは、code のレビューを終えたあと）
   - 生の出力は `.git` の中に保存され、パスと本文が返る。コミットはしない
   - **終了コード 1 は失敗であって、パス（指摘0件）ではない。** 空の結果やタイムアウトも失敗になる。
     メッセージをユーザーに報告して判断を仰ぐ
@@ -94,7 +92,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review action {code|security} b
 |---|---|
 | `done` | その種類のレビューを終える |
 | `fix` | 妥当な指摘を修正し、verify と同じ検証を通してコミットする |
-| `confirm` | 未解決の指摘を提示して対応を決める（ask: review-findings）。修正、新ビルド化、そのまま進める、から選ぶ |
+| `confirm` | 未解決の指摘を提示して対応を決める。修正、新ビルド化、そのまま進める、から選ぶ |
 
 - `deferUncertain` が true なら、自動修正できない懸念を保留する。`nextRound` があるあいだは次のレビューにも含める。
   `nextRound` が null なら、その種類のレビューを終え、懸念を未決事項として記録する（handoff の「残したこと」で扱う。

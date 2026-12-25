@@ -5,7 +5,7 @@
 - [ ] 昇格先は `document-guide.md` の `decisions` が指すパス
 - [ ] `hikyaku` 管理の場合: 日付ベースのファイル名（`20260901-auth-strategy.md`）、`status: accepted`
 - [ ] `repo` 管理の場合: 既存形式に合わせる。連番なら連番、独自テンプレートならそれに従う。
-  既存に status 欄が無い場合、勝手に欄を足さずユーザーに提案して判断を仰ぐ（ask: adr-status）
+  既存に status 欄が無い場合、勝手に欄を足さずユーザーに提案して判断を仰ぐ
 - [ ] 記録項目: 決定 / 文脈 / 外の前提 / 検討した案 / 推奨 / 採用理由 / 受け入れたこと / トレードオフ /
   再評価条件 / 退けた推奨で失う利点 / 影響範囲 / 領域（任意）。書き方は `${CLAUDE_PLUGIN_ROOT}/skills/architect/references/templates.md`
   の「ADR」

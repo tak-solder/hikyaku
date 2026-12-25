@@ -1,6 +1,6 @@
 # Hikyaku (飛脚)
 
-Hikyaku は **PLAN → ARCHITECT → BUILD → CLOSE の4フェーズ**で構成される、AIエージェント協働開発ワークフローです。Claude Code のプラグインとして配布され、Agent Skills の仕様に準拠しています。コードとセキュリティのレビューは Codex に任せることもできます。
+Hikyaku は **PLAN → ARCHITECT → BUILD → CLOSE の4フェーズ**で構成される、AIエージェント協働開発ワークフローです。1つのセッションに収まるうちは、4つのフェーズを続けて進めます。Claude Code のプラグインとして配布され、Agent Skills の仕様に準拠しています。コードとセキュリティのレビューは Codex に任せることもできます。
 
 AIエージェントと開発を進めると、2つの問題に必ず突き当たります。1つは、機能が大きくなるほど1セッションのコンテキストに収まらなくなること。もう1つは、設計ドキュメントが実装とずれていき、しかもずれていることに誰も気づけなくなることです。
 
@@ -34,23 +34,21 @@ node --version
 
 ## 使い始める
 
-導入したいリポジトリで初期化し、`/hikyaku:planner` で要件に合意します。1つのセッションに収まるサイクルなら、そのまま設計・実装・CLOSE まで進んで PR が1本できます（[通し実行](docs/workflow/through.md)）。収まらないサイクルは、4つのフェーズを順に回します。
+導入したいリポジトリで初期化し、`/hikyaku:planner` にチケットを渡します。
 
 ```
 /hikyaku:init            → ワークスペースを初期化（リポジトリにつき1回）
       ↓
-/hikyaku:create-cycle    → サイクルを作成し profile を選択
+/hikyaku:planner         → 企画 → 要件の合意 → 設計 → 実装 → レビュー → 永続化 → PR 1本
       ↓
-/hikyaku:planner         → 何を作るか（planning/）
-      ↓
-/hikyaku:architect       → どう作るか、どう割るか（design/ + tasklist.md + build-NN/issue.md）
-      ↓
-/hikyaku:builder         → 実装 → PR（依存が無ければ並行実行可）
-      ↓
-/hikyaku:close-cycle     → 永続ドキュメントへ昇格し、サイクルを closed に
+PR をマージする            → サイクルも閉じる
 ```
 
-`init` と `create-cycle` は明示的に制御したいときの入口で、planner が必要に応じて代行します。実質の最短経路は4フェーズです。どこから再開すればよいか分からなくなったら、`/hikyaku:navigator` が状態を読んで次のスキルを提案します。サイクルを回すほどではない小さな変更（バグ修正・軽い仕様変更・QA のフィードバック）は、`/hikyaku:patch` で依頼のすり合わせから PR までを1セッションで進められます（[patch](docs/workflow/patch.md)）。ワークフローの外には `/hikyaku:token-guide` があり、ビルドの大きさの見積もり方（予測ピークのガイド）をリポジトリの実績で校正します。
+これが基本の進め方で、[通し実行](docs/workflow/through.md) と呼びます。1つのセッションが企画から PR までを受け持ち、大きな変更はビルドに分けて、実装とレビューをサブエージェントに任せます。
+
+ビルドを分けても1つのセッションに収まらないサイクルでは、フェーズごとに新しいセッションを開き、`/hikyaku:planner` → `/hikyaku:architect` → `/hikyaku:builder`（ビルドごと）→ `/hikyaku:close-cycle` の順に、PR をマージしながら進めます。どちらになるかはスクリプトが判定して示します。分かれ目とそれぞれの流れは [ワークフロー](docs/workflow/README.md) にあります。
+
+どこから再開すればよいか分からなくなったら、`/hikyaku:navigator` が状態を読んで次のスキルを提案します。サイクルを回すほどではない小さな変更（バグ修正・軽い仕様変更・QA のフィードバック）は、`/hikyaku:patch` で依頼のすり合わせから PR までを1セッションで進められます（[patch](docs/workflow/patch.md)）。ワークフローの外には `/hikyaku:token-guide` があり、ビルドの大きさの見積もり方（予測ピークのガイド）をリポジトリの実績で校正します。
 
 最初の1サイクルを通す手順は [Getting Started](docs/getting-started.md) にあります。
 
@@ -58,11 +56,11 @@ node --version
 
 - [Getting Started](docs/getting-started.md) — インストールから最初の1サイクル完走まで
 - [概念と設計思想](docs/concepts.md) — 用語集と、この形になっている理由
-- [ワークフロー](docs/workflow/README.md) — 各フェーズで何が起き、どこで承認を求められるか
+- [ワークフロー](docs/workflow/README.md) — 2つの進め方の選ばれ方、各フェーズで何が起き、どこで承認を求められるか
 - [設定](docs/configuration/config-file.md) — `.hikyaku.config` / [プロファイル](docs/configuration/profiles.md) / [ドキュメントガイド](docs/configuration/documents.md) / [知見の置き場](docs/configuration/persistence.md) / [外部連携](docs/configuration/external.md) / [予測ピークと見積もりのガイド](docs/configuration/token-guide.md)
 - [運用](docs/operations/multi-cycle.md) — 並行運用 / [トラブルシューティング](docs/operations/troubleshooting.md) / [CI](docs/operations/ci.md)
 - [リファレンス](docs/reference/cli.md) — CLI / [ディレクトリ構造](docs/reference/directory-layout.md) / [内部スキルとエージェント](docs/reference/agents-and-skills.md)
-- [v2 → v3 移行ガイド](docs/migration/v2-to-v3.md) / [v1 → v2 移行ガイド](docs/migration/v1-to-v2.md)
+- [v3 → v4 移行ガイド](docs/migration/v3-to-v4.md) / [v2 → v3 移行ガイド](docs/migration/v2-to-v3.md) / [v1 → v2 移行ガイド](docs/migration/v1-to-v2.md)
 
 ## 開発
 

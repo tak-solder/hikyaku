@@ -210,8 +210,7 @@ register({
         "使用できる値: plan | architect | build-NN | close | patch-YYYYMM-slug",
       );
     }
-    // conductor は統合ブランチの名前で、読むべきドキュメントを持つフェーズではない
-    if (!isPhase(rawPhase) || isCyclelessPhase(rawPhase) || rawPhase === "create" || rawPhase === "conductor") {
+    if (!isPhase(rawPhase) || isCyclelessPhase(rawPhase) || rawPhase === "create") {
       throw new HikyakuError(
         `読むべきドキュメントを持たないフェーズです: ${rawPhase}`,
         "使用できる値: plan | architect | build-NN | close | patch-YYYYMM-slug",

@@ -1,6 +1,6 @@
 # plan: 実装計画の作成と予測ピークの見積もり直し
 
-- [ ] 不明点があれば `cycles/{cycle}/build-{NN}/questions.md` でユーザーに質問する（ask: questions）
+- [ ] 不明点があれば `cycles/{cycle}/build-{NN}/questions.md` でユーザーに質問する
 - [ ] `cycles/{cycle}/build-{NN}/plan.md` を作成する
   - テンプレートは `${CLAUDE_PLUGIN_ROOT}/skills/builder/references/templates.md`（[templates.md](../references/templates.md)）を参照
   - 含めるもの: 依存パッケージの選定、クラス設計（メソッドシグネチャ）、非機能要件、備えない障害・場面、実装の単位

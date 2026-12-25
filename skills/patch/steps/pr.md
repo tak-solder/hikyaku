@@ -8,8 +8,7 @@
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr base {phase} {cycle}
 ```
 
-返った値を base にする。**デフォルトブランチを決め打ちしない。** 統合ブランチから切っていれば、
-そのブランチが返る。
+返った値を base にする。**デフォルトブランチを決め打ちしない。**
 
 - [ ] ここまでのコミットを push する
 - [ ] PR を Draft で作成する

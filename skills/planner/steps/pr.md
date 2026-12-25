@@ -29,7 +29,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr body plan {cycle}
 ```
 
   終了コード 2 で止まったら、マージの前にユーザーが同意する項目に決定が足りない。出力の手順で一覧をユーザーに示し、
-  項目ごとの決定を記録してから（ask: deferred-consent）やり直す。
+  項目ごとの決定を記録してからやり直す。
 - [ ] PR の本文の下書きを `.tmp/hikyaku-pr-plan.md` に書く（コミットしない。PR を作ったあと `pr create` が消す）
   - `pr body` の出力を本文の末尾にそのまま貼る（手で書き直さない）
   - create-cycle を代行した場合は、cycles.md の変更もこの PR に含める

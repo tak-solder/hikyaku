@@ -12,7 +12,7 @@ import { declarationArgs, premisesPrSection, premisesReview } from "../lib/premi
 import { skippedFindingsPr } from "../lib/review-records.mts";
 import { cycleRefLine } from "../lib/refs.mts";
 import { register } from "../lib/registry.mts";
-import { consentProblem, consentTargets } from "../lib/steps/consent.mts";
+import { consentProblem } from "../lib/steps/consent.mts";
 import { open } from "../lib/steps/directive.mts";
 import { resolvePrBase, scopeFor } from "../lib/stack.mts";
 import { buildDirName, normalizeBuildId } from "../lib/tasklist.mts";
@@ -90,7 +90,7 @@ export async function composePrBody(args: ParsedArgs, phaseOperand: string | und
   }
   if (ctx.cycle !== undefined) {
     const ledger = readLedger(ctx.cycle.directory);
-    const section = prSection(ledger, cycleTimeline(ctx.config, ctx.cycle), phase, consentTargets(ledger, skill.skill, ctx), false);
+    const section = prSection(ledger, cycleTimeline(ctx.config, ctx.cycle), phase);
     sections.push({ name: "ledger", markdown: section.markdown });
     // patch はサイクルの issue を参照しない（サイクルの PR の流れの外で作るため）
     if (!isPatchPhase(phase)) sections.push({ name: "ref", markdown: cycleRefLine(ctx.config.external.target, ctx.cycle.record.external, phase) });

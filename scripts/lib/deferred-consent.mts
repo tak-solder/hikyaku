@@ -14,10 +14,7 @@
  *         ユーザーが要件と一緒に合意した値
  *     (b) 基準（デフォルトブランチと defaultBase。それぞれ origin/<branch> とローカル）のすべての merge-base の
  *         サイクル設定に deferred = true がある。ユーザーがマージしたコミットで入った値。読めない基準・Hikyaku の
- *         ブランチが1つでもあれば成り立たない。PR のマージ先（スタック元・conductor ブランチ）は使わない
- *
- * conductor の子でも同じ判定をする（build-19。子での扱いは steps/consent.mts の conductorConsentMode が決める）。
- * 結果は子かどうかで変わらないので、監督が asConductorChild で子として評価しても同じ値になる。
+ *         ブランチが1つでもあれば成り立たない。PR のマージ先（スタック元）は使わない
  *
  * git を読むので loadConfig の中では計算せず、ResolvedConfig とサイクルのディレクトリを鍵にキャッシュする。
  */

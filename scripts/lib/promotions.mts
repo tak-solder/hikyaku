@@ -271,7 +271,7 @@ export function promotionSources(cycleDirectory: string): string[] {
     push(`${build}/handoff.md`);
     push(`${build}/retrospective.md`);
   }
-  // サイクルに属す patch（統合ブランチ宛て・CLOSE 前）は、永続化するものを handoff.md に残す
+  // サイクルに属す patch（CLOSE 前）は、永続化するものを handoff.md に残す
   for (const unit of listPatchUnits(cycleDirectory)) push(`${unit}/handoff.md`);
   return found;
 }

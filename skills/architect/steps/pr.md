@@ -16,10 +16,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr body architect {cycle}
 ```
 
   終了コード 2 で止まったら、マージの前にユーザーが同意する項目に決定が足りない。出力の手順で一覧をユーザーに示し、
-  項目ごとの決定を記録してから（ask: deferred-consent）やり直す。conductor の子なら、PR を作らずに blocked でユーザーに上げる。
+  項目ごとの決定を記録してからやり直す
 - [ ] PR の本文の下書きを `.tmp/hikyaku-pr-architect.md` に書く（コミットしない。PR を作ったあと `pr create` が消す）
   - `pr body` の出力を本文の末尾にそのまま貼る（手で書き直さない）
-  - 向き先は `pr base` に従う（値 `round` が `add` で conductor から動いているなら conductor ブランチ）。publish で使う
+  - 向き先は `pr base` に従う。publish で使う
   - 値 `designChoiceGate` が false（G3 を行わない回。express の通常の回など）なら、採用案と退けた案を本文に一行で示す
     （express では PR レビューがユーザーの目になる）
 - [ ] `done` を報告する（`--pr` は添えない）

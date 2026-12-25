@@ -38,7 +38,7 @@ function planned(t: Parameters<typeof workspace>[0], tables = ""): string {
   if (tables !== "") addTables(directory, tables);
   writeFileSync(join(directory, ".hikyaku.config"), `base_branch = "main"\n${readFileSync(join(directory, ".hikyaku.config"), "utf8")}`);
   write(directory, `${CYCLE}/planning/user-stories.md`, STORIES);
-  // 企画を planner で終えている（conductor から入る）
+  // 企画を planner で終えている
   write(directory, `${CYCLE}/planning/progress.jsonl`, `${JSON.stringify({ at: "2026-01-01T00:00:00.000Z", skill: "planner", step: "G1", result: "approved" })}\n`);
   write(directory, "src/a.ts", "export const a = 1;\n");
   commit(directory);

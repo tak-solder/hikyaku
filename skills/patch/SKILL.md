@@ -33,7 +33,7 @@ argument-hint: "[--cycle {cycle}] {依頼}"
 | patch | PR の向き先 | 永続ドキュメント（overview / decisions / constraints / conventions / glossary）・`instructions.md`・スキル |
 |---|---|---|
 | サイクルに属さない | `base_branch` | **この PR で直す**。decisions・constraints の変更だけ P2 で承認を得て、ほかは PR の本文で示す。コードと一緒にマージされるので、マージ時点で as-is が保たれる |
-| 進行中のサイクルに属す（統合ブランチ宛て、またはマージ後・CLOSE 前） | 統合ブランチ（未マージの conductor ブランチ）か `base_branch` | **書かない。** `handoff.md` の「永続化すること」に残し、そのサイクルの close-cycle が昇格させる |
+| 進行中のサイクルに属す（全ビルドのマージ後・CLOSE 前） | `base_branch` | **書かない。** `handoff.md` の「永続化すること」に残し、そのサイクルの close-cycle が昇格させる |
 
 閉じたサイクルの後の変更は、サイクルに属さない patch として扱う（閉じたサイクルは再開しない）。
 
@@ -53,8 +53,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" config --no-cycle --json
 
 - [ ] 関連するサイクルを決める
   - `$ARGUMENTS` に `--cycle {cycle}` があればそのサイクルに属す
-  - 無ければ推測しない。依頼が進行中のサイクルの QA（統合 PR のマージ前、または全ビルドのマージ後・
-    CLOSE 前）だと読める場合だけ、`cycle list --active` の候補を添えて、サイクルに属すかを尋ねる
+  - 無ければ推測しない。依頼が進行中のサイクルの QA（全ビルドのマージ後・CLOSE 前）だと読める場合だけ、
+    `cycle list --active` の候補を添えて、サイクルに属すかを尋ねる
 - [ ] 依頼の内容から slug（英小文字・数字・ハイフン。例: `list-sort-order`）を決め、対象を解決する
 
 ```bash
@@ -92,8 +92,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" branch verify {phase} {cycle} -
 2. 現在のブランチで作業する
 3. 別のブランチを指定する
 
-2 か 3 を選んだら、PR の向き先の導出（統合ブランチの検出）と、Stop フックでの手順の引き止めが
-効かなくなることを伝える（どちらもブランチ名から導出しているため）。
+2 か 3 を選んだら、Stop フックでの手順の引き止めが効かなくなることを伝える
+（ブランチ名から導出しているため）。
 
 - [ ] セッション名を設定する（設定する手段が無い環境と、「変更しません」と返った場合はスキップする）
 

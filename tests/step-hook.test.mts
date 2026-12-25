@@ -111,41 +111,6 @@ test("step where: v2 で作成したサイクルは作業単位を読まずに�
   assert.match(output.legacy ?? "", /v2 のまま終えて/);
 });
 
-function parse(directory: string, text: string): { step: Record<string, unknown> | null; stepProblems: string[] } {
-  write(directory, "r.json", JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text, session_id: SESSION }));
-  const digest = JSON.parse(succeeds(directory, "conductor", "asks", "001", "--json")).digest as string;
-  return JSON.parse(succeeds(directory, "conductor", "parse", "r.json", "001", "--expect-digest", digest, "--json"));
-}
-
-test("conductor parse: 子の手順の位置を返し、ブロックとの食い違いを挙げる", (t) => {
-  const directory = built(t);
-  write(directory, `${BUILD}/plan.md`);
-  report(t, directory, "plan", "--result", "done", "--peak", "350k");
-
-  const done = parse(directory, "<hikyaku-done next=\"\">\nPR を作りました\n</hikyaku-done>");
-  assert.equal(done.step?.["unit"], "build-01");
-  assert.equal(done.step?.["step"], "test-spec");
-  assert.match(done.stepProblems[0] ?? "", /手順は終わっていません/);
-
-  const early = parse(directory, '<hikyaku-gate id="G8">\n承認しますか？\n</hikyaku-gate>');
-  assert.match(early.stepProblems[0] ?? "", /G8 で止まりましたが/);
-
-  write(directory, `${BUILD}/test-spec.md`);
-  report(t, directory, "test-spec", "--result", "done");
-  report(t, directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
-  const gate = parse(directory, '<hikyaku-gate id="G8">\n承認しますか？\n</hikyaku-gate>');
-  assert.deepEqual(gate.stepProblems, []);
-  assert.equal(gate.step?.["ask"], "G8");
-  assert.equal(gate.step?.["binds"], undefined);
-});
-
-test("conductor parse: 子の記録が無いまま done を出したら挙げる", (t) => {
-  const directory = built(t);
-  const done = parse(directory, "<hikyaku-done next=\"\">\n終えました\n</hikyaku-done>");
-  assert.equal(done.step, null);
-  assert.match(done.stepProblems[0] ?? "", /記録がありません/);
-});
-
 /** セッション SESSION として、任意のフェーズの手順を報告する */
 function reportAs(t: TestContext, directory: string, phase: string, step: string, ...extra: string[]): void {
   const env = { CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: temporaryDirectory(t) };
@@ -168,7 +133,7 @@ function configure(directory: string, line: string): void {
 
 const PR = ["--pr", "https://github.com/o/r/pull/1"];
 
-test("conductor parse / step hook: cycle close のあとも CLOSE の手順を探し、正しく終えた子を誤判定しない", (t) => {
+test("step hook: cycle close のあとも CLOSE の手順を探す", (t) => {
   const directory = workspace(t, true);
   reportAs(t, directory, "close", "collect", "--result", "done");
   reportAs(t, directory, "close", "G10", "--result", "approved", "--input", "OK");
@@ -187,13 +152,9 @@ test("conductor parse / step hook: cycle close のあとも CLOSE の手順を�
   assert.match(hook(directory, { session_id: SESSION })?.reason ?? "", /close-cycle close/);
   reportAs(t, directory, "close", "followups", "--result", "done");
   assert.equal(hook(directory, { session_id: SESSION }), undefined);
-  const done = parse(directory, "<hikyaku-done next=\"\">\nPR を作りました\n</hikyaku-done>");
-  assert.deepEqual(done.stepProblems, []);
-  assert.equal(done.step?.["skill"], "close-cycle");
-  assert.equal(done.step?.["kind"], "done");
 });
 
-test("conductor parse / step hook: run のステップの中から呼んだ build-manager の G6 を、呼ばれた側の位置で読む", (t) => {
+test("step hook: run のステップの中から呼んだ build-manager の G6 を、呼ばれた側の位置で読む", (t) => {
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`);
   report(t, directory, "plan", "--result", "done", "--peak", "350k");
@@ -206,25 +167,14 @@ test("conductor parse / step hook: run のステップの中から呼んだ buil
     report(t, directory, step, "--skill", "build-manager", "--result", "done", ...(step === "tasklist-review" ? ["--findings", "0", "--adopted", "0"] : []));
   }
   assert.equal(hook(directory, { session_id: SESSION }), undefined, "G6 で止まるのは正しい");
-  const gate = parse(directory, '<hikyaku-gate id="G6">\n承認しますか？\n</hikyaku-gate>');
-  assert.deepEqual(gate.stepProblems, []);
-  assert.equal(gate.step?.["skill"], "build-manager");
-  assert.equal(gate.step?.["ask"], "G6");
+  const { units } = JSON.parse(succeeds(directory, "step", "where", "001", "--json"));
+  assert.deepEqual([units[0].directive.skill, units[0].directive.ask], ["build-manager", "G6"]);
 
   report(t, directory, "G6", "--skill", "build-manager", "--result", "approved", "--input", "OK");
   const blocked = hook(directory, { session_id: SESSION });
   assert.match(blocked?.reason ?? "", /build-manager .*write|write/, "書き込みの途中で止まろうとしたら引き止める");
   report(t, directory, "write", "--skill", "build-manager", "--result", "done");
   assert.match(hook(directory, { session_id: SESSION })?.reason ?? "", /run implement/, "build-manager を終えたら implement に戻る");
-});
-
-test("conductor parse: 記録の無い子がゲートの ID で止まったら挙げ、ステップの途中の問いは挙げない", (t) => {
-  const directory = built(t);
-  const early = parse(directory, '<hikyaku-gate id="G8">\n承認しますか？\n</hikyaku-gate>');
-  assert.equal(early.step, null);
-  assert.match(early.stepProblems[0] ?? "", /G8 で止まりましたが.*記録がありません/);
-  const question = parse(directory, '<hikyaku-gate id="questions">\nどちらにしますか？\n</hikyaku-gate>');
-  assert.deepEqual(question.stepProblems, []);
 });
 
 test("step where: 対象サイクルの作業単位だけを並べ、init と token-guide は混ぜない", (t) => {
@@ -283,19 +233,7 @@ test("step hook stop: セッションの切り替え（handover）を記録し�
   assert.equal(hook(directory, { session_id: SESSION, last_assistant_message: message }), undefined, "handover の blocked は規約どおりの止まり方");
 });
 
-test("step hook stop: 記録した問いを待つ blocked（waiting: <ID>）は、台帳で裏取りできれば止めない", (t) => {
-  const directory = built(t);
-  const opened = JSON.parse(succeeds(directory, "ledger", "open", "build-01", "001", "--type", "question", "--who", "user", "--when", "now", "--summary", "丸め方", "--json"));
-  const id = opened.record.id as string;
-  const blocked = (item: string) => `<hikyaku-blocked>\nwaiting: ${item}\n</hikyaku-blocked>`;
-  assert.equal(hook(directory, { session_id: SESSION, last_assistant_message: blocked(id) }), undefined);
-  assert.match(hook(directory, { session_id: SESSION, last_assistant_message: blocked("build-01.99") })?.reason ?? "", /試したこと/, "指す先が無ければ従来どおり検査する");
-
-  write(directory, `${BUILD}/decisions.jsonl`, "壊れた行\n");
-  assert.equal(hook(directory, { session_id: SESSION, last_assistant_message: blocked(id) }), undefined, "台帳を読めなければ止めない");
-});
-
-test("step hook stop: ユーザーへの問いで終えるなら引き止めず、conductor の子と問いでない報告は引き止める", (t) => {
+test("step hook stop: ユーザーへの問いで終えるなら引き止めず、問いでない報告は引き止める", (t) => {
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`);
   report(t, directory, "plan", "--result", "done", "--peak", "350k");
@@ -305,6 +243,4 @@ test("step hook stop: ユーザーへの問いで終えるなら引き止めず�
   const plain = hook(directory, { session_id: SESSION, last_assistant_message: "plan.md を書きました。" });
   assert.equal(plain?.decision, "block");
   assert.match(plain?.reason ?? "", /問いの全文を書いて/);
-  const child = cliInput(directory, JSON.stringify({ session_id: SESSION, cwd: directory, last_assistant_message: "どちらですか？" }), { HIKYAKU_CONDUCTOR_CHILD: "1" }, "step", "hook", "stop");
-  assert.match(child.stdout, /"block"/, "子のブロックの無い問いは監督が読めない");
 });

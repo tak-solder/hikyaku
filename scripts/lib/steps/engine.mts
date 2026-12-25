@@ -52,7 +52,7 @@ export interface StepContext {
   unitDirectory: string;
   events: ProgressEvent[];
   /**
-   * 手順の位置だけを読む経路（Stop フック・step where・conductor parse）。重い args（git を読む宣言の変更など）は
+   * 手順の位置だけを読む経路（Stop フック・step where）。重い args（git を読む宣言の変更など）は
    * これを見て組み立てを省く
    */
   positionOnly?: boolean;
@@ -122,7 +122,7 @@ export interface StepDefinition {
    * gate だけが持てる
    */
   reworks?: string;
-  /** ゲートの問いの ID（conductor の ASKS） */
+  /** ゲートの問いの ID */
   ask?: string;
   /** call で呼ぶ内部スキル */
   call?: string;

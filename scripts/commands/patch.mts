@@ -12,7 +12,7 @@ import { emit, table } from "../lib/output.mts";
 import { currentMonth, currentPatchPhase, PATCHES_DIR, patchRecordExists, patchUnitDirectory } from "../lib/patch.mts";
 import { readProgress } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
-import { integrationBranch, resolvableRef, scopeFor } from "../lib/stack.mts";
+import { resolvableRef, scopeFor } from "../lib/stack.mts";
 import { currentEvents } from "../lib/steps/engine.mts";
 import { buildDirName } from "../lib/tasklist.mts";
 import { PATCH_STEPS } from "../lib/steps/patch.mts";
@@ -36,8 +36,7 @@ register({
     "サイクルに属すかは記録からは決まらないので、呼び出し元が確かめて --cycle を付け直してください。",
     "",
     "  branch          期待するブランチ名（branch verify の expected と同じ）",
-    "  startPoint      ブランチを切る元。サイクルに属すなら統合ブランチ（未マージの conductor",
-    "                  ブランチ、無ければサイクルの base_branch）、属さなければ base_branch",
+    "  startPoint      ブランチを切る元（サイクルに属すならサイクルの base_branch、属さなければルートの base_branch）",
     "  startPointRef   切る元の、ローカルで解決できる ref（追跡参照しか無ければ origin/<name>）",
     "  unitDirectory   記録（progress.jsonl）を置くディレクトリ（リポジトリルートからの相対）",
     "  pendingBuilds   サイクルに属すとき、作業ツリーで完了していないビルド",
@@ -64,10 +63,7 @@ register({
     const scope = scopeFor(args, phase, flagString(args, "cycle"));
     const { config, context } = scope;
     const base = config.baseBranch ?? defaultBranch(config.repoRoot);
-    const start =
-      context === undefined
-        ? { name: base, ref: base === undefined ? undefined : await resolvableRef(config.repoRoot, base) }
-        : await integrationBranch(config, context, base, { fetch: false });
+    const start = { name: base, ref: base === undefined ? undefined : await resolvableRef(config.repoRoot, base) };
     const branch = branchName(config.branch, phase, context?.name);
     const unit = join(context?.directory ?? config.hikyakuRoot, patchUnitDirectory(phase) as string);
     const recordMissing = current !== undefined && !patchRecordExists(config.hikyakuRoot, phase);

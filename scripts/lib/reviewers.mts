@@ -17,20 +17,14 @@ export function skipTargetOf(phase: string): ReviewerSkipTarget | undefined {
     : undefined;
 }
 
-export type ReviewerSource = "pr" | "conductor" | "none";
+export type ReviewerSource = "pr" | "none";
 
 export interface ReviewerInput {
   phase: string;
-  /** PR の実際のマージ先 */
-  baseRefName: string;
-  /** このサイクルの conductor ブランチ。サイクルに属さないフェーズでは undefined */
-  conductorBranch: string | undefined;
   /** [pr] reviewers */
   reviewers: string[];
   /** [pr] reviewers_skip */
   skip: readonly string[];
-  /** [conductor] phase_reviewers */
-  phaseReviewers: string[];
   /** PR の作成者の login */
   author: string;
   /** 依頼済みのレビュアー（login か team の slug） */
@@ -59,18 +53,17 @@ export function sameReviewer(reviewer: string, login: string): boolean {
 }
 
 /**
- * PR の状態（gh）を読む前に決まる結果。このフェーズがオフか、マージ先がどちらでも一覧が空なら決まる。
+ * PR の状態（gh）を読む前に決まる結果。このフェーズがオフか、一覧が空なら決まる。
  * 決まらなければ undefined。gh が使えない環境でも、依頼するものが無いなら何も失敗させないため
  */
 export function planWithoutPr(
-  input: Pick<ReviewerInput, "phase" | "conductorBranch" | "reviewers" | "skip" | "phaseReviewers">,
+  input: Pick<ReviewerInput, "phase" | "reviewers" | "skip">,
 ): ReviewerPlan | undefined {
   const target = skipTargetOf(input.phase);
   if (target !== undefined && input.skip.includes(target)) {
     return { source: "none", skipped: true, request: [], excluded: [] };
   }
-  const conductorList = input.conductorBranch === undefined ? [] : input.phaseReviewers;
-  if (input.reviewers.length === 0 && conductorList.length === 0) {
+  if (input.reviewers.length === 0) {
     return { source: "none", skipped: false, request: [], excluded: [] };
   }
   return undefined;
@@ -78,17 +71,10 @@ export function planWithoutPr(
 
 export function planReviewers(input: ReviewerInput): ReviewerPlan {
   const decided = planWithoutPr(input);
-  if (decided?.skipped === true) return decided;
-
-  // conductor ブランチ向けの PR だけ別の一覧を使う。人間のレビュアーを入れると、
-  // フェーズごとの取り込みが止まるため、通常の PR とは分けて持つ
-  const toConductor = input.conductorBranch !== undefined && input.baseRefName === input.conductorBranch;
-  const list = toConductor ? input.phaseReviewers : input.reviewers;
-  if (list.length === 0) return { source: "none", skipped: false, request: [], excluded: [] };
-
+  if (decided !== undefined) return decided;
   const request: string[] = [];
   const excluded: { reviewer: string; reason: string }[] = [];
-  for (const reviewer of list) {
+  for (const reviewer of input.reviewers) {
     if (request.includes(reviewer)) continue;
     // GitHub は PR の作成者本人をレビュアーにできない。依頼が失敗すると PR の作成後の
     // 手順が止まるので、先に外す
@@ -103,5 +89,5 @@ export function planReviewers(input: ReviewerInput): ReviewerPlan {
       request.push(reviewer);
     }
   }
-  return { source: toConductor ? "conductor" : "pr", skipped: false, request, excluded };
+  return { source: "pr", skipped: false, request, excluded };
 }

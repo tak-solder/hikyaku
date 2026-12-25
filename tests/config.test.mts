@@ -427,10 +427,10 @@ function closeCycle(directory: string): void {
 
 test("config validate: 同じテーブルを2回書いた設定を問題として示す", (t) => {
   const directory = workspace(t, true);
-  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[conductor]\nmodel = "opus"\n[conductor]\nmax_parallel = 2\n');
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[context]\nlimit = "600k"\n[context]\nmerge_ratio = 0.5\n');
   const result = cli(directory, "config", "validate");
   assert.notEqual(result.status, 0);
-  assert.match(`${result.stdout}${result.stderr}`, /テーブルが重複しています: \[conductor\]/);
+  assert.match(`${result.stdout}${result.stderr}`, /テーブルが重複しています: \[context\]/);
 });
 
 test("設定: [user] engineer = false は技術だけの確認ゲートを既定で外し、個別のキーと G4 は残す", (t) => {

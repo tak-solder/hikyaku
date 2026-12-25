@@ -411,7 +411,7 @@ export function directDependentCounts(builds: BuildRecord[]): Map<string, number
 
 /**
  * 着手する順に並べる。直接依存されている数が多いビルドを先にし（後続を早く着手可能にするため）、
- * 同数ならビルド番号が小さい順にする。builder が buildID を省略したとき・conductor が次を選ぶときは先頭を選ぶ。
+ * 同数ならビルド番号が小さい順にする。builder が buildID を省略したときは先頭を選ぶ。
  * 被依存数は candidates ではなく builds 全体から数える。
  */
 export function orderForStart(candidates: BuildRecord[], builds: BuildRecord[]): BuildRecord[] {

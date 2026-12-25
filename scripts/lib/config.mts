@@ -34,16 +34,7 @@ import {
 } from "./diff-stats.mts";
 import type { PeakBands } from "./tokens.mts";
 import type { BranchNaming } from "./branch.mts";
-import {
-  CACHE_TTLS,
-  checkConductorAsks,
-  CONDUCTOR_PHASES,
-  DEFAULT_CONDUCTOR,
-  MAX_PARALLEL_ENV,
-  type CacheTtl,
-  type ConductorConfig,
-  type ConductorPhase,
-} from "./conductor.mts";
+import { withoutConductor } from "./config-migrate.mts";
 import { HikyakuError } from "./errors.mts";
 import { repoRoot } from "./paths.mts";
 import { parseToml, TomlError, type TomlTable, type TomlValue } from "./toml.mts";
@@ -310,9 +301,9 @@ export const DEFAULT_PR_TITLE = "[hikyaku] {cycle}: {phase} {title}";
 
 /**
  * レビュアーのアサインをオフにできる単位。PR を作るスキルに対応する。
- * build は build-NN の全て、conductor は監督が作る最後の PR
+ * build は build-NN の全て
  */
-export const REVIEWER_SKIP_TARGETS = ["init", "token-guide", "create", "plan", "architect", "build", "close", "through", "conductor", "patch"] as const;
+export const REVIEWER_SKIP_TARGETS = ["init", "token-guide", "create", "plan", "architect", "build", "close", "through", "patch"] as const;
 export type ReviewerSkipTarget = (typeof REVIEWER_SKIP_TARGETS)[number];
 /** セッション名の既定。空文字にするとセッション名を変更しない */
 export const DEFAULT_SESSION_TITLE = "{cycle} {phase} {title}";
@@ -365,7 +356,6 @@ export interface ResolvedConfig {
   /** [review] — 各レビューのプロバイダ・モデル・回数 */
   review: ReviewSettings;
   external: { target: ExternalTarget; githubRepo?: string };
-  conductor: ConductorConfig;
   /** [data_integrity] — ビルドのマージで本番データを壊さないための宣言 */
   dataIntegrity: DataIntegrityConfig;
   /** [app] と [[app.areas]]（作業ツリーの宣言）。無ければ undefined（上限を設けない）。基準側との比較は risk.mts */
@@ -401,6 +391,8 @@ export interface ResolvedConfig {
    * 読むだけの操作では無視し、v3 の作業に使うときに assertCurrentConfig で止める
    */
   retired: HikyakuError[];
+  /** 読み飛ばした、効かない設定（廃止した [conductor] など）。止めずに警告する */
+  ignored: string[];
 }
 
 /**
@@ -548,7 +540,7 @@ function get<T extends TomlValue>(table: TomlTable | undefined, key: string): T 
 // 変換するだけにする。hikyaku config validate も同じ宣言で、設定ファイル全体の問題をまとめて示す。
 //
 // ここに置かないもの: キー同士の関係（merge_ratio < estimate_ratio、[app] の3軸がそろっているか、
-// [[app.areas]] の name の重複、[conductor] の escalate と delegate の重なりなど）は読み込み関数に、
+// [[app.areas]] の name の重複など）は読み込み関数に、
 // どちらの設定ファイルに書けるかは cycleOverrideErrors / cycleOnlyErrors に、廃止したキーは
 // retiredKeyErrors に置く。廃止したキーは移行先を案内するので、知らないキーとしては扱わない
 // ---------------------------------------------------------------------------
@@ -669,11 +661,6 @@ const REVIEWERS = stringList((value) =>
 
 const POSITIVE_INTEGER = integerAtLeast(1, "は正の整数で指定してください");
 
-/** [conductor] max_parallel の範囲。上限は設けない（並べるほど重くなるのは、選んだ人が引き受ける） */
-const MAX_PARALLEL_RANGE = "1 以上の整数";
-
-const MODEL = nonEmptyString("Claude Code の既定に任せるなら、キーごと消してください。");
-
 const TOKEN_COUNT = valueSpec((value) =>
   parseTokenCount(value) === undefined
     ? {
@@ -752,7 +739,7 @@ let schema: TableSpec | undefined;
 
 /**
  * .hikyaku.config に書けるキー（ルート・サイクルの両方。どちらに書けるかは別に検査する）。
- * conductor.mts と互いに import しているので、モジュールの評価時ではなく初めて使うときに組み立てる
+ * 初めて使うときに組み立てる
  */
 function configSchema(): TableSpec {
   schema ??= buildConfigSchema();
@@ -795,24 +782,6 @@ function buildConfigSchema(): TableSpec {
       doc: tableSpec({ provider: REVIEW_PROVIDER, ...REVIEW_MODEL_SPECS }, { unknownNote: "（ドキュメントのレビューは1回だけで、回数は設定できません）" }),
     }),
     external: tableSpec({ target: oneOf(EXTERNAL_TARGETS), github_repo: STRING }),
-    conductor: tableSpec({
-      escalate: stringList(),
-      delegate: stringList(),
-      allowed_tools: stringList(),
-      budget_per_run: numberWhere((value) => value >= 0, "は 0 以上で指定してください（0 は上限なし）"),
-      require_approval: BOOLEAN,
-      phase_reviewers: REVIEWERS,
-      cache_ttl: oneOf(CACHE_TTLS),
-      review_timeout: numberWhere((value) => value >= 0, "は 0 以上で指定してください（0 は待たない）"),
-      model: MODEL,
-      max_parallel: integerAtLeast(1, `は${MAX_PARALLEL_RANGE}で指定してください（1 は逐次）`),
-      // 空文字は「書いたのに何もしない」と区別できないので止める
-      worktree_setup: nonEmptyString("準備が要らなければ、キーごと消してください。"),
-      // フェーズ名のタイプミスを捨てると、指定したつもりのモデルが効かないまま既定のモデルで動く
-      models: tableSpec(Object.fromEntries(CONDUCTOR_PHASES.map((phase) => [phase, MODEL])), {
-        tableHint: "全フェーズの既定は [conductor] の model に、フェーズごとの上書きは [conductor.models] の下に build = \"opus\" の形で書きます。",
-      }),
-    }),
     data_integrity: tableSpec({ release_branches: PATTERNS, allow_unsafe_split: BOOLEAN }),
     app: APP_SPEC,
     boundaries: BOUNDARIES_SPEC,
@@ -953,69 +922,6 @@ function deleteAt(table: TomlTable, path: (string | number)[]): void {
   if (last === undefined) return;
   if (Array.isArray(current)) current.splice(last as number, 1);
   else delete (current as TomlTable)[String(last)];
-}
-
-/**
- * v2 の [conductor] にあって、v3 で廃止したキー。プロバイダごとに分けていたモデルの設定
- * （[conductor.claude] / [conductor.codex]）と、プロバイダの指定。メインのセッションが常に Claude Code
- * になったので、claude の設定は [conductor] の model / [conductor.models] に統合し、codex の分は使い道が無い
- */
-export const RETIRED_CONDUCTOR_KEYS = ["provider", "claude", "codex"] as const;
-
-/** table に残っている、v2 の [conductor] の廃止キー */
-export function retiredConductorKeys(table: TomlTable): string[] {
-  const conductor = table["conductor"];
-  if (!isTable(conductor)) return [];
-  return RETIRED_CONDUCTOR_KEYS.filter((key) => conductor[key] !== undefined);
-}
-
-/**
- * [conductor] を読む。配列はキー単位のマージなので、サイクル設定に書くと
- * ルート設定の配列を置き換える（足し合わせない）
- */
-function readConductor(table: TomlTable | undefined, env: NodeJS.ProcessEnv = process.env): ConductorConfig {
-  const models: Partial<Record<ConductorPhase, string>> = {};
-  for (const [phase, model] of Object.entries(readTable(table ?? {}, "models") ?? {})) {
-    models[phase as ConductorPhase] = model as string;
-  }
-  const conductor: ConductorConfig = {
-    escalate: get<string[]>(table, "escalate") ?? DEFAULT_CONDUCTOR.escalate,
-    delegate: get<string[]>(table, "delegate") ?? DEFAULT_CONDUCTOR.delegate,
-    allowedTools: get<string[]>(table, "allowed_tools") ?? DEFAULT_CONDUCTOR.allowedTools,
-    budgetPerRun: get<number>(table, "budget_per_run") ?? DEFAULT_CONDUCTOR.budgetPerRun,
-    requireApproval: get<boolean>(table, "require_approval") ?? DEFAULT_CONDUCTOR.requireApproval,
-    phaseReviewers: get<string[]>(table, "phase_reviewers") ?? [],
-    cacheTtl: get<CacheTtl>(table, "cache_ttl"),
-    reviewTimeoutMinutes: get<number>(table, "review_timeout") ?? DEFAULT_CONDUCTOR.reviewTimeoutMinutes,
-    model: get<string>(table, "model"),
-    models,
-    ...readMaxParallel(table, env),
-    worktreeSetup: get<string>(table, "worktree_setup"),
-  };
-  checkConductorAsks(conductor, "[conductor]");
-  return conductor;
-}
-
-/**
- * 同時に走らせるビルドの子の数。環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が設定ファイルより優先する。
- * 環境変数は設定ファイルの宣言を通らないので、ここで検査する（設定ファイルの値は MAX_PARALLEL が検査済み）。
- * 範囲外や整数でない値を黙って丸めると、設定したつもりの並列数で動かないので、エラーにする
- */
-function readMaxParallel(
-  table: TomlTable | undefined,
-  env: NodeJS.ProcessEnv,
-): Pick<ConductorConfig, "maxParallel" | "maxParallelSource"> {
-  const raw = env[MAX_PARALLEL_ENV]?.trim();
-  if (raw !== undefined && raw !== "") {
-    const value = Number(raw);
-    if (!/^\d+$/.test(raw) || value < 1) {
-      throw new HikyakuError(`環境変数 ${MAX_PARALLEL_ENV} の値が不正です: ${raw}`, `${MAX_PARALLEL_RANGE}で指定してください（1 は逐次）。`);
-    }
-    return { maxParallel: value, maxParallelSource: "env" };
-  }
-  const value = get<number>(table, "max_parallel");
-  if (value === undefined) return { maxParallel: DEFAULT_CONDUCTOR.maxParallel, maxParallelSource: "default" };
-  return { maxParallel: value, maxParallelSource: "config" };
 }
 
 /** [...claude] / [...codex] を fallback に重ねる。空文字はキーが無いのと同じ（各プロバイダの既定に任せる） */
@@ -1354,19 +1260,6 @@ function retiredKeyErrors(table: TomlTable, where: string): HikyakuError[] {
       ].join("\n"),
     ));
   }
-  const retiredConductor = retiredConductorKeys(table);
-  if (retiredConductor.length > 0) {
-    errors.push(new HikyakuError(
-      `${where}: [conductor] ${retiredConductor.join(" / ")} は v3 で廃止しました`,
-      [
-        "メインのセッションは常に Claude Code になったので、conductor のモデルの設定はプロバイダごとに分けません。",
-        "[conductor.claude] model は [conductor] model に、[conductor.claude.models] は [conductor.models] に移します。",
-        "provider と [conductor.codex]（model / models）は削除してください（Codex はレビューの実行先としてだけ使います）。",
-        "ルートの .hikyaku.config なら、hikyaku config migrate --dry-run で変換案を確かめ、hikyaku config migrate で移せます",
-        "（取り込まずに旧キーを消すだけなら hikyaku config migrate --drop）。/hikyaku:init の移行の回でも案内します（docs/migration/v2-to-v3.md）。",
-      ].join("\n"),
-    ));
-  }
   return errors;
 }
 
@@ -1395,8 +1288,6 @@ function stripRetiredKeys(table: TomlTable): void {
       if (isTable(kindTable)) delete kindTable["provider_for"];
     }
   }
-  const conductor = table["conductor"];
-  if (isTable(conductor)) for (const key of RETIRED_CONDUCTOR_KEYS) delete conductor[key];
   const external = table["external"];
   if (isTable(external)) {
     if (external["target"] === "asana") delete external["target"];
@@ -1572,7 +1463,10 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
   const sources: string[] = [];
 
   const repoConfigPath = join(root, ".hikyaku.config");
-  const repoConfig = loadFile(repoConfigPath);
+  const loaded = loadFile(repoConfigPath);
+  const current = loaded === undefined ? undefined : withoutConductor(loaded);
+  const repoConfig = current?.table;
+  const ignored = (current?.removed ?? []).map((name) => `${repoConfigPath}: ${name}`);
   if (repoConfig) {
     sources.push(repoConfigPath);
   } else if (options.root === undefined && !options.allowMissingRoot) {
@@ -1603,7 +1497,7 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
 
   if (candidate === undefined) {
     if (options.allowMissingRoot) {
-      return finalize(repoConfig ?? {}, root, "", sources, options.profileOverride, askDeclared);
+      return { ...finalize(repoConfig ?? {}, root, "", sources, options.profileOverride, askDeclared), ignored };
     }
     throw new HikyakuError("HIKYAKU_ROOT を解決できませんでした", [
       "次のいずれかを指定してください:",
@@ -1646,8 +1540,10 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
   let retired: HikyakuError[] = [];
   if (options.cycleDir !== undefined) {
     const cycleConfigPath = join(options.cycleDir, ".hikyaku.config");
-    const cycleConfig = loadFile(cycleConfigPath);
-    if (cycleConfig) {
+    const cycleLoaded = loadFile(cycleConfigPath);
+    if (cycleLoaded) {
+      const { table: cycleConfig, removed } = withoutConductor(cycleLoaded);
+      ignored.push(...removed.map((name) => `${cycleConfigPath}: ${name}`));
       sources.push(cycleConfigPath);
       const [legacyError] = legacyKeyErrors(cycleConfig, cycleConfigPath);
       if (legacyError !== undefined) throw legacyError;
@@ -1669,17 +1565,20 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
     }
   }
 
-  return { ...finalize(merged, root, hikyakuRoot, sources, options.profileOverride, askAtCreate), retired };
+  return { ...finalize(merged, root, hikyakuRoot, sources, options.profileOverride, askAtCreate), retired, ignored };
 }
+
+/** 効かない設定の消し方 */
+export const IGNORED_HINT = "hikyaku config migrate で消せます（ルートの .hikyaku.config。--dry-run で差分を確かめられます）。サイクルの設定なら手で消してください。";
 
 /** 設定ファイル1つの問題 */
 export interface ConfigFileProblem {
   /**
    * parse = TOML として読めない / retired = 廃止したキー / placement = その設定ファイルには書けないキー /
-   * unknown = 宣言に無いキー / invalid = 型の誤り・範囲外
+   * ignored = 読み飛ばす、効かない設定（廃止した [conductor]） / unknown = 宣言に無いキー / invalid = 型の誤り・範囲外
    */
   /** legacy は v1 で廃止したキー（読み込みは閉じたサイクルでも止まる）。retired は v3 で廃止したキー（閉じたサイクルでは読み飛ばす） */
-  kind: "parse" | "legacy" | "retired" | "placement" | "unknown" | "invalid";
+  kind: "parse" | "legacy" | "retired" | "ignored" | "placement" | "unknown" | "invalid";
   /** 設定ファイルのパスを除いた文言 */
   message: string;
   hint: string | undefined;
@@ -1712,7 +1611,8 @@ export function inspectConfigFile(path: string, scope: "root" | "cycle"): { tabl
     ...(scope === "root" ? cycleOnlyErrors(table, path) : cycleOverrideErrors(table, path)).map(of("placement")),
   ];
   // 廃止したキーは移行先の案内で示したので、知らないキーとしては重ねない
-  const current = structuredClone(table);
+  const { table: current, removed } = withoutConductor(structuredClone(table));
+  problems.push(...removed.map((name): ConfigFileProblem => ({ kind: "ignored", message: `${name} は廃止したので効きません`, hint: IGNORED_HINT })));
   stripRetiredKeys(current);
   delete current["issue_backend"];
   for (const problem of schemaProblems(current, configSchema(), "", [])) {
@@ -1804,7 +1704,7 @@ function finalize(
       target: get<ExternalTarget>(externalTable, "target") ?? "none",
       githubRepo: get<string>(externalTable, "github_repo"),
     },
-    conductor: readConductor(readTable(merged, "conductor")),
+
     dataIntegrity: readDataIntegrity(readTable(merged, "data_integrity")),
     app: readAppDeclaration(readTable(merged, "app")),
     boundaries: readBoundaries(readTable(merged, "boundaries")),
@@ -1820,5 +1720,6 @@ function finalize(
     askAtCreate,
     sources,
     retired: [],
+    ignored: [],
   };
 }

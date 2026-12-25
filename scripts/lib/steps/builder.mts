@@ -22,9 +22,8 @@ import { currentRound, latestPeak, type SkillSteps, type StepContext } from "./e
 /**
  * step restart builder --round で指定できる回の種類（#163）。
  *
- * integrate は、完了したビルドの PR を conductor ブランチ（スタック元）へ取り込もうとして衝突したとき・取り込み後の
- * テストが落ちたときに、そのビルド自身に統合させる回。並列に走らせたビルドが同じ箇所を変えると、後に取り込むビルドの
- * 子はもう終わっていて解く役がいないため、監督が同じビルドの子をこの回で起動し直す。合意（plan.md・test-spec.md・
+ * integrate は、完了したビルドの PR がマージ先と衝突したとき・マージ先を取り込んだあとのテストが落ちたときに、
+ * そのビルドで統合する回。並行に進めたビルドが同じ箇所を変えると、後にマージする側に要る。合意（plan.md・test-spec.md・
  * issue.md）はそのままで、取り込み → 検証 → 合意との突き合わせ → レビュー → 完了の記録 → PR の更新だけを回す。
  * 期待値を変えるテストの書き換えは、agreement-review の diff facts が事実として並べ、PR に載る（原則3）
  */
@@ -69,7 +68,7 @@ function splitReason(ctx: StepContext): string {
 
 /** このビルドで最後に記録した設計と要件の衝突（ask: design-conflict）の時刻 */
 function designConflictAt(ctx: StepContext): string | undefined {
-  // 衝突そのもの（question）だけを数える。監督の答えや異議の記録が同じ ask を持っても、新しい出来事ではない
+  // 衝突そのもの（question）だけを数える。異議の記録が同じ ask を持っても、新しい出来事ではない
   return latestOpenAt(ctx.unitDirectory, (record) => record.type === "question" && record.ask === "design-conflict" && record.unit === ctx.unit);
 }
 
@@ -162,8 +161,8 @@ export const BUILDER_STEPS: SkillSteps = {
     },
     // リトライの上限で止まるときは、failed --reason に行き詰まりの報告を添える（retry-policy.md）
     { id: "implement", kind: "run", title: "実装とテストコードの生成（implementer に委任）", checkpoint: "implement", escalates: true, handover: true, when: notIntegrating },
-    // 統合の回だけ。スタック元（conductor ブランチ）を取り込み、衝突とテストの失敗を解く。合意の変更が要れば行き詰まりで上げる
-    { id: "integrate", kind: "run", title: "スタック元の取り込みと衝突の解消（統合の回）", escalates: true, when: integrating },
+    // 統合の回だけ。マージ先を取り込み、衝突とテストの失敗を解く。合意の変更が要れば行き詰まりで上げる
+    { id: "integrate", kind: "run", title: "マージ先の取り込みと衝突の解消（統合の回）", escalates: true, when: integrating },
     { id: "verify", kind: "run", title: "ローカル検証", escalates: true },
     {
       // 全プロファイル必須（when 無し）。builder 自身のスコープとデータ安全の確認はここへ移した（US-2.5）

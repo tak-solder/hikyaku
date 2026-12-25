@@ -1,7 +1,7 @@
 /**
  * directive の組み立て — step next が返す1手を、作業単位の評価から作る（#50）。
  *
- * step の各コマンドのほか、Stop フック（step hook stop）・step where・conductor parse も
+ * step の各コマンドのほか、Stop フック（step hook stop）・step where も
  * 同じ1手を読む。どこから読んでも同じ判定になるよう、組み立てはここに1つだけ置く。
  */
 
@@ -275,13 +275,13 @@ function checkContext(opened: Opened, checkpoint: CheckpointKey, measured: Curre
 export interface BuildOptions {
   /**
    * 区切りでコンテキストを測るか。測るのは step next / report だけで、手順の位置だけを
-   * 読む側（Stop フック・step where・conductor parse）は測らない。測るとホストの記録を
+   * 読む側（Stop フック・step where）は測らない。測るとホストの記録を
    * 読みに行くので遅く、読む側のセッションを測ってしまうため
    */
   measure?: boolean;
   /**
    * 期限が来た・過ぎた未決事項（decisions.jsonl）を notices に載せるか（既定 true）。手順の位置だけを
-   * 読む側（Stop フック・step where・conductor parse）は読まない。壊れた記録でフックが止まらないように
+   * 読む側（Stop フック・step where）は読まない。壊れた記録でフックが止まらないように
    */
   notices?: boolean;
 }
@@ -383,7 +383,7 @@ export function buildDirective(opened: Opened, evaluation: Evaluation, options: 
     const now = consent !== false && consent.timing === "now";
     directive.approval = now ? "consent" : "confirm";
     directive.approvalReason = now ? consent.reason : null;
-    // 手順の位置だけを読む側（Stop フック・step where・conductor parse）には要らないので組み立てない
+    // 手順の位置だけを読む側（Stop フック・step where）には要らないので組み立てない
     if (ctx.cycle !== undefined && options.notices !== false) directive.objection = objectionGuide(opened, ctx.cycle);
   }
   if (definition.kind === "call") {

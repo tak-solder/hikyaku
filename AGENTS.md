@@ -15,7 +15,7 @@
 ### 責任の分け方
 
 1. **責任で分け、手順と判定はスクリプトが決める。** ユーザーは意図・外の前提・リスクの引き受け・境界の理解・問題を変える判断を、LLM は判断と生成を、スクリプトは手順と判定を担います。手順の並び・実行条件・完了の条件は `scripts/lib/steps/` の定義が唯一の正で、SKILL.md は `step next` の転送ループと原則だけを持ちます。数値の比較、集計、形式の検査、書式の決まった記録の収集を、指示文で LLM にやらせないでください。逆に、取捨選択・重複の判定・文面の作成をスクリプトに持たせません。ユーザーの責務を LLM に決めさせる手順も足しません。
-2. **ユーザーの方針は黙って切り替えず、黙って従わない。** プロファイルや宣言のようにユーザーが決めた方針を、スクリプトも LLM も切り替えません。前提が崩れたこと（差し戻しなど、記録に残る出来事）をユーザーに知らせるところまでにします。ユーザーの選択がその人自身の宣言・記録・前提と食い違うときは、LLM が根拠と失うものを示して異を唱え、異議と決定の両方を記録に残す手順にしてください。異議の強さは害の重さに合わせ、好みの違いには異を唱えさせません。conductor の監督がユーザーに上げるかも、文面との違いではなく害の重さで決め、上げなかった逸脱は最後の PR に並べます。
+2. **ユーザーの方針は黙って切り替えず、黙って従わない。** プロファイルや宣言のようにユーザーが決めた方針を、スクリプトも LLM も切り替えません。前提が崩れたこと（差し戻しなど、記録に残る出来事）をユーザーに知らせるところまでにします。ユーザーの選択がその人自身の宣言・記録・前提と食い違うときは、LLM が根拠と失うものを示して異を唱え、異議と決定の両方を記録に残す手順にしてください。異議の強さは害の重さに合わせ、好みの違いには異を唱えさせません。上げなかった逸脱は PR に並べます。
 3. **AI が変えてよいのは解き方だけ。** テストの削除・スキップ・期待値の緩和、受け入れ基準の未実現、スコープの変更を、ユーザーの目に触れずに通る経路を作らないでください。こうした変更はスクリプトが差分から事実として並べ、作った本人ではないレビューが合意と突き合わせます。行き詰まってユーザーに上げるときは、試したこと、問題を変える選択肢とそれぞれで失うもの、推奨を示させます。
 
 ### 引き継ぎを会話の外に出す
@@ -33,7 +33,7 @@
 
 ### 委ねる範囲を決める
 
-11. **承認は、判断の種類で「確認」と「同意」に分ける。** 省けるのは確認だけです。意図を変える判断、外の前提に関わる判断、AI に任せてよい上限を超えるリスクを受け入れる判断は同意で、どのプロファイルでも、conductor でも省きません。G1（要件の合意）と、G10（永続ドキュメントへの昇格の承認）のうち `decisions`・`constraints` の変更がこれに当たります。運用する人の行動を変える設計と、サイクルに属さない patch での `decisions`・`constraints` の変更も同意です。通し実行は、確認の回では止まらずに PR へ並べます（始めるときに1行で示し、分けて進める選択と、すべての確認で止まる `thorough` を残す）。同意の条件はほかの経路と同じにします。委ねる範囲を決めるのは、スクリプトが判定できる宣言と出来事だけにし、LLM の判断はユーザーに上げる向きにだけ使ってください。conductor の監督は、安全側にだけ倒してよいものとします。上限を超えるリスクの受け入れは、ユーザーが事後同意を明示して選んでいれば、止めずにマージの前の一覧に積めます（同意を遅らせるだけで、省くのではない）。後で決める事項は、いつ（サイクルの中の出来事）・誰が決めるかを付けて記録させ、その時が来たらスクリプトが示す形にしてください。ユーザーが決める事項を AI や監督に付け替える経路は作りません。
+11. **承認は、判断の種類で「確認」と「同意」に分ける。** 省けるのは確認だけです。意図を変える判断、外の前提に関わる判断、AI に任せてよい上限を超えるリスクを受け入れる判断は同意で、どのプロファイルでも省きません。G1（要件の合意）と、G10（永続ドキュメントへの昇格の承認）のうち `decisions`・`constraints` の変更がこれに当たります。運用する人の行動を変える設計と、サイクルに属さない patch での `decisions`・`constraints` の変更も同意です。通し実行は、確認の回では止まらずに PR へ並べます（始めるときに1行で示し、分けて進める選択と、すべての確認で止まる `thorough` を残す）。同意の条件はほかの経路と同じにします。委ねる範囲を決めるのは、スクリプトが判定できる宣言と出来事だけにし、LLM の判断はユーザーに上げる向きにだけ使ってください。上限を超えるリスクの受け入れは、ユーザーが事後同意を明示して選んでいれば、止めずにマージの前の一覧に積めます（同意を遅らせるだけで、省くのではない）。後で決める事項は、いつ（サイクルの中の出来事）・誰が決めるかを付けて記録させ、その時が来たらスクリプトが示す形にしてください。ユーザーが決める事項を AI に付け替える経路は作りません。
 12. **ユーザーに見せる量は、限られた時間で読める量に合わせる。** 読まれない承認は、確かめたという記録だけを残します。ゲートで示す中身は、ユーザーが判断すべきもの（境界の変更、AI が解釈で決めた振る舞い、受け入れたリスクなど）に絞り、全文は求められたときに見せます。何を示すかはスクリプトが組み立てます。
 13. **採否を分けて判断したいものは、別のブランチの PR にする。** 見積もりのガイドの見直しやフックのように、ワークスペース全体や全セッションに効く変更は、フェーズの PR に混ぜません。必要かどうかをスクリプトが判定し、スキルが作業して別の PR にし、採るかどうかはユーザーがマージで決めます。この型に乗せるものには承認のゲートを置きません。
 
@@ -64,25 +64,24 @@
 - スクリプトを変更したら `npm test` も通してください。CI の `check-scripts` はテスト本体・補助ファイルを型チェックし、単体・CLI 結合テストをファイル単位で分けて並列に実行します。CLI はテストから `tests/helpers.mts` の `cli` 系で起動してください（型剥がしの結果を使い回すローダーを通すため）
 - 予測ピークの標準のガイド（`skills/build-manager/references/token-guide.md`）の本文を変えたら、先頭の `version` を上げて `hash` を本文に合わせてください。`tests/tokens.test.mts` が食い違いを検出し、CI（check-scripts）も同じテストを実行します
 - 書き込みを伴うコマンドには必ず `--dry-run` を用意してください。承認はスキル側が取ります
+- 以前の版のファイルを読むための処理は、廃止した機能ごとに1か所に絞ります。廃止した `[conductor]` は `config-migrate.mts` の `withoutConductor` が読み飛ばし、以前の記録の `supervisor` は `ledger.mts` の `SUPERVISOR` で読むだけにします（新しくは書けない）
 - patch のブランチ名（`{prefix}{sep}patch{sep}{YYYYMM}{sep}{slug}`）と作業単位（`patches/{YYYYMM}/{slug}/`）の対応は `scripts/lib/branch.mts` と `scripts/lib/patch.mts` が正です。Stop フックに限らず、ユーザーが手で呼ぶコマンドも含めて、patch の記録を全件走査する処理を足さないでください。`{HIKYAKU_ROOT}/patches/` を読む処理は、現在のブランチの patch か、サイクルの中の patch に絞ります（サイクルに属さない patch の記録はマージのたびに増えます）
 - 通し実行（`through`）の手順書は `skills/planner/references/through/` にあり、段階（plan / design / build / close）ごとに1ファイルです。止まる点・問いの形・共通の進め方は `planner/SKILL.md` に置き、**同意が要る行為の一覧はその先頭の1か所だけ**にします（文脈の圧縮のあとに付け直されるのは、起動したスキルの先頭だけで、読んだ参照ファイルは付け直されません）。**1ファイル 8,000 バイト以内、`planner/SKILL.md` と合わせて 30,000 バイト以内**にしてください（`step lint` と `tests/through.test.mts` が確かめます）。ほかの SKILL.md・steps・references を読ませず、サブエージェントにも Hikyaku の手順書を渡しません。足す前に、スクリプトの出力や検査で済まないかを確かめてください。字数だけを理由に、理由の1文・出力の雛形・CLI の契約を削らないでください。レビューには全件を重要度と確信度つきで返させ、絞り込みはメインが行います
 - 通し実行がサイクルに残すのは `planning/user-stories.md`・`planning/questions.md`・`design/design-delta.md`・`design/contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけです（`through.mts` の `extraDocumentsProblem` が、ほかの文書があれば pr の報告を拒みます）。足すときは、コード・diff・PR から復元できず、読む人か手順が決まっていることを確かめてください（原則7）
 - 通し実行のビルドの順序は `workflows/build.js` が正です。入力の形は `scripts/lib/through-build.mts` の `BuildInput` と組で、代替（Agent ツール）の順序は `through/build.md` と組です。再開は `agent()` の呼び出し順の先頭から照合されるので、止まるのは段の終わりだけにし、`answers` は新しく始めるエージェントの指示にだけ使ってください（`tests/through-build.test.mts` が確かめます）。スクリプトからはファイルもシェルも使えません
 - 通し実行でセキュリティ専任のレビューを起動するかは `scripts/lib/security-signals.mts` だけが判定します。拾い漏れを直すときは語かパスを足し、LLM に省かせる手順は足しません。根拠に行の中身は出しません（秘密情報が写るため）
 - PR 本文の「受け入れ基準ごとの確認」の表（1列目が基準の番号、満たせなければ `未達` と決定の ID）は、`through/close.md` と `through.mts` の `acceptanceProblem` が組です。通し実行の G4 の同意の条件は architect と同じ関数（`designConsent`）を使い、通し実行だけの条件を足しません
-- 子として動くスキル（architect / builder / build-manager / close-cycle / retrospective）にユーザーへ尋ねる箇所を足したら、`（ask: <id>）` のタグを付け、`scripts/lib/conductor.mts` の `ASKS` にも同じ ID を足してください。ID の改名・削除も両方で行います。`node scripts/hikyaku.mts conductor lint` が食い違いを検出し、CI（check-scripts）も同じコマンドを実行します。タグの付け忘れは検出できません
 - 知見の重要度と置き場の基準は `skills/close-cycle/references/persistence.md` が唯一の正です。builder・retrospective・close-cycle の手順と `agents/doc-triager.md` には写さず、このファイルを読ませてください。rule の書き方は同じディレクトリの `rule-writing.md` に分け、rule を書く手順だけに読ませます（persistence.md は振り返りでも毎フェーズ読まれるため、読む人が限られる節を足さないでください）。close-cycle での扱いは `skills/close-cycle/steps/G10.md` が正です。利用者向けの説明は `docs/configuration/persistence.md` に置きます
 - handoff.md と retrospective.md の「永続化すること」「役に立たなかった記述」は、`scripts/lib/promotions.mts` が見出しと行頭を読みます。見出し・宛先・理由の語を変えるときは、テンプレート（`skills/builder/references/templates.md`・`skills/retrospective/steps/write.md`）と `persistence.md` とスクリプトを同じ PR で直してください
-- ゲートの承認の種類・条件や、directive の args の値の意味を変えたら、`scripts/lib/conductor.mts` の `CONSENT_WHEN`・`scripts/commands/config.mts` のゲートの説明行と、`skills/`・`docs/` 全体でその値名・ゲート ID を検索し、前提にしている説明を同じ PR で直してください（直し漏れはテストも lint も通ったまま、誤った説明として残ります）
+- ゲートの承認の種類・条件や、directive の args の値の意味を変えたら、`scripts/commands/config.mts` のゲートの説明行と、`skills/`・`docs/` 全体でその値名・ゲート ID を検索し、前提にしている説明を同じ PR で直してください（直し漏れはテストも lint も通ったまま、誤った説明として残ります）
 - 次のものは唯一の正が決まっています。片方だけを変えると、記録や候補が黙って読めなくなるので、組になっているものは同じ PR で直してください
   - `decisions.jsonl` を書くのは `hikyaku ledger` だけで、期限の判定は `scripts/lib/ledger.mts` の `timingOf` だけに置きます
   - ADR・constraints の「受け入れたこと」の行の書式（1件1行、行末の `（拠り所: \`<参照>\`）`）は、テンプレートと `premises.mts` の `parseAcceptedSection` が組です
-  - 行き詰まりの報告の3つの節（試したこと / 問題を変える選択肢と `失うもの:` / 推奨）は、`scripts/lib/escalation.mts` と、テンプレート（`skills/builder/references/templates.md` の return.md・`skills/builder/references/retry-policy.md`・`skills/conductor/references/headless-protocol.md`）が組です
+  - 行き詰まりの報告の3つの節（試したこと / 問題を変える選択肢と `失うもの:` / 推奨）は、`scripts/lib/escalation.mts` と、テンプレート（`skills/builder/references/templates.md` の return.md・`skills/builder/references/retry-policy.md`）が組です
   - 基準の理由の行末 `（防ぐ: … / 立つ: … / 重要度: 高|中）` と「レビューの記録」の行は、`persistence.md`・テンプレート（builder の templates.md・retrospective の write.md）と、`promotions.mts` の `parseCriterionReasons`・`review-records.mts` の `parseReviewRecord` が組です
   - test-spec.md の見出しと行の形（`- US-1.1（解釈）: …`）と、plan.md の「このビルドで備えない障害・場面」の見出しは、テンプレート（`skills/builder/steps/test-spec.md`・`skills/builder/references/templates.md`）と、`traceability.mts` の `parseTestSpec`・`gate-brief.mts` の `NOT_COVERED_HEADING` が組です
   - 受け入れ基準の行末の `（出所: …）` は planner のテンプレートと `traceability.mts` の `sourcedStories`、design-delta.md の「運用する人の行動を変えること」は architect のテンプレートと `gate-brief.mts` の `operationChanges`、再評価条件の `（期日: …）` は ADR・constraints のテンプレートと `revisits.mts` が組です
   - G10 の同意が要る変更の判定は `promotions.mts` の `consentChanges` だけに置き、G10 の consent・write の accepts・promotions の approval・patch の P2 が同じ判定を使います
-  - `（ask: delegation）`・`（ask: deferred-consent）`・`（ask: spike）` は consent の種別でユーザーに固定し、`[conductor] delegate` の対象にしません
   - PR 本文の事実の節（`diff facts --format pr`・`ledger pr-section` など）は CLI の出力を貼り、スキルの指示文で書き写させません。各フェーズの PR の手順は `pr body`（`scripts/commands/pr-body.mts`）を通して貼るので、節を足すときは `pr body` に足してください
 - PR を作るスキルを足したら、PR を作った直後に `hikyaku pr request-reviewers <phase> [<cycle>] --pr <PR>` を呼ぶ手順を入れ、そのフェーズを `scripts/lib/config.mts` の `REVIEWER_SKIP_TARGETS` にも足してください（`[pr] reviewers_skip` でオフにできるようにするため）
 
@@ -110,11 +109,6 @@
 - `main` 向け PR で `skills/`, `agents/`, `scripts/`, `hooks/`, `.claude-plugin/` を変更したときは、`.claude-plugin/plugin.json` の `version` を更新してください。
 - `beta/v<N>` や `feature/v<N>-*`（次のメジャーを積むブランチと、その前段を積むブランチ）向けの PR では、`version` を `<N>.0.0` に固定し、CHANGELOG は `[<N>.0.0]` の節に追記してください。次のマイナーを積む `beta/v<N>.<M>` 向けでは `<N>.<M>.0` と `[<N>.<M>.0]` です。PR ごとには上げません。
 - バージョンは `MAJOR.MINOR.PATCH` の形式で、変更の内容に応じて適切にインクリメントしてください。スキルのフロントマターに `metadata` は置かず、プラグインのマニフェストで管理します。
-- conductor（監督と子の `claude -p`）は非推奨です。機能を足さず、ほかのスキルや docs から案内しないでください。本文中の conductor・監督・子の規則は、残っているあいだ壊さないためのものです。消すときは次の順に、段ごとにテストを通します
-  1. `skills/conductor/`・`docs/workflow/conductor.md` と、`scripts/commands/conductor.mts`・`conductor-parallel.mts`・`lib/parallel.mts`、`tests/conductor*.test.mts`・`headless.test.mts` を消す
-  2. 子だけの分岐（環境変数 `HIKYAKU_CONDUCTOR_CHILD`・`HIKYAKU_ANSWER_*`）を、`steps/hook.mts`・`steps/consent.mts`・`ledger.mts`・`commands/{ledger,step,review,pr-ready,doctor}.mts` から外す
-  3. `lib/conductor.mts` のうち、ほかが使うもの（`ask` のタグの一覧・許可の判定など）を移すか消し、`conductor lint` と CI の手順を外す
-  4. `[conductor]` を廃止キーにして移行の案内を出し、統合ブランチ（`stack.mts`・`branch.mts`・`reviewers.mts`）の扱いを消す。原則 2・6・11 の conductor の記述もこのとき外す
 - `docs/`, `README.md`, `AGENTS.md`, `CHANGELOG.md` だけの変更ではバージョンを上げません（プラグインの挙動が変わらないため）。
 - バージョンを上げる際は`CHANGELOG.md`に変更内容を記載してください。
     - **何が変わったか**（どのスキル・エージェント・設定キーがどうなったか）を具体的に書いてください。

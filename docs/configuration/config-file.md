@@ -161,7 +161,7 @@ reviewers_skip = []   # アサインをオフにするスキル
 auto_ready = true    # フェーズの完了時に Ready for Review にする
 ```
 
-planner / architect / builder / close-cycle と conductor の統合 PR は Draft で作成します。`auto_ready` は公開時に Ready へ切り替えるかを決める設定です。false なら確認後に自分で `gh pr ready <PR>` を実行します。conductor の子は Draft のまま返し、監督が取り込むフェーズの PR は設定に関わらず Ready にします。CLOSE の PR は取り込まないので、監督も `auto_ready` に従います。
+サイクルの PR は Draft で作成します。`auto_ready` は公開時に Ready へ切り替えるかを決める設定です。false なら確認後に自分で `gh pr ready <PR>` を実行します。
 
 PR タイトルは表示専用で解析されないため、テンプレートは自由に組み立てられます。
 
@@ -170,17 +170,15 @@ PR タイトルは表示専用で解析されないため、テンプレート�
 | `{cycle}` | `002-billing` |
 | `{cycle_id}` | `002` |
 | `{cycle_name}` | `billing` |
-| `{phase}` | `init` / `create` / `plan` / `architect` / `build-01` / `close` |
+| `{phase}` | `init` / `create` / `plan` / `architect` / `build-01` / `close` / `through` |
 | `{build_id}` | `01`（builder のみ） |
-| `{title}` | ビルドのタイトル。conductor はサイクルの要約（他フェーズでは空） |
+| `{title}` | ビルドのタイトル（他フェーズでは空） |
 
 空になった変数は前後の区切り文字ごと詰められます。サイクルを持たない `init` で `[hikyaku] : init` のような出力にならないようにするためです。
 
 `reviewers` には、PR を作る各スキルが PR を作った直後に、レビューを依頼する相手を書きます。人は login、チームは `org/team`、Copilot は `@copilot` で、1要素に1つずつ書きます。空（既定）なら何も依頼しません。依頼は `hikyaku pr request-reviewers` が行い、PR の作成者本人、すでに依頼した相手、すでにレビューした相手には依頼しません（GitHub は作成者本人を依頼先にできず、`gh` はレビュー済みの相手にも再依頼してしまうためです）。
 
-`reviewers_skip` には、アサインをオフにするスキルを `init` / `token-guide` / `create` / `plan` / `architect` / `build` / `close` / `through`（通し実行）/ `conductor` / `patch` のフェーズ名で並べます。`build` は全てのビルドの PR にあたり、`conductor` は監督が作る最後の PR に、`patch` は全ての patch の PR にあたります。たとえば PLAN と ARCHITECT のドキュメントだけの PR にはレビューを求めず、BUILD の PR にだけ求めるなら、`reviewers_skip = ["init", "token-guide", "create", "plan", "architect", "close"]` と書きます。名前のタイプミスはエラーになります。この設定は [conductor] の `phase_reviewers` にも効きます。
-
-[conductor](../workflow/conductor.md) のフェーズの PR（conductor ブランチ向け）には、`reviewers` ではなく `[conductor] phase_reviewers` が使われます。向き先は PR の実際のマージ先から決まります。
+`reviewers_skip` には、アサインをオフにするスキルを `init` / `token-guide` / `create` / `plan` / `architect` / `build` / `close` / `through`（通し実行）/ `patch` のフェーズ名で並べます。`build` は全てのビルドの PR にあたり、`patch` は全ての patch の PR にあたります。たとえば PLAN と ARCHITECT のドキュメントだけの PR にはレビューを求めず、BUILD の PR にだけ求めるなら、`reviewers_skip = ["init", "token-guide", "create", "plan", "architect", "close"]` と書きます。名前のタイプミスはエラーになります。
 
 ## [session]
 
@@ -242,7 +240,7 @@ Claude の `/code-review` が必ず読むのは、リポジトリルートの `R
 
 Claude Code のクラウド環境には codex の CLI がありません。そのため環境変数 `CLAUDE_CODE_REMOTE` が `true` のときはプロバイダを `claude` に固定します。この判定は設定ファイルにも `HIKYAKU_REVIEW_PROVIDER` にも優先するので、`provider = "codex"` のままクラウド環境で動かしても、レビューは Claude で行われます。
 
-ローカルでも、設定したプロバイダの CLI が入っていないことがあります。そうした環境では、環境変数 `HIKYAKU_REVIEW_PROVIDER`（`claude` / `codex` / `auto`）を設定すると、設定ファイルのどの `provider` よりも優先されます。全種類のレビューにまとめて効き、モデルとエフォートは切り替え先のプロバイダのテーブルから取られます。値がどこから来たかは `hikyaku review resolve` と `hikyaku config` に表示されます。変数は Claude Code を起動した環境に設定してください。conductor の子のセッションにもそのまま渡ります。
+ローカルでも、設定したプロバイダの CLI が入っていないことがあります。そうした環境では、環境変数 `HIKYAKU_REVIEW_PROVIDER`（`claude` / `codex` / `auto`）を設定すると、設定ファイルのどの `provider` よりも優先されます。全種類のレビューにまとめて効き、モデルとエフォートは切り替え先のプロバイダのテーブルから取られます。値がどこから来たかは `hikyaku review resolve` と `hikyaku config` に表示されます。変数は Claude Code を起動した環境に設定してください。
 
 CLI を起動できなかったときに、Hikyaku が黙って別のプロバイダに切り替えることはしません。設定したつもりのプロバイダでレビューされていないことに気づけなくなるためです。レビューは失敗として報告され、そのメッセージで `HIKYAKU_REVIEW_PROVIDER` が案内されます。
 
@@ -294,7 +292,7 @@ allow_unsafe_split = false        # 安全でない分割を許すか。サイ�
 
 `release_branches` をルート設定でしか書けないようにしているのは、サイクル側の宣言が古くなっても事故にならないようにするためです。`allow_unsafe_split = true` のサイクルが途中で base_branch を `main` に変えても、緩和は効かなくなります。デフォルトブランチを決められないとき（`origin/HEAD` の参照が無く、origin にも問い合わせられない）も、判定できないので緩和しません。どちらの場合も黙って無視はせず、`hikyaku config` の出力に効いていない理由が出ます。`origin/HEAD` は `git remote set-head origin --auto` で設定できます。
 
-判定は `hikyaku config --json` の `unsafeSplit` に出ます。スタックや conductor で PR の向き先が先行ビルドや conductor のブランチになっていても、最終的に入るのは base_branch なので、判定は常にサイクルの base_branch で行います。
+判定は `hikyaku config --json` の `unsafeSplit` に出ます。スタックで PR の向き先が先行ビルドのブランチになっていても、最終的に入るのは base_branch なので、判定は常にサイクルの base_branch で行います。
 
 安全でない分割を使ったビルドの `issue.md` には、マージ時点で何が壊れうるかと、それを解消するビルドが書かれます（[ARCHITECT](../workflow/architect.md#ビルド分割)）。緩和したサイクルの base_branch を、全ビルドが揃う前にリリースされるブランチへマージしないでください。サイクルの外の操作なので、Hikyaku は防げません。
 
@@ -331,7 +329,7 @@ internal = ["src/lib/**"]
 
 宣言はリポジトリのアプリケーションの状況なので、ルート設定でしか書けません。不正な値や知らないキーは、黙って捨てずにエラーになります。宣言を書かなければ上限は設けず、これまでどおりに動きます。
 
-上限は、ユーザーがマージした宣言で決めます。作業中のブランチの宣言はセッションが書き換えられるので、作業ツリーの宣言と、基準のブランチとの merge-base にある宣言を比べて、最も厳しいものを使います。基準のブランチは base_branch（未設定ならデフォルトブランチ）と、デフォルトブランチ（`origin/HEAD`）の2つです。スタックや conductor で PR の向き先が先行フェーズや conductor のブランチになっていても、それらはユーザーのマージを経ていないので基準にしません。作業中のブランチで宣言を緩めても、ユーザーがベースブランチへマージするまでは効きません。基準の設定ファイルを読めないとき（壊れている、この版の検査を通らない）や、作業ツリーに宣言があるのに基準を1つも読めないときは、上限が分からないので G3 と G4 を同意にし、その理由を手順の注意に出します。
+上限は、ユーザーがマージした宣言で決めます。作業中のブランチの宣言はセッションが書き換えられるので、作業ツリーの宣言と、基準のブランチとの merge-base にある宣言を比べて、最も厳しいものを使います。基準のブランチは base_branch（未設定ならデフォルトブランチ）と、デフォルトブランチ（`origin/HEAD`）の2つです。スタックで PR の向き先が先行フェーズのブランチになっていても、そのブランチはユーザーのマージを経ていないので基準にしません。作業中のブランチで宣言を緩めても、ユーザーがベースブランチへマージするまでは効きません。基準の設定ファイルを読めないとき（壊れている、この版の検査を通らない）や、作業ツリーに宣言があるのに基準を1つも読めないときは、上限が分からないので G3 と G4 を同意にし、その理由を手順の注意に出します。
 
 ## [consent]
 
@@ -344,9 +342,9 @@ deferred = true             # 上限を超えるリスクの受け入れを止�
 
 書いただけでは有効になりません。事後同意は同意を遅らせる、緩める向きの設定なので、作業中のブランチで AI が書き足しても効かないようにしています。
 
-まず、マージがユーザーの関門であることが前提です。`[app]` の `merge_gate = "user"` が作業ツリーと基準のブランチの両方に書かれていなければ有効にならず、基準の宣言を読めないときも有効にしません。conductor の子の中でも同じ判定をします（conductor での扱いは [conductor](../workflow/conductor.md#事後同意を選んだサイクル)）。
+まず、マージがユーザーの関門であることが前提です。`[app]` の `merge_gate = "user"` が作業ツリーと基準のブランチの両方に書かれていなければ有効にならず、基準の宣言を読めないときも有効にしません。
 
-そのうえで、ユーザーがその値を選んだと分かることが要ります。1つは、planner の G1 で値が提示されて承認されたことです。`step report` が、承認の記録に提示した値を残します。提示のあとにサイクル設定を書き換えた場合（未コミットの変更がある場合や、最後のコミットが G1 の直前のステップと G1 の差し戻しのうち最後の記録より後の場合）は、`false` を記録します。G1 で値を変えるときは、設定を直してコミットしてから差し戻しを報告し、提示し直します。もう1つは、基準のブランチ（base_branch とデフォルトブランチ。`origin/` とローカルの両方）のすべての merge-base のサイクル設定に `deferred = true` があることで、ユーザーがマージしたコミットで入った値として扱います。スタックの前フェーズのブランチや conductor ブランチに入っているだけでは、ユーザーのマージを経ていないので数えません。base_branch を向け直しても、デフォルトブランチの基準が残るので有効になりません。
+そのうえで、ユーザーがその値を選んだと分かることが要ります。1つは、planner の G1 で値が提示されて承認されたことです。`step report` が、承認の記録に提示した値を残します。提示のあとにサイクル設定を書き換えた場合（未コミットの変更がある場合や、最後のコミットが G1 の直前のステップと G1 の差し戻しのうち最後の記録より後の場合）は、`false` を記録します。G1 で値を変えるときは、設定を直してコミットしてから差し戻しを報告し、提示し直します。もう1つは、基準のブランチ（base_branch とデフォルトブランチ。`origin/` とローカルの両方）のすべての merge-base のサイクル設定に `deferred = true` があることで、ユーザーがマージしたコミットで入った値として扱います。スタックの前フェーズのブランチに入っているだけでは、ユーザーのマージを経ていないので数えません。base_branch を向け直しても、デフォルトブランチの基準が残るので有効になりません。
 
 有効でない理由は、有効になるまで `hikyaku config` と各手順の注意に出し続けます。G1 の後で事後同意を選び直すには、ベースブランチへマージするか、planner を回し直して G1 を取り直します。事後同意が有効でも、G1、G10 の `decisions`・`constraints` の変更、外との境界の変更、差し戻しからの再設計の回、基準を読めない回は、その場で同意を取ります（[プロファイル](profiles.md#承認ゲート)）。
 
@@ -437,51 +435,13 @@ cycle_scanner = "sonnet"   # cycle-scanner を動かすモデル。未指定な�
 
 並行サイクルの重複を調べる `cycle-scanner` のモデルです。大きなサイクルが並ぶリポジトリで、軽量モデルでは重複を見落とすときに変えます。
 
-## [conductor]
+## 廃止したテーブル
 
-```toml
-[conductor]
-escalate = []        # 既定では監督が答える問いのうち、ユーザーに上げるものの ID
-delegate = []        # 既定ではユーザーに上げる問いのうち、監督に任せるものの ID
-allowed_tools = []   # 子セッションに許可するツール（既定に追加される）
-budget_per_run = 0   # 子の呼び出し1回ごとの費用の上限（USD）。0 なら上限なし
-require_approval = false  # true なら、PR を conductor ブランチに取り込む条件に承認（Approve）を加える
-phase_reviewers = []      # conductor ブランチ向けのフェーズの PR にアサインするレビュアー
-review_timeout = 15       # レビューの依頼や CI を待つ上限（分）。0 なら待たずにその場で判定する
-# cache_ttl = "5m"         # 子のメインの会話のプロンプトキャッシュの保持時間（"5m" か "1h"）。未指定なら Claude Code の既定
-max_parallel = 1          # 同時に走らせるビルドの子の数（1 以上、上限なし）。環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が優先する
-# worktree_setup = "npm ci"  # 子の worktree を作った直後に、その中で実行するコマンド（依存関係のインストールなど）
-# model = "sonnet"   # 子のモデル（全フェーズの既定）。未指定なら Claude Code の既定
+`[conductor]` と `[conductor.models]` は 4.0.0 で廃止しました。残っていてもコマンドは止まらず、効かないことを `hikyaku config validate` と `hikyaku doctor` が警告します。ルートの設定は `hikyaku config migrate` がテーブルごと消します（`--dry-run` で差分を見られます）。サイクルの設定に残っているものは手で消してください。
 
-[conductor.models]   # フェーズごとのモデル。model より優先する
-# architect = "opus"
-# builder = "sonnet"
-# close-cycle = "sonnet"
-```
+## 配列の上書き
 
-非推奨の [conductor](../workflow/conductor.md) で子セッションを動かすときの設定です。通し実行と Workflow には効きません。使わないなら書く必要はありません。
-
-`escalate` と `delegate` には問いの ID（`G8`、`review-findings` など）を並べます。使える ID と現在の振り分けは `hikyaku conductor asks <cycle>` で確認できます。表に無い ID や、同じ ID を両方に書いた場合はエラーになります。同意ゲート（`delegation`・`deferred-consent`）とスパイクのサイクルを分けるか（`spike`）、サイクルの中止（`abandon`）、ID の無い問い（`other`）は常にユーザーに上げるので、`delegate` には書けません（同意ゲートを `escalate` に書いても、もとからユーザーに上がるので何も変わりません）。確認のゲートでも、`decisions`・`constraints` の変更か、ユーザーが決める未決の事項がある回の `G10`、差し戻しからの再設計の回や `[app]` の上限を超える回の `G3` / `G4` のように、その回が同意になるときは `delegate` に書いてあってもユーザーに上がります。
-
-`allowed_tools` は `--allowedTools` に渡す書式で書きます（`"Bash(npm test:*)"` など）。子はこの設定を起動のたびに読むので、作業ツリーで一時的に足すのではなくコミットしておいてください。子は auto モードで動くので、ここに足したツールは安全判定を通らずに許可されます。既定で `git` と `gh` を許可していないのは判定にかけるためなので、足すときはそれを外すことになると考えてください（[conductor](../workflow/conductor.md)）。
-
-`phase_reviewers` には、conductor ブランチに向かうフェーズの PR にアサインするレビュアーを書きます。Copilot のような Bot を入れておくと、取り込みの前にレビューが付くのを待てます。人間のレビュアーを入れると、レビューが付くまで取り込みが止まるので、フェーズごとの確認が重くなります。`review_timeout` を超えても依頼が残っていれば、監督はユーザーに確認します。
-
-`require_approval` を `true` にすると、監督がフェーズの PR を取り込む条件に、1人以上の承認があり、変更の要求が残っていないことが加わります。承認の有無は、レビュアーごとに承認・変更の要求・取り下げのうち最新のもので判定します。コメントだけのレビューは判定を変えません。子の PR はあなたの `gh` の認証で作られるので、承認できるのはあなた以外のレビュアーです。
-
-`model` と `[conductor.models]` の値は、`claude --model` に渡すモデル名（`opus` / `sonnet` のような別名か、正式なモデル名）です。`[conductor.models]` のキーは `architect` / `builder` / `close-cycle` だけで、それ以外はエラーになります。`models = "opus"` のようにテーブル以外で書いた場合もエラーになります。効くのは子のセッション本体だけです。子の中で起動されるサブエージェントは、環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` を設定していればそのモデルで、していなければ子のセッションと同じモデルで動きます。ただし cycle-scanner だけは、[`[agents]`](#agents) で変えない限り haiku で動きます。子が起動するコードとセキュリティのレビューは、`[review]` にモデルの指定が無ければ、その子のモデルを継ぎます（Codex で行うレビューは継ぎません）。どのモデルで動くかは `hikyaku conductor asks` と、起動時の確認に出ます。
-
-`cache_ttl` は、子の `claude -p` に Claude Code の設定 `promptCacheTtl` として渡す値です。書かなければ何も渡さず、Claude Code の既定に従います（サブスクリプションの範囲内なら1時間、API キーなら5分）。キャッシュへの書き込みは1時間保持のほうが高い単価になるので、`"5m"` にすると書き込みの単価は下がります。ただし、子が監督やユーザーの答え、長いテスト、サブエージェントの作業を5分を超えて待つと、キャッシュが切れてコンテキスト全体を書き直すので、かえって高くつくことがあります。サブエージェントのキャッシュは変えません。Claude Code v2.1.242 以降で効きます（環境変数 `FORCE_PROMPT_CACHING_5M` と `CLAUDE_CODE_PROMPT_CACHE_TTL` を設定していれば、そちらが優先されます）。
-
-`max_parallel` は、監督が同時に走らせるビルドの子の数です。既定の 1 ではビルドを1件ずつ進め、2 以上にすると依存し合わないビルドをその数まで並べます（[ビルドを並列に進める](../workflow/conductor.md#ビルドを並列に進める)）。上限はありませんが、監督は子の結果を1件ずつ読んで判断するので、並べるほど監督のセッションのコンテキスト、取り込みの衝突とテストの再実行、利用上限への当たりやすさが増えます。1 未満や整数でない値はエラーになります。
-
-環境変数 `HIKYAKU_CONDUCTOR_MAX_PARALLEL`（1 以上の整数）を設定すると、設定ファイルの `max_parallel` より優先されます。Claude Code のクラウドのセッションのように、マシンの資源や利用上限がリポジトリの設定と合わない場所で、設定ファイルを変えずに並列数を決めるためのものです。クラウドの環境なら、環境の設定の環境変数に書いておきます。空の値は設定していないものとして扱い、それ以外の不正な値はエラーで止まります。どちらから来た値かは `hikyaku conductor asks` に表示されます。
-
-`worktree_setup` は、監督が子の worktree を作った直後に、その worktree の中でシェルから実行するコマンドです。子は並列数に関わらず作業単位ごとの worktree で動き、新しい worktree には `node_modules` のような gitignore されたファイルが無いので、テストに要る依存関係のインストールをここに書きます（[子の作業場所](../workflow/conductor.md#子の作業場所)）。失敗するか 30 分を超えると、worktree を残したまま止まり、子は起動しません（出力の末尾が示されます）。空の文字列はエラーになります。設定のコマンドを実行するので、変わっていれば起動時に合意した設定のダイジェストと食い違って止まります。
-
-`[conductor]` に書けるのは上のキーだけで、知らないキーはエラーになります。v2 の `provider`・`[conductor.claude]`・`[conductor.codex]` は廃止したので、書いてあると移行先を示して止まります。`hikyaku config migrate` で移せます（[v2 → v3 移行ガイド](../migration/v2-to-v3.md#conductor-のモデル設定)）。
-
-配列はキー単位で上書きされます。サイクル設定に `escalate` を書くと、ルートの `escalate` に足されるのではなく置き換わります。
+配列はキー単位で上書きされます。サイクル設定に `reviewers_skip` を書くと、ルートの `reviewers_skip` に足されるのではなく置き換わります。
 
 ## 確認する
 

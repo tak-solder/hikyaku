@@ -9,7 +9,7 @@ hikyaku validate
 
 （`hikyaku` はシェル関数です。未定義なら [実行方法](../reference/cli.md#実行方法) を先に済ませてください）
 
-`doctor` は実行環境（Node のバージョン、設定ファイル、HIKYAKU_ROOT、Claude Code の settings の `ask` / `deny` と conductor の子に許可するツールの重なり、origin への到達性）を、`validate` はファイルの整合性（ドキュメントガイドのパス、サイクル依存、tasklist の依存グラフ、issue.md の存在）を見ます。どちらも問題があれば終了コード 2 で終わります。
+`doctor` は実行環境（Node のバージョン、設定ファイル、HIKYAKU_ROOT、origin への到達性）を、`validate` はファイルの整合性（ドキュメントガイドのパス、サイクル依存、tasklist の依存グラフ、issue.md の存在）を見ます。どちらも問題があれば終了コード 2 で終わります。
 
 終了コードは `0` 成功 / `1` エラー / `2` 検証失敗です。`1` と `2` を分けているのは「実行できなかった」と「実行したが問題が見つかった」を区別するためです。
 
@@ -28,6 +28,10 @@ hikyaku validate
 設定を置ける場所はリポジトリルートとサイクルディレクトリの2箇所だけです。中間層は v2.0 の初期実装が生成していたもので、現在は読み込みません。内容をリポジトリルートの `.hikyaku.config` へ移してから削除してください。
 
 黙って無視せずエラーにしているのは、「設定したつもりの値が効かない」状態が最も気づきにくい壊れ方だからです。
+
+### [conductor] は効きません（警告）
+
+`[conductor]` は 4.0.0 で廃止しました。残っていても動作は変わりません。`hikyaku config migrate` で消してください（[v3 → v4 移行ガイド](../migration/v3-to-v4.md)）。
 
 ### issue_backend は v2.0.0 で廃止されました
 
@@ -210,7 +214,7 @@ v2 の BP 基準表です。v3 は読みません。`bp-guide/README.md` にリ�
 
 ### 差し戻しの記録・行き詰まりの報告に欠けがあると言われる
 
-差し戻しの `return.md`、リトライの上限で止まるときの `failed --reason`、conductor の子の blocked は、ユーザーに判断を上げる報告です。試したこと（1項目以上）、問題を変える選択肢（各項目に `失うもの:`）、推奨の3つがそろっていなければ、CLI は受け付けません。`return.md` が欠けていれば builder は欠けを示して止まり、`step restart architect --round return` も回を区切りません。conductor の子の blocked なら violation になります。示された節を見出し（`## 試したこと`）か行頭のラベル（`試したこと:`）で書き足してから、やり直してください。テンプレートの `（…）` のまま残した行は中身に数えません。
+差し戻しの `return.md` と、リトライの上限で止まるときの `failed --reason` は、ユーザーに判断を上げる報告です。試したこと（1項目以上）、問題を変える選択肢（各項目に `失うもの:`）、推奨の3つがそろっていなければ、CLI は受け付けません。`return.md` が欠けていれば builder は欠けを示して止まり、`step restart architect --round return` も回を区切りません。示された節を見出し（`## 試したこと`）か行頭のラベル（`試したこと:`）で書き足してから、やり直してください。テンプレートの `（…）` のまま残した行は中身に数えません。
 
 ### completed のまま止まっている
 
@@ -226,15 +230,19 @@ v2 の BP 基準表です。v3 は読みません。`bp-guide/README.md` にリ�
 
 警告が出ますが、ワークフローは止まりません（終了コード 0）。ファイル側が常にマスターなので、後から `hikyaku external sync` をやり直せば収束します。
 
+### PR がマージ先と衝突した
+
+並行に進めたビルドの PR を1つマージしたあとに起きます。そのビルドで builder を起動し、衝突を解くよう頼んでください（[PR がマージ先と衝突したら](../workflow/build.md#pr-がマージ先と衝突したら)）。
+
 ### gh が使えずにレビュアーの依頼や Ready への切り替えができない（`applied: false`）
 
-`gh` が無い（`reason: "gh-unavailable"`）か、認証・権限・応答の問題で失敗した（`reason: "gh-failed"`）とき、`hikyaku pr request-reviewers` と `hikyaku pr ready` は手順を止めずに終了コード 0 で終わります。PR は作成済みなので、付随する処理が通らないことは先へ進めない理由にならないためです。出力の `stage` がどの `gh` の呼び出しで失敗したかを、`manual` が代わりに行うことを示します。GitHub の PR の画面で、示されたレビュアーに依頼するか、Ready for review にしてください。設定のレビュアーが空か、そのフェーズのアサインがオフなら、`gh` は呼ばれません。conductor の監督が取り込む直前に使う `pr ready --for-merge` だけは、向き先を確かめられないまま取り込まないよう、終了コード 1 で止まります。
+`gh` が無い（`reason: "gh-unavailable"`）か、認証・権限・応答の問題で失敗した（`reason: "gh-failed"`）とき、`hikyaku pr request-reviewers` と `hikyaku pr ready` は手順を止めずに終了コード 0 で終わります。PR は作成済みなので、付随する処理が通らないことは先へ進めない理由にならないためです。出力の `stage` がどの `gh` の呼び出しで失敗したかを、`manual` が代わりに行うことを示します。GitHub の PR の画面で、示されたレビュアーに依頼するか、Ready for review にしてください。設定のレビュアーが空か、そのフェーズのアサインがオフなら、`gh` は呼ばれません。
 
 ### GitHub の GraphQL が使えない（Claude Code のクラウドのセッションなど）
 
 Claude Code のクラウドのセッションでは、`gh` の GraphQL が「GitHub GraphQL is not available」で拒まれます。`gh pr create`・`gh pr view`・`gh pr ready`・`gh pr edit`・`gh issue` は GraphQL を使うので、そのままでは動きません。Hikyaku の CLI はこの応答を見たときだけ REST（`gh api`）と、その応答が案内する CCR のルート（`pulls/{n}/ccr/...`）に切り替えます。PR の作成と本文の差し替えは、もともと REST だけで行う `hikyaku pr create` と `hikyaku pr update-body` が担います。
 
-切り替えても、REST では確かめられないことが残ります。REST には Copilot などの Bot へのレビューの依頼が現れないので、`conductor check-pr` は `[conductor] phase_reviewers` の `@copilot` について、Bot のレビューが付くまで待ちます。`pr request-reviewers` は人とチームには依頼しますが、`@copilot` には依頼できないので、`applied: false`・`reason: "graphql-unavailable"` と `manual` を返します。GitHub の PR の画面で依頼してください。コミットのステータス（commit status）を権限で読めないときは、`check-pr` は check-runs だけで CI を判定し、`warnings` に残します。レビュースレッドの応答の形を読めないときは、未解決なしとは扱わずに終了コード 1 で止まります。
+切り替えても、REST ではできないことが残ります。`pr request-reviewers` は人とチームには依頼しますが、`@copilot` には依頼できないので、`applied: false`・`reason: "graphql-unavailable"` と `manual` を返します。GitHub の PR の画面で依頼してください。
 
 ## 環境
 

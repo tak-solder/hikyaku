@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [4.0.0]
 
-実際の開発での検証をもとに、同じ品質を少ないトークンで得られるように手順を組み直しました。
+実際の開発での検証をもとに、同じ品質を少ないトークンで得られるように手順を組み直しました。更新の手順は [v3 → v4 移行ガイド](docs/migration/v3-to-v4.md) にあります。
 
 ### Added
 
@@ -20,11 +20,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **`implementer` エージェント**: builder が `plan.md` の「実装の単位」（モジュールとそのテスト）ごとに実装を任せる。メインのセッションは計画・統合・検証を受け持つ
 - **`tasklist add --from <JSON>`**: 複数のビルドを1回で追加する。新しいビルド同士の依存や、既存のビルドの更新（`id` を書いた件）を含む一覧とグラフを、書き込む前に `--dry-run` で確かめられる
 - **直列だけの鎖**: `tasklist add` / `update` が、分けても並行して進められるビルドが増えない並びを示す（JSON の `serialChains`）
-- **`[conductor] cache_ttl`**（`"5m"` / `"1h"`）: 子のメインの会話のプロンプトキャッシュの保持時間。`claude -p` に `promptCacheTtl` として渡す。書かなければ渡さず、これまでと同じ挙動
 - **`plan.md` の節**: 「このビルドで備えない障害・場面」と「実装の単位」
 - **`[agents] cycle_scanner`**: cycle-scanner を動かすモデル
-- **`conductor waiting` の `pending`**: 答えを待って止まってはいないが、ユーザーが決める未決の事項（受け入れたリスクなど）
-- **`conductor asks`**: 子の中で起動するレビュー・サブエージェント・cycle-scanner のモデルも示す（JSON の `reviewModels`・`subagentModel`・`scannerModel`）
 
 - **`gate brief G1`**: チケットにも回答にも無く AI が補った要件を抜き出す。受け入れ基準の行末に出所（`（出所: チケット | Q2 | 補完）`）を書く
 - **`[user] engineer = false`**: 承認する人がエンジニアでないと宣言する。技術だけの確認（G2・G3・G7 と、確認の回の G10）を既定で外し、推奨で進めて PR に並べる。問いと G10 は平易な言葉で示す
@@ -34,7 +31,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Changed
 
 - **planner**: 先に通し実行にできるかを判定する。企画だけを行う手順は変えず、`references/phased.md` に移した
-- **conductor（非推奨）**: 監督と子セッションの経路は、conductor で始めたサイクルを終えるためだけに残す。どのスキルからも案内しない。`[conductor]` の設定と `hikyaku conductor …` のコマンドは今後の版で消す
 - **navigator**: 設計がまだのサイクルには planner を勧める
 - **ビルドの分け方**: 分けるのは、予測ピークが見積もりの上限を超えるとき、並行に進められるとき、移行の段階を別々にリリースしないと本番データを守れないときに限る。直列に依存するだけのビルドは1つにまとめる
 - **`test-spec.md`**: Given/When/Then のシナリオをやめ、受け入れ基準ごとに確かめること1行ずつと、例外（テストで確かめないこと、既存テストの削除・スキップ・期待値の変更）だけにした。サブエージェントではなく builder が書く
@@ -42,30 +38,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **`gate brief G8`**: テストの例外と、備えない障害・場面も示す
 - **コードレビューの指摘**: 重要度が高・中のものだけを直す。低は handoff の「レビューの記録」に `見送り` を付けて残し、`pr body` が PR の本文に並べる
 - **architect**: 既存の構造に沿えば決まる判断では設計案を立てず、`code-architect` は案ごとにコードを辿る必要があるときだけ起動する。設計のレビューは1つの回に1回だけで、G4 の差し戻しで直しても回し直さない
-- **conductor の監督**: plan・test-spec・差分の全文を読まず、`gate brief` と `diff facts` の事実で判断する。ユーザーへの報告は節目だけにする
 - **見積もりのガイド（標準）**: 版を 3 に上げ、実装とテストはサブエージェントに任せる分を除いて数えるようにした
 
-- **`review run`**: conductor の子が起動するコードとセキュリティのレビューは、`[review]` にモデルの指定が無ければ、その子のモデルを継ぐ（以前は環境の既定のモデルで動いた）
 - **G1**: プロファイルのままでよいかを尋ね直さない（サイクルを作るときに選んでいる）
-- **conductor の監督**: 文面と違うというだけではユーザーに上げず、害の重さで決める。害の小さい技術的な逸脱は監督が承認し、最後の PR の「監督が承認した逸脱」に並べる
 - **範囲を削る・先送りする提案**: 「今回やり切る」案を、所要と危険つきで並べる（planner・architect・行き詰まりの報告）
 - **設計案と ADR**: 案ごとに「壊れる量・条件」を書き、`constraints` の想定の量と突き合わせる
 - **`constraints`**: 実装の方式そのものは昇格させない（別の方式に作り替えても守る決まりに限る。方式は `overview`）
 - **patch**: 永続ドキュメントの更新は先に書き、`decisions`・`constraints` を変えたときだけ P2 で承認を求める。`overview` などの修正は PR の本文で示す
 - **init**: 登録する設計ドキュメントが無いリポジトリでは、確認を1回にまとめる
 
+### Removed
+
+- **conductor**: `/hikyaku:conductor` と、監督・子セッション（`claude -p`）でサイクルを進める経路。`hikyaku conductor …` の全コマンド、設定 `[conductor]`、`[pr] reviewers_skip` の `conductor`、conductor ブランチの扱い、非対話の規約も無くなった。サイクルは通し実行か、フェーズごとのスキルで進める
+- **CLI**: `ledger conductor-answer`、`ledger answers`、`ledger object --answers`、`ledger pr-section` と `ledger consent-list` の `--all`、`pr ready --for-merge`、`next` の `waiting`・`waitingUnavailable`（JSON）、グローバルオプション `--cwd`、`config migrate --drop`、`doctor` の settings の ask / deny の照合、未決事項の「誰が」の `supervisor`（以前の記録は読める）
+- **patch の統合ブランチ**: サイクルに属す patch も、サイクルの `base_branch` から切る
+
 ### Fixed
 
-- **`conductor launch --closes`**: ユーザーが同じ答えの中で決めた、ほかの未決の事項（リスクの受け入れなど）の ID を受け付ける。以前は拒まれ、答えたのに未決のまま PR と CLOSE に残っていた。`ledger decide` は ID をカンマで並べて1回で記録できる
-- **設定ファイル**: 同じテーブル（`[conductor]` など）を2回書いたらエラーにする
-- **conductor**: リモートのブランチを削除できない環境でも、フェーズごとに止まって尋ねない。扱いは起動時の確認で1回だけ合意する。`conductor worktree add` は、取り込み済みのまま残ったブランチを conductor ブランチの先端に進めて使う（JSON の `reused`）
-- **Stop フック**: 最後のメッセージがユーザーへの問いで終わっていれば引き止めない（conductor の子を除く）。引き止めるときは、前のメッセージを参照せずに問いの全文を書くよう案内する
+- **`ledger decide`**: 1つの答えで決まる未決の事項を、ID をカンマで並べて1回で記録できる
+- **設定ファイル**: 同じテーブル（`[pr]` など）を2回書いたらエラーにする
+- **Stop フック**: 最後のメッセージがユーザーへの問いで終わっていれば引き止めない。引き止めるときは、前のメッセージを参照せずに問いの全文を書くよう案内する
 - **planner・create-cycle**: 引数にチケットの本文を渡しても、サイクルの指定や slug として読まない
 
 ### Migration
 
 - **小さなサイクルは、既定で通し実行になります。** これまでどおりフェーズごとに進めたいときは、`/hikyaku:planner` を始めるときにそう伝えてください。確認のゲート（標準のプロファイルの G3・G4・G8 など）では止まらなくなり、確かめることは PR に並びます。すべての確認で止まりたいサイクルは `thorough` を選んでください
-- **conductor を使わないでください。** 新しいサイクルは `/hikyaku:planner` で始めます。通し実行に収まらないサイクルは、`/hikyaku:architect` → `/hikyaku:builder` → `/hikyaku:close-cycle` をフェーズごとに新しいセッションで実行します。conductor で始めたサイクルは、残りを同じスキルで終えるか、`/hikyaku:conductor <cycle>` で監督のまま終えられます
+- **conductor で進めている途中のサイクルは、更新する前に conductor ブランチの PR をベースブランチへマージしてください。** 更新したあとは、残りのビルドを `/hikyaku:builder`、最後を `/hikyaku:close-cycle` で進めます。手順は [v3 → v4 移行ガイド](docs/migration/v3-to-v4.md) にあります
+- **`[conductor]` の設定は効きません。** 残っていても止まらず、`hikyaku config validate` と `doctor` が警告します。`hikyaku config migrate` で消せます
 - **Workflow の許可**: 初めてのビルドで、Claude Code が `hikyaku:build` の起動の許可を求めます。`permissions.allow` に `Workflow(hikyaku:build)` を足すと尋ねられません。使えない環境では自動で Agent ツールに切り替わります
 - **進行中のサイクル**: 設計をもう始めているサイクルは、これまでの経路のまま進みます
 - **進行中の企画**: 出所の無い受け入れ基準は、G1 で「出所を確かめられない」と並びます。行末に出所を足せば消えます。止まることはありません
@@ -615,7 +614,7 @@ ARCHITECT 以降を監督セッションに任せる conductor を追加する�
 ### Migration
 
 - conductor を使わない場合、対応は不要。`[pr] reviewers` を設定しなければ、既存のスキルの挙動は変わらない（PR を作った直後に `pr request-reviewers` が呼ばれるが、何もしない）
-- conductor を使う場合は、監督のセッションで `Bash(claude -p:*)` を許可する。テストのコマンドが子の既定の許可（`git` / `ls` / `cat` と Hikyaku CLI の実行など。`node` は Hikyaku CLI 以外を許可しない）に含まれなければ、`[conductor] allowed_tools` に足してコミットする。手順は [conductor](docs/workflow/conductor.md) にある
+- conductor を使う場合は、監督のセッションで `Bash(claude -p:*)` を許可する。テストのコマンドが子の既定の許可（`git` / `ls` / `cat` と Hikyaku CLI の実行など。`node` は Hikyaku CLI 以外を許可しない）に含まれなければ、`[conductor] allowed_tools` に足してコミットする。手順は conductor にある
 
 ## [2.3.0]
 

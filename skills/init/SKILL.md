@@ -27,26 +27,15 @@ Step 0〜3 はワークスペースができる前の準備で、ここに書い
 - [ ] `node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" doctor` を実行する
 
 Node が v22.18.0 未満の場合はここで終了し、更新を案内する（型剥がしがフラグ無しで
-有効になる最小バージョン）。`settings の ask / deny` の警告があれば、そのまま示す。conductor で非対話の子を
-動かすと、その規則に当たる操作は拒否される。規則を外すかはユーザーが決めるので、こちらで settings を書き換えない。
+有効になる最小バージョン）。
 
-- [ ] v2 の conductor の設定が残っていないか確かめる。`step` は設定を読むので、ルートの `.hikyaku.config` に
-  v2 の `[conductor]` の設定（`provider`・`[conductor.claude]`・`[conductor.codex]`）が残っていると動かない。
-  `doctor` が廃止キーを報告したとき、または移行の回を始める前に、次で変換案を出す
+- [ ] 廃止した `[conductor]` の設定がルートの `.hikyaku.config` に残っていれば、`config migrate` で消す。
+  `--dry-run` で差分を示し、ユーザーの同意を得てから実行する。変更は PR（`pr` の手順）に含める
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" config migrate --dry-run
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" config migrate
 ```
-
-変換するものがあれば、出力（どのキーをどこへ移し、何を消すか）をそのままユーザーに示し、取り込むかを尋ねる。
-取り込むかはユーザーの方針なので、こちらで決めない。衝突（移し先に別の値がある）で止まったら、
-衝突を示して、どちらを残すかをユーザーに決めてもらう。
-
-- 取り込む: `config migrate` を実行する
-- 取り込まない: `config migrate --drop` を実行する（旧キーを消すだけ。残すとルートの設定を読むコマンドが止まり続ける）
-
-どちらも `.hikyaku.config` の差分をユーザーに見せ、コミットは PR（`pr` の手順）に含める。
-「ありません」と出たら何もしない。進行中のサイクルの `.hikyaku.config` に残っている分は手で同じ形に直す。
 
 - [ ] 既に `document-guide.md` が存在する場合は、`step next` で初期化済みかを確かめる
 
@@ -82,13 +71,12 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step restart init --round migra
 - HIKYAKU_ROOT: {引数で指定されたパス。無ければ docs/hikyaku}
 - 永続ドキュメント: どれも「未作成」で登録し、必要になったときに作ります
 - {AGENTS.md。無くて CLAUDE.md があれば CLAUDE.md}: Hikyaku の索引を、マーカーで囲んで{追記します / 新しく作ります}
-- （依存関係のインストールが要るとき）conductor の子の準備のコマンド: `{候補}` を設定に入れます
 - `hikyaku/init` ブランチで PR を作ります
 
 変えたいところがあれば教えてください（無ければ「OK」だけで進めます）。
 ```
 
-  - 答えが「OK」なら、以降の cleanup の準備のコマンドの確認・register の確認・link-approval・ブランチの確認では尋ね直さず、この答えを使う。
+  - 答えが「OK」なら、以降の register の確認・link-approval・ブランチの確認では尋ね直さず、この答えを使う。
     link-approval は、`docs link --dry-run` の差分がマーカーの中だけであることを確かめて、この答えを `--input` に添えて `approved` を報告する
   - 途中で示した内容と違うことが分かったら（登録すべき文書が見つかった、索引の外が変わる、別の作業ブランチに居るなど）、
     そこだけを尋ねる
