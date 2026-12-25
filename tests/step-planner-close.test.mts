@@ -75,8 +75,7 @@ test("planner: planning/ に記録し、user-stories → レビュー → G1 →
   assert.equal(gate.kind, "gate");
   assert.equal(gate.step, "G1");
 
-  assert.equal(report(directory, "plan", "G1", "--result", "approved", "--input", "OK").step, "route");
-  const call = report(directory, "plan", "route", "--result", "skipped", "--reason", "フェーズごとに進める");
+  const call = report(directory, "plan", "G1", "--result", "approved", "--input", "OK");
   assert.equal(call.kind, "call");
   assert.equal(call.call, "retrospective");
   assert.match(call.callNext ?? "", /step next plan 001-test --skill retrospective/);
@@ -94,7 +93,7 @@ test("planner: planning/ に記録し、user-stories → レビュー → G1 →
   assert.deepEqual(
     log.map((event) => `${String(event["skill"])}:${String(event["step"])}`),
     [
-      "planner:inputs", "planner:scope", "planner:user-stories", "planner:review", "planner:G1", "planner:route",
+      "planner:inputs", "planner:scope", "planner:user-stories", "planner:review", "planner:G1",
       "retrospective:analyze", "retrospective:write", "planner:retrospective", "planner:pr",
     ],
     "publish はコミットしないローカルの記録に書く",
@@ -111,8 +110,7 @@ test("planner: G1 の承認は、承認後に user-stories.md を直しても自
   write(directory, `${PLANNING}/user-stories.md`, "# stories\n");
   report(directory, "plan", "user-stories", "--result", "done");
   report(directory, "plan", "review", "--result", "done", "--findings", "0", "--adopted", "0");
-  report(directory, "plan", "G1", "--result", "approved", "--input", "OK");
-  assert.equal(report(directory, "plan", "route", "--result", "skipped", "--reason", "フェーズごとに進める").step, "pr");
+  assert.equal(report(directory, "plan", "G1", "--result", "approved", "--input", "OK").step, "pr");
 
   // 変更は Git の履歴で追う。取り直すと決めたら user-stories を報告し直す
   write(directory, `${PLANNING}/user-stories.md`, "# stories（範囲を変更）\n");
@@ -128,8 +126,7 @@ test("planner: レビューと振り返りが無効なら、その手順は返�
   report(directory, "plan", "scope", "--result", "done");
   write(directory, `${PLANNING}/user-stories.md`);
   assert.equal(report(directory, "plan", "user-stories", "--result", "done").step, "G1");
-  report(directory, "plan", "G1", "--result", "approved", "--input", "OK");
-  assert.equal(report(directory, "plan", "route", "--result", "skipped", "--reason", "フェーズごとに進める").step, "pr");
+  assert.equal(report(directory, "plan", "G1", "--result", "approved", "--input", "OK").step, "pr");
 });
 
 test("planner: planning/ が無くても（別のチェックアウトで create-cycle した）進み、最初の報告で作られる", (t) => {

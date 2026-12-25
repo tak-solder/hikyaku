@@ -243,7 +243,6 @@ test("step hook stop: 手順を終えたあとに呼び直した振り返り（P
   for (const step of ["inputs", "scope", "user-stories"]) reportAs(t, directory, "plan", step, "--result", "done");
   reportAs(t, directory, "plan", "review", "--result", "done", "--findings", "0", "--adopted", "0");
   reportAs(t, directory, "plan", "G1", "--result", "approved", "--input", "OK");
-  reportAs(t, directory, "plan", "route", "--result", "skipped", "--reason", "フェーズごとに進める");
   reportAs(t, directory, "plan", "pr", "--result", "done", ...PR);
   reportAs(t, directory, "plan", "publish", "--result", "done");
   assert.equal(hook(directory, { session_id: SESSION }), undefined, "planner は終えている");

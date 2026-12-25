@@ -20,7 +20,7 @@ register({
   options: ["full", "root"],
   maxOperands: 3,
   details: [
-    "G1 は plan、G4 は architect（通し実行では through）、G8 は build-NN のフェーズでだけ実行します。",
+    "G1 は plan、G4 は architect（通し実行ではどちらも through）、G8 は build-NN のフェーズでだけ実行します。",
     "",
     "  G1  user-stories.md の受け入れ基準の行末の `（出所: チケット | Q2 | 補完）` を読み、AI が補ったものと、出所が無い・",
     "      指す質問の回答が questions.md に無いものを抜き出します。受け入れ基準の外の「（推測）」などの行も並べます",
@@ -45,8 +45,8 @@ register({
     }
     const phase = operands[1];
     if (phase === undefined) throw new HikyakuError("フェーズを指定してください", "G1 は plan、G4 は architect、G8 は build-NN です。");
-    if (gate === "G1" && phase !== "plan") {
-      throw new HikyakuError(`G1 は plan のフェーズでだけ実行します: ${phase}`);
+    if (gate === "G1" && phase !== "plan" && phase !== "through") {
+      throw new HikyakuError(`G1 は plan・through のフェーズでだけ実行します: ${phase}`);
     }
     if (gate === "G4" && phase !== "architect" && phase !== "through") {
       throw new HikyakuError(`G4 は architect・through のフェーズでだけ実行します: ${phase}`);
@@ -56,7 +56,9 @@ register({
     }
     const opened = open(args, phase, operands[2]);
     const full = flagBoolean(args, "full");
-    const directory = opened.ctx.unitDirectory;
+    const unit = opened.ctx.unitDirectory;
+    // 通し実行の作業単位はサイクルの直下なので、文書の置き場を補う
+    const directory = phase !== "through" ? unit : join(unit, gate === "G1" ? "planning" : "design");
 
     if (gate === "G1") {
       const brief = g1Brief(directory);

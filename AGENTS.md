@@ -20,7 +20,7 @@
 
 ### 引き継ぎを会話の外に出す
 
-4. **セッションごとに読む量を絞り、1つのセッションに収まらない大きさのときに分ける。** 収まるサイクルは通し実行（`skills/conductor/references/through.md`）で、1つのセッションが PLAN から CLOSE までを進め、コードを書く・読む仕事はサブエージェントに任せます。収まらなければ各フェーズを別のセッションで動かし、引き継ぎはファイルで行います。どちらの経路かはスクリプト（`scripts/lib/through.mts` の `throughFit`・`designFit`）が決めます。通し実行に手順・成果物・報告を足すときは、往復と読む量が増えることに見合うかを確かめてください（セッションを分けるたび、往復のたびに、全文脈の読み込みがかかります）。フェーズごとの経路では、全文を読むのは設計するフェーズで、実装するフェーズには必要な節へのポインタだけを渡します。大量に読む作業はサブエージェントに委任し、結論だけを返させます。ビルドの大きさは予測ピーク（メインセッションのコンテキストの予測）で判定し、分けるのは、収まらないとき・並行に進められるとき・移行の段階を別々にリリースしないと本番データを守れないときに限ります。
+4. **セッションごとに読む量を絞り、1つのセッションに収まらない大きさのときに分ける。** 収まるサイクルは通し実行（`skills/planner/references/through/`）で、1つのセッションが PLAN から CLOSE までを進め、コードを書く・読む仕事はサブエージェントに任せます。収まらなければ各フェーズを別のセッションで動かし、引き継ぎはファイルで行います。どちらの経路かはスクリプト（`scripts/lib/through.mts` の `throughFit`・`designFit`）が決めます。通し実行に手順・成果物・報告を足すときは、往復と読む量が増えることに見合うかを確かめてください（セッションを分けるたび、往復のたびに、全文脈の読み込みがかかります）。フェーズごとの経路では、全文を読むのは設計するフェーズで、実装するフェーズには必要な節へのポインタだけを渡します。大量に読む作業はサブエージェントに委任し、結論だけを返させます。ビルドの大きさは予測ピーク（メインセッションのコンテキストの予測）で判定し、分けるのは、収まらないとき・並行に進められるとき・移行の段階を別々にリリースしないと本番データを守れないときに限ります。
 5. **知見の置き場は、読み込まれ方で選ぶ。** 読まれる頻度が、使われる頻度を上回る場所に載せません。重要度（害が成果物に残るなら高、セッションのコストなら中、すぐ直せるなら低）で残すものを絞り、なくす（リファクタ） → 機械で防ぐ → パス指定の rule → スキル → `conventions` → `overview` / `decisions` / `constraints` の順に当てはめます。低はどこにも書かせません。書かれた基準を、機械の検査やリファクタへ移す経路も持たせてください。基準の正は `skills/close-cycle/references/persistence.md` です。
 
 ### ずれに気づけて、直せるようにする
@@ -65,7 +65,9 @@
 - 予測ピークの標準のガイド（`skills/build-manager/references/token-guide.md`）の本文を変えたら、先頭の `version` を上げて `hash` を本文に合わせてください。`tests/tokens.test.mts` が食い違いを検出し、CI（check-scripts）も同じテストを実行します
 - 書き込みを伴うコマンドには必ず `--dry-run` を用意してください。承認はスキル側が取ります
 - patch のブランチ名（`{prefix}{sep}patch{sep}{YYYYMM}{sep}{slug}`）と作業単位（`patches/{YYYYMM}/{slug}/`）の対応は `scripts/lib/branch.mts` と `scripts/lib/patch.mts` が正です。Stop フックに限らず、ユーザーが手で呼ぶコマンドも含めて、patch の記録を全件走査する処理を足さないでください。`{HIKYAKU_ROOT}/patches/` を読む処理は、現在のブランチの patch か、サイクルの中の patch に絞ります（サイクルに属さない patch の記録はマージのたびに増えます）
-- 通し実行（`through`）の手順書は `skills/conductor/references/through.md` の1つで、ステップごとの節（`## <id>`）を `step lint` が確かめます。PR 本文の「受け入れ基準ごとの確認」の表（1列目が基準の番号、満たせなければ `未達` と決定の ID）は、この手順書と `through.mts` の `acceptanceProblem` が組です。G4 の同意の条件は architect と同じ関数（`designConsent`）を使い、通し実行だけの条件を足しません
+- 通し実行（`through`）の手順書は `skills/planner/references/through/` にあり、段階（plan / design / build / close）ごとに1ファイルで、始め方と共通の進め方が `start.md` です。**1ファイル 8,000 バイト以内、`planner/SKILL.md` と合わせて 30,000 バイト以内**にしてください（`step lint` と `tests/through.test.mts` が確かめます）。ほかの SKILL.md・steps・references を読ませず、サブエージェントにも Hikyaku の手順書を渡しません。足す前に、スクリプトの出力や検査で済まないかを確かめてください
+- 通し実行がサイクルに残すのは `planning/user-stories.md`・`planning/questions.md`・`design/design-delta.md`・`design/contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけです。足すときは、コード・diff・PR から復元できず、読む人か手順が決まっていることを確かめてください（原則7）
+- PR 本文の「受け入れ基準ごとの確認」の表（1列目が基準の番号、満たせなければ `未達` と決定の ID）は、`through/close.md` と `through.mts` の `acceptanceProblem` が組です。通し実行の G4 の同意の条件は architect と同じ関数（`designConsent`）を使い、通し実行だけの条件を足しません
 - 子として動くスキル（architect / builder / build-manager / close-cycle / retrospective）にユーザーへ尋ねる箇所を足したら、`（ask: <id>）` のタグを付け、`scripts/lib/conductor.mts` の `ASKS` にも同じ ID を足してください。ID の改名・削除も両方で行います。`node scripts/hikyaku.mts conductor lint` が食い違いを検出し、CI（check-scripts）も同じコマンドを実行します。タグの付け忘れは検出できません
 - 知見の重要度と置き場の基準は `skills/close-cycle/references/persistence.md` が唯一の正です。builder・retrospective・close-cycle の手順と `agents/doc-triager.md` には写さず、このファイルを読ませてください。rule の書き方は同じディレクトリの `rule-writing.md` に分け、rule を書く手順だけに読ませます（persistence.md は振り返りでも毎フェーズ読まれるため、読む人が限られる節を足さないでください）。close-cycle での扱いは `skills/close-cycle/steps/G10.md` が正です。利用者向けの説明は `docs/configuration/persistence.md` に置きます
 - handoff.md と retrospective.md の「永続化すること」「役に立たなかった記述」は、`scripts/lib/promotions.mts` が見出しと行頭を読みます。見出し・宛先・理由の語を変えるときは、テンプレート（`skills/builder/references/templates.md`・`skills/retrospective/steps/write.md`）と `persistence.md` とスクリプトを同じ PR で直してください

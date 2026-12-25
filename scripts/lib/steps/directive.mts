@@ -22,6 +22,7 @@ import { CHECKPOINT_LABELS, type CheckpointKey } from "./checkpoints.mts";
 import { forecastFor, overrunsOf, type Forecast } from "../forecast.mts";
 import { ACCEPTANCE_LABELS, acceptedPeakOf, type PeakAcceptance } from "../peak-acceptance.mts";
 import { allowedResults, consentOf, type Evaluation, type SkillSteps, type StepContext, type StepDefinition } from "./engine.mts";
+import { inheritPlanning } from "../through.mts";
 import { instructionPath, ownerOf, SKILL_STEPS, stepsOf } from "./index.mts";
 
 export const CLI = `node "${join(pluginRoot(), "scripts", "hikyaku.mts")}"`;
@@ -70,7 +71,9 @@ export function open(args: ParsedArgs, phaseOperand: string | undefined, cycleOp
       cycle: scope.context,
       unit: phase,
       unitDirectory,
-      events: readProgress(unitDirectory),
+      events: skill.skill === "planner" && scope.context !== undefined
+        ? inheritPlanning(scope.context.directory, readProgress(unitDirectory))
+        : readProgress(unitDirectory),
     },
   };
 }
@@ -140,7 +143,7 @@ export interface Directive {
   title?: string;
   /** 読む指示ファイル */
   read?: string;
-  /** 指示ファイルのうち、このステップの節（手順書が1つのファイルのスキル） */
+  /** 指示ファイルのうち、このステップの節（段階ごとに手順書をまとめたスキル） */
   section?: string;
   args?: Record<string, unknown>;
   /** 結果ごとの報告コマンド */

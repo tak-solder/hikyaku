@@ -43,7 +43,7 @@ export interface CycleState {
   mergePending: string[];
   /** 作業ツリーに差し戻しの記録があれば、その内容。無ければ undefined */
   returned?: ReturnRecord | undefined;
-  /** 通し実行の途中。続きは conductor が拾う */
+  /** 通し実行の途中。続きは planner か conductor が拾う */
   through?: true;
 }
 
@@ -150,6 +150,7 @@ export function deriveState(
       resumeAt: firstMissing(planArtifacts),
       builds,
       mergePending,
+      ...(throughActive(cycleDirectory) ? { through: true as const } : {}),
     };
   }
 
@@ -232,7 +233,7 @@ export function suggestCommand(phase: DerivedPhase, cycle: string): string {
  * 差し戻し元を読めなければビルドを付けない（architect が記録を読んで確かめる）
  */
 export function suggestFor(state: CycleState, cycle: string): string {
-  if (state.through === true) return `/hikyaku:conductor ${cycle}`;
+  if (state.through === true) return `/hikyaku:planner ${cycle}`;
   if (state.returned === undefined) return suggestCommand(state.phase, cycle);
   const build = state.returned.buildId;
   return build === undefined

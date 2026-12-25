@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { addTables, cli, cliInput, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
-const DELTA = `${CYCLE}/through/design-delta.md`;
+const DELTA = `${CYCLE}/design/design-delta.md`;
 const STORIES = "# stories\n\n## ユーザーストーリー\n\n### US-1: 登録\n\n- [ ] US-1.1: 登録できる（出所: チケット）\n- [ ] US-1.2: 消せる（出所: チケット）\n";
 
 interface Directive { kind: string; skill: string; step?: string; section?: string; read?: string; args?: Record<string, unknown>; approvalReason?: string; message?: string }
@@ -38,6 +38,8 @@ function planned(t: Parameters<typeof workspace>[0], tables = ""): string {
   if (tables !== "") addTables(directory, tables);
   writeFileSync(join(directory, ".hikyaku.config"), `base_branch = "main"\n${readFileSync(join(directory, ".hikyaku.config"), "utf8")}`);
   write(directory, `${CYCLE}/planning/user-stories.md`, STORIES);
+  // 企画を planner で終えている（conductor から入る）
+  write(directory, `${CYCLE}/planning/progress.jsonl`, `${JSON.stringify({ at: "2026-01-01T00:00:00.000Z", skill: "planner", step: "G1", result: "approved" })}\n`);
   write(directory, "src/a.ts", "export const a = 1;\n");
   commit(directory);
   return directory;
@@ -83,7 +85,7 @@ test("through: 設計から PR までを通し、確認だけの回では止ま�
 test("through: 手順書の節と報告の案内がテキストで読める", (t) => {
   const directory = planned(t);
   start(directory);
-  assert.match(succeeds(directory, "step", "next", "through", "001"), /through\.md の「design」の節/);
+  assert.match(succeeds(directory, "step", "next", "through", "001"), /through\/design\.md の「design」の節/);
 });
 
 test("through: 運用する人の行動を変える設計は G4 の同意になり、差し戻せる", (t) => {
@@ -140,31 +142,64 @@ test("through: 未決の事項があれば G10 で尋ねる", (t) => {
   assert.match(JSON.stringify(gate.args?.["userItems"]), /期限は/);
 });
 
-test("through: 予測ピークが上限を超えたら fit で止まり、切り替えると企画の残りの手順に戻る", (t) => {
+test("through: 企画から始め、記録・決定・設計を分けずに残す", (t) => {
   const directory = planned(t);
-  git(directory, "switch", "-qc", "hikyaku/001-test/plan");
-  for (const [step, ...rest] of [["inputs", "done"], ["scope", "done"], ["user-stories", "done"], ["review", "done", "--findings", "0", "--adopted", "0"]] as string[][]) {
-    directive(directory, "report", "plan", step as string, "001", "--result", ...rest);
-  }
-  const route = directive(directory, "report", "plan", "G1", "001", "--result", "approved", "--input", "OK");
-  assert.equal(route.step, "route");
-  assert.equal(route.args?.["fit"], true);
-  assert.equal(directive(directory, "report", "plan", "route", "001", "--result", "done").kind, "done", "企画だけの PR は作らない");
+  rmSync(join(directory, CYCLE, "planning"), { recursive: true });
+  commit(directory);
+  assert.equal(start(directory).outcome.kind, "continue");
+  assert.equal(next(directory).step, "stories");
+  assert.equal(cli(directory, "step", "report", "through", "stories", "001", "--result", "done").status, 1);
+  write(directory, `${CYCLE}/planning/user-stories.md`, "# stories\n");
+  assert.match(cli(directory, "step", "report", "through", "stories", "001", "--result", "done").stderr, /受け入れ基準の行/);
+  write(directory, `${CYCLE}/planning/user-stories.md`, STORIES.replace("（出所: チケット）", "（出所: 補完）"));
+  const gate = report(directory, "stories", "done");
+  assert.equal(gate.step, "G1");
+  assert.match(succeeds(directory, "gate", "brief", "G1", "through", "001"), /US-1\.1/);
+  assert.match(succeeds(directory, "next", "001", "--no-fetch"), /通し実行の途中/);
+  assert.equal(report(directory, "G1", "approved", "--input", "OK").step, "design");
+  assert.equal(existsSync(join(directory, CYCLE, "planning/progress.jsonl")), false);
+  succeeds(directory, "ledger", "open", "through", "001", "--type", "question", "--who", "user", "--when", "gate:G10", "--summary", "x");
+  assert.match(readFileSync(join(directory, CYCLE, "decisions.jsonl"), "utf8"), /gate:G10@through/);
+});
 
-  const started = start(directory);
-  assert.equal(started.branch.status, "ok", "企画のブランチのまま進める");
-  assert.equal(git(directory, "branch", "--show-current"), "hikyaku/001-test/plan");
-  assert.match(succeeds(directory, "pr", "base", "through", "001", "--no-fetch"), /main/);
-
+test("through: 予測ピークが上限を超えたら fit で止まり、切り替えると企画の残りと architect へ続けられる", (t) => {
+  const directory = planned(t);
+  rmSync(join(directory, CYCLE, "planning"), { recursive: true });
+  commit(directory);
+  start(directory);
+  write(directory, `${CYCLE}/planning/user-stories.md`, STORIES);
+  report(directory, "stories", "done");
+  report(directory, "G1", "approved", "--input", "OK");
   write(directory, DELTA, "# 設計差分\n");
   const fit = report(directory, "design", "done", "--peak", "900k", "--harm", "中", "--paths", "src/a.ts");
   assert.equal(fit.step, "fit");
   assert.match(String(fit.args?.["overPeak"]), /900k/);
   assert.equal(cli(directory, "step", "report", "through", "fit", "001", "--result", "done").status, 1);
   assert.equal(report(directory, "fit", "skipped", "--reason", "大きい").kind, "stop");
-  assert.equal(next(directory, "plan").step, "retrospective");
-  assert.equal(next(directory, "architect").step, "survey", "through/ の設計の下書きは、記録の欠けにならない");
   assert.equal(start(directory).outcome.kind, "stop");
+  commit(directory);
+  const plan = JSON.parse(succeeds(directory, "start", "plan", "001", "--no-fetch", "--json")) as Start;
+  assert.equal(plan.branch.status, "created", "通し実行のブランチから、尋ねずに企画のブランチを切る");
+  assert.equal(next(directory, "plan").step, "retrospective", "合意した企画をやり直さない");
+  assert.equal(succeeds(directory, "pr", "base", "plan", "001", "--no-fetch").trim(), "main", "through のブランチに積まない");
+  assert.equal(next(directory, "architect").step, "survey", "設計の下書きは、記録の欠けにならない");
+});
+
+test("start through: 企画のブランチからは尋ねずに切り、企画の途中のサイクルは扱わない", (t) => {
+  const directory = planned(t);
+  git(directory, "switch", "-qc", "hikyaku/001-test/plan");
+  assert.equal(start(directory, "--dry-run").branch.status, "created");
+  write(directory, `${CYCLE}/planning/progress.jsonl`, `${JSON.stringify({ at: "2026-01-01T00:00:00.000Z", skill: "planner", step: "scope", result: "done" })}\n`);
+  assert.match(start(directory, "--dry-run").fit.reasons.join(), /企画をフェーズごと/);
+});
+
+test("手順書: 通し実行でメインが読む量が上限に収まり、既存の手順書を指さない", () => {
+  const root = new URL("../skills/", import.meta.url);
+  const read = (path: string) => readFileSync(new URL(path, root), "utf8");
+  const stages = ["start", "plan", "design", "build", "close"].map((name) => read(`planner/references/through/${name}.md`));
+  const total = [read("planner/SKILL.md"), ...stages].reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+  assert.ok(total <= 30_000, `${total} バイト`);
+  for (const text of stages) assert.doesNotMatch(text, /skills\/|steps\//);
 });
 
 test("through: 並行サイクルの設計と触れるパスが重なれば fit で尋ねる", (t) => {
@@ -208,12 +243,12 @@ test("diff facts through: サイクルの文書を除き、テストの削除を
   assert.doesNotMatch(body, /agreement/);
 });
 
-test("next: 通し実行の途中のサイクルは conductor から再開するよう案内する", (t) => {
+test("next: 通し実行の途中のサイクルは planner から再開するよう案内する", (t) => {
   const directory = planned(t);
   start(directory);
   write(directory, DELTA, "# 設計差分\n");
   design(directory);
-  assert.match(succeeds(directory, "next", "001", "--no-fetch"), /通し実行の途中[\s\S]*\/hikyaku:conductor 001-test/);
+  assert.match(succeeds(directory, "next", "001", "--no-fetch"), /通し実行の途中[\s\S]*\/hikyaku:planner 001-test/);
 });
 
 test("step hook stop: 通し実行は、サイクルを閉じたあとも PR を作るまで引き止める", (t) => {
@@ -223,7 +258,7 @@ test("step hook stop: 通し実行は、サイクルを閉じたあとも PR を
   design(directory);
   report(directory, "build", "done");
   report(directory, "candidates", "skipped", "--reason", "なし");
-  const log = join(directory, CYCLE, "through/progress.jsonl");
+  const log = join(directory, CYCLE, "progress.jsonl");
   writeFileSync(log, readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.stringify({ ...(JSON.parse(line) as object), session: "s1" })).join("\n") + "\n");
   succeeds(directory, "cycle", "close", "001");
   const result = cliInput(directory, JSON.stringify({ session_id: "s1", cwd: directory }), {}, "step", "hook", "stop");

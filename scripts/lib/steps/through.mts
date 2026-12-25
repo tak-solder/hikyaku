@@ -1,21 +1,23 @@
 /**
- * through（通し実行）のステップ。企画のあとの設計から PR までを、1つのセッションが進める。
+ * through（通し実行）のステップ。企画から PR までを、1つのセッションが進める。
  *
  * ステップは、次に判断が要る点（ユーザーへの問い・ゲート）までのまとまりで分ける。まとまりの中では報告しない
- * （報告のたびに全文脈を読み直すため）。手順書は manual の1ファイルで、ステップごとの節を持つ。
+ * （報告のたびに全文脈を読み直すため）。手順書は段階ごとに1ファイル（manual）で、
+ * その段階に入るときにだけ読む。
  *
  *   - 確認だけの回では止まらない。G4・G10 は同意が要る回だけ手順に入り、確認の中身は PR に並べる
- *   - design-delta.md は through/ に置く。design/ に置くと、フェーズごとの経路へ切り替えたときに、architect が
- *     記録の欠けとして止まる
+ *   - 記録（progress.jsonl・decisions.jsonl）はサイクルの直下に1つずつ置く。段階ごとに分けない
+ *   - 企画を planner で終えたサイクル（conductor から入る）では、設計から始める
  *   - 永続ドキュメントは pr のステップで、コードと同じ PR に書く。decisions・constraints に触れる差分は、
  *     G10 の同意が無ければ G10 が現れて pr を報告できない
  */
 
 import { closingUserItems, readLedger } from "../ledger.mts";
+import { join } from "node:path";
 import { declarationArgs } from "../premises.mts";
 import type { ProgressEvent } from "../progress.mts";
 import { docChanges } from "../promotions.mts";
-import { acceptanceProblem, designFit, THROUGH_DIRECTORY, type DesignFit } from "../through.mts";
+import { acceptanceProblem, designFit, plannedBefore, storiesProblem, type DesignFit } from "../through.mts";
 import { designConsent } from "./architect.mts";
 import { consentProblem } from "./consent.mts";
 import { currentEvents, type SkillSteps, type StepContext } from "./engine.mts";
@@ -40,7 +42,7 @@ export function designView(ctx: StepContext): StepContext {
   if (cached !== undefined) return cached;
   const design = own(ctx, "design").findLast((event) => event.result === "done");
   const events = design === undefined ? [] : ["options", "design-delta"].map((step) => ({ ...design, skill: "architect", step }));
-  const view = { ...ctx, events };
+  const view = { ...ctx, unitDirectory: join(ctx.unitDirectory, "design"), events };
   designViews.set(ctx.events, view);
   return view;
 }
@@ -100,24 +102,53 @@ function pendingConsent(ctx: StepContext): Pending {
 
 const merged = consentProblem("through");
 
+/** 段階ごとの手順書（skills/ からのパス） */
+function manualOf(stage: string, steps: string[]): Record<string, string> {
+  return Object.fromEntries(steps.map((step) => [step, `planner/references/through/${stage}.md`]));
+}
+
+const plansHere = (ctx: StepContext): boolean => ctx.cycle === undefined || !plannedBefore(ctx.cycle.directory);
+
 export const THROUGH_STEPS: SkillSteps = {
   skill: "through",
-  manual: "conductor/references/through.md",
-  unit: (phase) => (phase === "through" ? THROUGH_DIRECTORY : undefined),
+  manual: {
+    ...manualOf("plan", ["stories", "G1"]),
+    ...manualOf("design", ["design", "fit", "G4"]),
+    ...manualOf("build", ["build"]),
+    ...manualOf("close", ["candidates", "G10", "pr", "publish"]),
+  },
+  unit: (phase) => (phase === "through" ? "" : undefined),
   stop: (ctx) =>
     latest(ctx, "fit")?.result === "skipped"
       ? [
           `フェーズごとの経路に切り替えました（${latest(ctx, "fit")?.reason ?? "理由なし"}）。`,
-          "企画の PR をまだ作っていなければ（planner から続けて始めた場合）、step next plan で企画の残りの手順に戻って PR を作ってください。",
-          `そのあとは新しいセッションの /hikyaku:conductor か /hikyaku:architect で進めます。${THROUGH_DIRECTORY}/design-delta.md は設計の下書きとして読めます。`,
+          "企画の PR をまだ作っていなければ、コミットしてから start plan と step next plan で企画の残りの手順（PR まで）を行ってください。",
+          "そのあとは新しいセッションの /hikyaku:conductor か /hikyaku:architect で進めます。design/design-delta.md は設計の下書きとして読めます。",
         ].join("\n")
       : undefined,
   steps: [
     {
+      id: "stories",
+      kind: "run",
+      title: "企画（要件のすり合わせと user-stories.md）",
+      when: plansHere,
+      produces: ["planning/user-stories.md"],
+      accepts: (ctx) => (ctx.cycle === undefined ? undefined : storiesProblem(ctx.cycle)),
+    },
+    {
+      id: "G1",
+      kind: "gate",
+      title: "要件の合意",
+      when: plansHere,
+      consent: () => ({ timing: "now", reason: "要件の合意（意図を決める判断）" }),
+      reworks: "stories",
+      ask: "G1",
+    },
+    {
       id: "design",
       kind: "run",
       title: "設計（調査・ユーザーへの問い・design-delta.md）",
-      produces: ["design-delta.md"],
+      produces: ["design/design-delta.md"],
       peak: "required",
       declaresRisk: true,
     },

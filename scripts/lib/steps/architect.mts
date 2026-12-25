@@ -43,6 +43,7 @@ import { pluginRoot } from "../paths.mts";
 import { describeEscalationProblems } from "../escalation.mts";
 import { readReturn, RETURN_FILE } from "../phase.mts";
 import { buildDirName, loadTasklist } from "../tasklist.mts";
+import { throughAbandoned } from "../through.mts";
 import {
   currentEvents,
   currentRound,
@@ -425,6 +426,8 @@ export const ARCHITECT_STEPS: SkillSteps = {
   skill: "architect",
   unit: (phase) => (phase === "architect" ? "design" : undefined),
   rounds: ROUNDS,
+  // 通し実行から切り替えたサイクルでは、design-delta.md が下書きとして先にある
+  inherits: (ctx) => ctx.cycle !== undefined && throughAbandoned(ctx.cycle.directory),
   // 差し戻し中なのに再設計の回を始めていなければ、前回の記録のまま進めない
   stop: (ctx) => {
     if (ctx.cycle === undefined) return undefined;

@@ -9,7 +9,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { flagString, type ParsedArgs } from "./args.mts";
-import { isCyclelessPhase, isPatchPhase, isPhase, parseBranch, type ParsedBranch, type Phase } from "./branch.mts";
+import { branchName, isCyclelessPhase, isPatchPhase, isPhase, parseBranch, type ParsedBranch, type Phase } from "./branch.mts";
 import { loadConfig, type ResolvedConfig } from "./config.mts";
 import { cycleDirName } from "./cycles.mts";
 import { patchCycleOf, patchUnitDirectory } from "./patch.mts";
@@ -26,7 +26,6 @@ import {
   type KnownBranch,
 } from "./git.mts";
 import { normalizeBuildId } from "./tasklist.mts";
-import { expectedBranch } from "./through.mts";
 import { buildsAtRef, resolveViews, type TasklistViews } from "./views.mts";
 import { openCycle, type CycleContext } from "./workspace.mts";
 
@@ -135,7 +134,8 @@ function patchScope(args: ParsedArgs, phase: Phase, operand: string | undefined)
  * 取り込み済みとみなす。未マージの plan のブランチから切ったときのように、取り込む前の
  * フェーズのブランチと先端が同じなら、conductor ブランチを選ぶ。
  * conductor ブランチ自身の PR は常にデフォルトブランチへ向ける（統合の終点なので）。通し実行（through）も同じで、
- * PR が1本なので何にも積まない。
+ * PR が1本なので何にも積まない。通し実行から切り替えたサイクルでも、PR を作らない through のブランチは
+ * スタック元にしない。
  */
 export async function stackParent(
   config: ResolvedConfig,
@@ -151,7 +151,7 @@ export async function stackParent(
   const candidates = branches.filter((branch) => {
     if (branch.name === base) return false;
     const parsed = parseBranch(config.branch, branch.name);
-    if (parsed === undefined || parsed.cycle !== context.name || parsed.phase === phase) {
+    if (parsed === undefined || parsed.cycle !== context.name || parsed.phase === phase || parsed.phase === "through") {
       return false;
     }
     // マージ済みのビルドは、祖先関係に関わらずスタック元にならない
@@ -402,7 +402,7 @@ export async function verifyBranch(
   cycle: string | undefined,
   context: CycleContext | undefined,
 ): Promise<BranchCheck> {
-  const expected = expectedBranch(config, phase, cycle, context);
+  const expected = branchName(config.branch, phase, cycle);
   const actual = currentBranch(config.repoRoot);
   const parsed = actual === undefined ? undefined : parseBranch(config.branch, actual);
   const ok = actual === expected;

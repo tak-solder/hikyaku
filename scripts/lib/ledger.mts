@@ -473,7 +473,7 @@ export function parseWhen(raw: string, ctx: RefContext): When {
     if (target !== undefined) {
       unit = requireUnit(target, ctx);
     } else {
-      const fixed = FIXED_UNITS.find((phase) => owners.some((owner) => owner.internal !== true && owner.unit?.(phase) !== undefined));
+      const fixed = ctx.opening === "through" && owners.some((owner) => handles(owner, "through")) ? "through" : FIXED_UNITS.find((phase) => owners.some((owner) => owner.internal !== true && owner.unit?.(phase) !== undefined));
       unit = fixed ?? ctx.opening;
     }
     if (!owners.some((owner) => handles(owner, unit))) {
@@ -528,15 +528,14 @@ export function unitDirectories(cycleDirectory: string): string[] {
         .map((entry) => entry.name)
         .sort((a, b) => Number(a.slice(6)) - Number(b.slice(6)))
     : [];
-  return ["", "planning", "design", "through", ...builds, ...listPatchUnits(cycleDirectory)];
+  return ["", "planning", "design", ...builds, ...listPatchUnits(cycleDirectory)];
 }
 
-/** ディレクトリ（相対パス）が表す作業単位。サイクル直下は close と create の両方 */
+/** ディレクトリ（相対パス）が表す作業単位。サイクル直下は close・create・through（通し実行） */
 export function unitsOfDirectory(relative: string): string[] {
-  if (relative === "") return ["close", "create"];
+  if (relative === "") return ["close", "create", "through"];
   if (relative === "planning") return ["plan"];
   if (relative === "design") return ["architect"];
-  if (relative === "through") return ["through"];
   if (/^build-\d+$/.test(relative)) return [relative];
   const patch = patchPhaseOf(relative);
   return patch === undefined ? [] : [patch];

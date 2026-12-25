@@ -71,6 +71,9 @@ import { stopReason, type StopInput } from "../lib/steps/hook.mts";
 import { directiveOf, findUnits } from "../lib/steps/locate.mts";
 import { instructionPath, SKILL_STEPS, stepsOf } from "../lib/steps/index.mts";
 
+/** 通し実行の、1段階の手順書の上限（バイト）。メインの文脈に最後まで残り、往復のたびに読み直されるため */
+const MANUAL_LIMIT = 8_000;
+
 function emitDirective(directive: Directive, extra: Record<string, unknown> = {}, prefix = ""): void {
   emit({ ...extra, directive }, () => `${prefix}${renderDirective(directive)}`);
 }
@@ -714,7 +717,8 @@ register({
     "プラグイン本体の開発用です。CI（check-scripts）が実行します。",
     "",
     "scripts/lib/steps/ の各ステップに skills/<skill>/steps/<id>.md があるか、",
-    "定義に無い指示ファイルが残っていないかを検査します。手順書が1つのファイルのスキル（through）では、ステップごとの節を見ます。",
+    "定義に無い指示ファイルが残っていないかを検査します。段階ごとに手順書をまとめたスキル（through）では、",
+    "ステップごとの節と、1ファイルの大きさの上限を見ます。",
     `区切りの定義（${Object.keys(CHECKPOINT_STEPS).join(" / ")}）が実在するステップを指しているかも見ます。`,
     "gate が承認の種類（consent。確認なら false）を持つか、gate でないステップが consent / enabled を",
     "持っていないかも検査します。",
@@ -728,9 +732,14 @@ register({
       for (const id of new Set(duplicated)) problems.push(`${skill.skill}: ステップ ${id} が重複しています`);
       problems.push(...lintApproval(skill));
       if (skill.manual !== undefined) {
-        const path = join(pluginRoot(), "skills", skill.manual);
-        const headings = existsSync(path) ? readFileSync(path, "utf8").split("\n").filter((line) => line.startsWith("## ")).map((line) => line.slice(3).trim()) : [];
-        for (const id of ids) if (!headings.includes(id)) problems.push(`skills/${skill.manual} に ${id} の節（## ${id}）がありません`);
+        for (const id of ids) {
+          const file = skill.manual[id];
+          const path = join(pluginRoot(), "skills", file ?? "");
+          const text = file !== undefined && existsSync(path) ? readFileSync(path, "utf8") : "";
+          if (!text.split("\n").some((line) => line.trim() === `## ${id}`)) problems.push(`skills/${file ?? "?"} に ${id} の節（## ${id}）がありません`);
+          const size = Buffer.byteLength(text, "utf8");
+          if (size > MANUAL_LIMIT) problems.push(`skills/${file ?? "?"} が ${size} バイトです（1段階の手順書の上限は ${MANUAL_LIMIT}）`);
+        }
         continue;
       }
       for (const id of ids) {

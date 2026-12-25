@@ -11,22 +11,7 @@
 import { publicationStep } from "./publication.mts";
 import { consentProblem } from "./consent.mts";
 import { declarationArgs } from "../premises.mts";
-import { routedThrough, throughAbandoned, throughFit } from "../through.mts";
-import { currentEvents, type SkillSteps, type StepContext } from "./engine.mts";
-
-/**
- * 通し実行へ進むと決めたか。企画の PR は作らず、設計から PR までを through の手順が続ける。
- * 設計のあとでフェーズごとの経路に切り替えたら false に戻り、企画の残りの手順（振り返り・PR）が現れる
- */
-function goesThrough(ctx: StepContext): boolean {
-  return ctx.cycle !== undefined && routedThrough(ctx.cycle.directory) && !throughAbandoned(ctx.cycle.directory);
-}
-
-/** 経路を決めるステップの無い版で、G1 の先へ進んだ記録か（終えた企画に、決めていない経路を尋ねない） */
-function passedWithoutRoute(ctx: StepContext): boolean {
-  const steps = currentEvents({ skill: "planner" }, ctx.events).filter((event) => event.skill === "planner").map((event) => event.step);
-  return !steps.includes("route") && ["retrospective", "pr"].some((step) => steps.includes(step));
-}
+import type { SkillSteps } from "./engine.mts";
 
 export const PLANNER_STEPS: SkillSteps = {
   skill: "planner",
@@ -59,39 +44,23 @@ export const PLANNER_STEPS: SkillSteps = {
       args: (ctx) => ({ deferredConsent: ctx.config.consent.deferred === true }),
     },
     {
-      id: "route",
-      kind: "run",
-      title: "通し実行で続けるかの判定",
-      when: (ctx) => !passedWithoutRoute(ctx),
-      skippable: true,
-      accepts: (ctx) => {
-        const fit = ctx.cycle === undefined ? undefined : throughFit(ctx.config, ctx.cycle);
-        return fit === undefined || fit.fit ? undefined : `通し実行にできません（${fit.reasons.join(" / ")}）。skipped で報告してください`;
-      },
-      args: (ctx) => {
-        if (ctx.positionOnly === true || ctx.cycle === undefined) return {};
-        return { ...throughFit(ctx.config, ctx.cycle) };
-      },
-    },
-    {
       id: "retrospective",
       kind: "call",
       title: "振り返り",
       call: "retrospective",
-      when: (ctx) => ctx.config.reviews.retrospective !== "skip" && !goesThrough(ctx),
+      when: (ctx) => ctx.config.reviews.retrospective !== "skip",
       reason: () => "企画フェーズの最後の振り返り",
     },
     // merge@plan の who=user の事項が決定なしで PR になるのを防ぐ（同意ゲートは置かない）
     {
       id: "pr",
       kind: "run",
-      when: (ctx) => !goesThrough(ctx),
       title: "サイクルの issue と完了の記録（PR は publish で作る）",
       recordsPr: "optional",
       prHint: "通常は添えない。PR はこのあとの publish で作る",
       accepts: consentProblem("planner"),
       args: declarationArgs,
     },
-    publicationStep("planner", (ctx) => !goesThrough(ctx)),
+    publicationStep("planner"),
   ],
 };

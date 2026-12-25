@@ -79,10 +79,6 @@ cycles/{NNN}-{slug}/
 │   ├── contracts.md          # 外との契約を変える場合のみ（API・DB スキーマ・イベント・保存形式など）
 │   ├── progress.jsonl        # 手順の進捗（architect と build-manager の記録）
 │   └── retrospective.md
-├── through/                  # 通し実行のサイクルだけ。design/・tasklist.md・build-{NN}/ の代わりに使う
-│   ├── design-delta.md
-│   ├── contracts.md          # 外との契約を変える場合のみ
-│   └── progress.jsonl        # 設計から PR までの手順の進捗
 ├── tasklist.md
 ├── return.md                 # architect への差し戻し中のみ（差し戻し元のビルドのブランチだけにある）
 ├── spike.md                  # スパイクのサイクルの印（cycle new --spike が書く。消さない）
@@ -101,13 +97,15 @@ cycles/{NNN}-{slug}/
     └── retrospective.md
 ```
 
+これは、フェーズごとに進めるサイクルの構成です。[通し実行](../workflow/through.md#成果物) のサイクルに残るのは、`planning/` の `user-stories.md` と `questions.md`、`design/` の `design-delta.md`（外との契約を変えるなら `contracts.md` も）、サイクルのディレクトリ直下の `progress.jsonl` と `decisions.jsonl` だけです。
+
 ディレクトリ名は `{NNN}-{slug}` です。slug は英数字とハイフンに正規化されます（ブランチ名の解析を壊さないため）。`closed` になったサイクルのディレクトリも残します。PR 履歴から辿れることに価値があるためです。
 
 `handoff.md` と `retrospective.md` は、close-cycle が永続化の候補を集める元になります。どちらもコミット対象です。サイクルに属す patch の `handoff.md` も同じく候補の元になります。
 
 `patches/{YYYYMM}/{slug}/` は [patch](../workflow/patch.md) の作業単位です。サイクルに属さない patch は HIKYAKU_ROOT の下に、進行中のサイクルに属す patch はそのサイクルのディレクトリの下に置きます。依頼・合意・検証結果は PR の本文にあり、ここに残るのは手順の記録と、サイクルに属す patch の `handoff.md` だけです。
 
-`progress.jsonl` は、フェーズの手順がどこまで進んだかの記録です。置き場所はフェーズで決まり、PLAN は `planning/`、ARCHITECT は `design/`、通し実行は `through/`、BUILD は `build-{NN}/`、CLOSE と create-cycle はサイクルのディレクトリ直下、init は HIKYAKU_ROOT 直下、token-guide は `token-guide/` です。CLOSE がサイクルの直下なのは、成果物がサイクルの外にあり、フェーズ専用のディレクトリを持たないためです。build-manager と振り返り（retrospective）の記録は、呼び出し元のフェーズと同じファイルに入ります。`hikyaku step report` が1手ごとに1行を追記し、成果物と一緒にコミットされます。例外は PR を作ったあとの公開（publish）で、記録は同じディレクトリの `progress.local.jsonl` に書き、コミットしません（`.git/info/exclude` に入れます）。別のマシンでは公開のステップが未実施として返りますが、どの操作も何度実行しても同じ結果になるので、やり直すだけです。現在地そのものは保存されず、`hikyaku step next` がこの記録と成果物から毎回導き直します。別のセッションや別のマシンから再開しても、同じ続きが返るのはこのためです。手で編集すると読めなくなるので、記録を直すときも `step report` を使います。
+`progress.jsonl` は、フェーズの手順がどこまで進んだかの記録です。置き場所はフェーズで決まり、PLAN は `planning/`、ARCHITECT は `design/`、BUILD は `build-{NN}/`、通し実行と CLOSE と create-cycle はサイクルのディレクトリ直下、init は HIKYAKU_ROOT 直下、token-guide は `token-guide/` です。CLOSE がサイクルの直下なのは、成果物がサイクルの外にあり、フェーズ専用のディレクトリを持たないためです。build-manager と振り返り（retrospective）の記録は、呼び出し元のフェーズと同じファイルに入ります。`hikyaku step report` が1手ごとに1行を追記し、成果物と一緒にコミットされます。例外は PR を作ったあとの公開（publish）で、記録は同じディレクトリの `progress.local.jsonl` に書き、コミットしません（`.git/info/exclude` に入れます）。別のマシンでは公開のステップが未実施として返りますが、どの操作も何度実行しても同じ結果になるので、やり直すだけです。現在地そのものは保存されず、`hikyaku step next` がこの記録と成果物から毎回導き直します。別のセッションや別のマシンから再開しても、同じ続きが返るのはこのためです。手で編集すると読めなくなるので、記録を直すときも `step report` を使います。
 
 `decisions.jsonl` は、決めずに先へ進めたことや暫定で決めたことを、いつ・誰が決めるかとともに残す記録です。どの作業単位（`planning/`・`design/`・`build-{NN}/`・サイクルのディレクトリ直下・`patches/{YYYYMM}/{slug}/`）にも置かれ、書くのは `hikyaku ledger open` と `ledger decide` だけです。事項は記録した作業単位のファイルに、決定は決めた作業単位のファイルに追記します。前のフェーズの事項に並行するビルドがそれぞれ決定を足しても、同じファイルへの追記にならないので、マージで衝突しません。事項と決定は ID で結ばれ、決まったか・期限が来たかはサイクルの全ファイルと `progress.jsonl` から毎回導きます。状態を表す欄はありません。`progress.jsonl` と同じく、手で編集すると読めなくなります。
 

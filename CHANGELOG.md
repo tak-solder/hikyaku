@@ -12,8 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- **通し実行**: 1つのセッションに収まるサイクルは、`/hikyaku:planner` が G1 のあと同じセッションで設計・ビルド・レビュー・CLOSE まで進め、PR を1本だけ作る。企画を終えたサイクルは `/hikyaku:conductor` から同じ経路に入る。止まるのは、ユーザーへの問いと同意が要る回（G4・G10）だけ。`tasklist.md`・`issue.md`・`plan.md`・`test-spec.md`・`handoff.md`・`retrospective.md` は作らない（[docs](docs/workflow/through.md)）
-- **`start through`・フェーズ `through`**: 通し実行にできるかをスクリプトが判定し、できなければ理由を返す。`step`・`gate brief G4`・`diff facts`・`pr body`・`pr create`・`ledger` なども `through` を受け付ける。`[pr] reviewers_skip` にも書ける
+- **通し実行**: 1つのセッションに収まるサイクルは、`/hikyaku:planner` が企画から設計・ビルド・レビュー・CLOSE までを同じセッションで進め、PR を1本だけ作る。フェーズごとの経路で企画を終えたサイクルは `/hikyaku:conductor` から入る。止まるのは、ユーザーへの問いと同意が要る回（G1・G4・G10）だけ。サイクルに残すのは `user-stories.md`・`questions.md`・`design-delta.md`・`contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけ（[docs](docs/workflow/through.md)）
+- **`start through`・フェーズ `through`**: 通し実行にできるかをスクリプトが判定し、できなければ理由を返す。`step`・`gate brief G1` / `G4`・`diff facts`・`pr body`・`pr create`・`ledger` なども `through` を受け付ける。`[pr] reviewers_skip` にも書ける
 - **`build-worker`・`change-reviewer` エージェント**: 通し実行で、ビルド1つの実装と、差分のレビュー（合意・正しさ・セキュリティを1回で）を受け持つ
 - **`implementer` エージェント**: builder が `plan.md` の「実装の単位」（モジュールとそのテスト）ごとに実装を任せる。メインのセッションは計画・統合・検証を受け持つ
 - **`tasklist add --from <JSON>`**: 複数のビルドを1回で追加する。新しいビルド同士の依存や、既存のビルドの更新（`id` を書いた件）を含む一覧とグラフを、書き込む前に `--dry-run` で確かめられる
@@ -31,7 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
-- **planner**: G1 のあとに、通し実行で続けるかを決めるステップ（`route`）が入る。通し実行なら企画の振り返りと PR は行わない
+- **planner**: 先に通し実行にできるかを判定する。企画だけを行う手順は変えず、`references/phased.md` に移した
 - **conductor**: 先に通し実行にできるかを判定する。子セッションで進める手順は変えず、`references/sessions.md` に移した
 - **navigator**: 設計がまだのサイクルには conductor を勧める
 - **ビルドの分け方**: 分けるのは、予測ピークが見積もりの上限を超えるとき、並行に進められるとき、移行の段階を別々にリリースしないと本番データを守れないときに限る。直列に依存するだけのビルドは1つにまとめる
@@ -62,7 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
-- **小さなサイクルは、既定で通し実行になります。** これまでどおりフェーズごとに進めたいときは、企画の途中でそう伝えるか、企画のあと `/hikyaku:architect` を起動してください。確認のゲート（標準のプロファイルの G3・G4・G8 など）では止まらなくなり、確かめることは PR に並びます。すべての確認で止まりたいサイクルは `thorough` を選んでください
+- **小さなサイクルは、既定で通し実行になります。** これまでどおりフェーズごとに進めたいときは、`/hikyaku:planner` を始めるときにそう伝えてください。確認のゲート（標準のプロファイルの G3・G4・G8 など）では止まらなくなり、確かめることは PR に並びます。すべての確認で止まりたいサイクルは `thorough` を選んでください
 - **進行中のサイクル**: 設計をもう始めているサイクルは、これまでの経路のまま進みます
 - **進行中の企画**: 出所の無い受け入れ基準は、G1 で「出所を確かめられない」と並びます。行末に出所を足せば消えます。止まることはありません
 - **設定ファイルに同じテーブルが2回あると、エラーで止まります。** `hikyaku config validate` が行を示すので、1つにまとめてください

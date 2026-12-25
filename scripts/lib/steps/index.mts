@@ -50,6 +50,6 @@ export function ownerOf(phase: Phase): { skill: SkillSteps; directory: string } 
 
 /** ステップの指示ファイル */
 export function instructionPath(skill: string, step: string): string {
-  const manual = stepsOf(skill)?.manual;
+  const manual = stepsOf(skill)?.manual?.[step];
   return manual === undefined ? join(pluginRoot(), "skills", skill, "steps", `${step}.md`) : join(pluginRoot(), "skills", manual);
 }

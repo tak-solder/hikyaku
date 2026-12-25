@@ -12,10 +12,10 @@ import { register } from "../lib/registry.mts";
 import { dueRevisits, revisitLine, type Revisit } from "../lib/revisits.mts";
 import { requirePhase, verifyBranch, type BranchCheck } from "../lib/stack.mts";
 import { buildDirName, isComplete, normalizeBuildId, readyBuilds, type BuildRecord } from "../lib/tasklist.mts";
-import { throughFit, type ThroughFit } from "../lib/through.mts";
+import { throughAbandoned, throughFit, type ThroughFit } from "../lib/through.mts";
 import { resolveViews } from "../lib/views.mts";
 import { pendingCycleDependencies, type CycleDependencyState } from "../lib/cycle-deps.mts";
-import { describeSource, openCycle } from "../lib/workspace.mts";
+import { describeSource, openCycle, type CycleContext } from "../lib/workspace.mts";
 
 /** ブランチの扱い。ask はユーザーに尋ねる（切る元ではない作業ブランチに居る）。skipped は止まるので作らなかった */
 type BranchStatus = "ok" | "created" | "kept" | "ask" | "skipped";
@@ -61,8 +61,8 @@ register({
     "plan では、期日の過ぎた・近い再評価条件（hikyaku revisits と同じ）も示します。",
     "",
     "build-NN では、tasklist.md のタイトルをセッション名に入れます（--build-title で上書き）。",
-    "through は通し実行（設計から PR までを1つのセッションで進める）です。できるかをここで判定し、できなければ理由を",
-    "添えて stop を返します。planner から続けて始めたときは、企画のブランチのまま進めます。",
+    "through は通し実行（企画から PR までを1つのセッションで進める）です。できるかをここで判定し、できなければ理由を",
+    "添えて stop を返します。企画のブランチに居れば、そこから through のブランチを切ります。",
     "",
     "どのビルドを選ぶかは決めません。省略されたら、先に next で着手可能なビルドを選んでください。",
     "",
@@ -96,7 +96,7 @@ register({
     }
 
     const check = await verifyBranch(config, phase, cycle, context);
-    let branch = settleBranch(check, flagBoolean(args, "keep-branch"));
+    let branch = settleBranch(check, flagBoolean(args, "keep-branch"), continuesFrom(check, phase, context));
 
     const describe = () => ({
       phase,
@@ -148,7 +148,7 @@ register({
     // 期日の過ぎた・近い再評価条件（企画の始めに、このサイクルで扱うかをユーザーに決めてもらう）。読めなくても企画は止めない
     let revisits: Revisit[] = [];
     let revisitProblem: string | undefined;
-    if (phase === "plan" && outcome.kind === "continue") {
+    if ((phase === "plan" || (phase === "through" && state.phase === "planning")) && outcome.kind === "continue") {
       try {
         revisits = dueRevisits(config);
       } catch (error) {
@@ -164,7 +164,7 @@ register({
         sessionTitle: sessionTitle ?? null,
         ...(unsafeSplit === undefined ? {} : { unsafeSplit }),
         ...(fit === undefined ? {} : { fit }),
-        ...(phase === "plan" ? { revisits, revisitProblem: revisitProblem ?? null } : {}),
+        ...(phase === "plan" || phase === "through" ? { revisits, revisitProblem: revisitProblem ?? null } : {}),
         outcome,
         next: outcome.kind === "continue" ? `step next ${phase} ${cycle}` : null,
       },
@@ -185,9 +185,19 @@ register({
   },
 });
 
-function settleBranch(check: BranchCheck, keep: boolean): BranchStatus {
+/**
+ * 同じサイクルの、経路をまたぐ続きか。企画のブランチから通し実行へ、切り替えた通し実行のブランチから企画・設計へ続けるときは、
+ * 紛れ込みではないと分かるので、尋ねずにそのブランチから切る
+ */
+function continuesFrom(check: BranchCheck, phase: Phase, context: CycleContext): boolean {
+  if (check.parsed?.cycle !== context.name) return false;
+  if (phase === "through") return check.parsed.phase === "plan" || check.parsed.phase === "create";
+  return (phase === "plan" || phase === "architect") && check.parsed.phase === "through" && throughAbandoned(context.directory);
+}
+
+function settleBranch(check: BranchCheck, keep: boolean, continues: boolean): BranchStatus {
   if (check.ok) return "ok";
-  if (check.onBaseBranch === true) return "created";
+  if (check.onBaseBranch === true || continues) return "created";
   return keep ? "kept" : "ask";
 }
 

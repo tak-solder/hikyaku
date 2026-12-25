@@ -65,7 +65,8 @@ register({
     }
     // build-001 と build-01 は同じビルド。ディレクトリ名はほかのコマンドと同じく正規化して引く
     const unit = phase === "through" ? phase : buildDirName(normalizeBuildId(phase));
-    const buildDirectory = join(scope.context.directory, unit);
+    // 通し実行の記録はサイクルの直下にある
+  const buildDirectory = phase === "through" ? scope.context.directory : join(scope.context.directory, unit);
     const facts = await collectDiffFacts({
       config: scope.config,
       phase: unit,

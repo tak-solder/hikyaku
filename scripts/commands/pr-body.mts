@@ -124,7 +124,8 @@ async function factsSection(args: Parameters<typeof scopeFor>[0], phase: string,
     notices.push(`PR のマージ先を決められないので、差分を調べていません: ${error.message}`);
   }
   const unit = phase === "through" ? phase : buildDirName(normalizeBuildId(phase));
-  const buildDirectory = join(scope.context.directory, unit);
+  // 通し実行の記録はサイクルの直下にある
+  const buildDirectory = phase === "through" ? scope.context.directory : join(scope.context.directory, unit);
   const facts = await collectDiffFacts({
     config: scope.config,
     phase: unit,

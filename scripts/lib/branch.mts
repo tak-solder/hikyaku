@@ -34,7 +34,7 @@ export const CYCLELESS_PHASES = ["init", "token-guide"] as const;
  * conductor はフェーズではなく、/hikyaku:conductor がサイクルの作業を集める統合ブランチ。
  * 各フェーズのブランチはここから切り、PR もここへ向ける。ブランチ名の解析と
  * スタック元の導出に参加させるため、フェーズと同じ閉じた集合に入れる。
- * through は通し実行（設計から CLOSE までを1つのセッションと1本の PR で行う経路）の作業単位
+ * through は通し実行（企画から CLOSE までを1つのセッションと1本の PR で行う経路）の作業単位
  */
 export const FIXED_PHASES = ["init", "token-guide", "create", "plan", "architect", "close", "through", "conductor"] as const;
 

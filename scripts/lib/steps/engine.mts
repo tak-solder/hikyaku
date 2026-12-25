@@ -201,10 +201,12 @@ export interface SkillSteps {
    */
   stop?: (ctx: StepContext) => string | undefined;
   /**
-   * 手順書が1つのファイルなら、そのパス（skills/ から）。ステップごとの節（`## <id>`）を持つ。
+   * 段階ごとにまとめた手順書（ステップの id → skills/ からのパス）。1つのファイルに、ステップごとの節（`## <id>`）を持つ。
    * 省略したスキルは skills/<skill>/steps/<id>.md を読む
    */
-  manual?: string;
+  manual?: Record<string, string>;
+  /** 記録より先に成果物があってもよいか（通し実行から引き継いだ設計の下書きなど）。記録の欠けとして止めない */
+  inherits?: (ctx: StepContext) => boolean;
   /** step restart --round で指定できる回の種類。定義は currentRound で読む */
   rounds?: string[];
   steps: StepDefinition[];
@@ -426,7 +428,7 @@ export function evaluate(skill: SkillSteps, ctx: StepContext): Evaluation {
   // 後ろのステップに成果物があっても、一度でも記録があれば「やり直しで前に戻った」のであって
   // 記録の欠けではない（G4 の差し戻しで questions から報告し直したときなど）
   const recorded = new Set(ctx.events.filter((event) => event.skill === skill.skill).map((event) => event.step));
-  const orphans = steps
+  const orphans = skill.inherits?.(ctx) === true ? [] : steps
     .slice(currentIndex + 1)
     .filter((step) => step.status !== "off" && step.definition.interrupt === undefined && !recorded.has(step.definition.id) && hasAnyArtifact(step.definition, ctx));
 

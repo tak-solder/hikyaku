@@ -114,7 +114,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step where {cycle} --json
 |---|---|
 | `plan` | `/hikyaku:planner {cycle}` |
 | `architect` | `/hikyaku:architect {cycle}` |
-| `through` | `/hikyaku:conductor {cycle}`（通し実行の再開） |
+| `through` | `/hikyaku:planner {cycle}`（通し実行の再開） |
 | `build-NN` | `/hikyaku:builder {cycle} {NN}` |
 | `close` | `/hikyaku:close-cycle {cycle}` |
 | `create` | `/hikyaku:create-cycle {cycle}`（作成済みのサイクルの手順の再開。PLAN へ進むかの確認か、単独で終える PR） |
