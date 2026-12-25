@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **Workflow `hikyaku:build`**: 通し実行のビルド（実装 → 検証 → レビュー → 直し → 必要なら2回目のレビュー）を、Claude Code の Dynamic Workflow で進める。複数のビルドも、依存と触るファイルの重なりから段を決めて進める。Workflow を使えない環境では、同じ順序を Agent ツールで進める。入力は `hikyaku through input` が作る
 - **`diff facts through --since` / `--format security`**: ビルドの段ごとの差分と、セキュリティ専任のレビューが要るかの判定を出す
 - **`start through`・フェーズ `through`**: 通し実行にできるかをスクリプトが判定し、できなければ理由を返す。`step`・`gate brief G1` / `G4`・`diff facts`・`pr body`・`pr create`・`ledger` なども `through` を受け付ける。`[pr] reviewers_skip` にも書ける
-- **`build-worker`・`change-reviewer`・`security-reviewer` エージェント**: 通し実行で、ビルド1つの実装と、差分のレビュー（合意・正しさ・テストの効き目・セキュリティを1回で）を受け持つ。セキュリティに関わる差分では、専任のレビューを並行に1回起動する。当たるかは `diff facts through` が設計の宣言と差分から判定する。`effort` は定義で指定する（build-worker は medium、レビュアーは high）
+- **`build-worker`・`build-checker`・`change-reviewer`・`security-reviewer` エージェント**: 通し実行で、ビルド1つの実装と、差分のレビュー（合意・正しさ・テストの効き目・セキュリティを1回で）を受け持つ。セキュリティに関わる差分では、専任のレビューを並行に1回起動する。当たるかは `diff facts through` が設計の宣言と差分から判定する。`effort` は定義で指定する（build-worker は medium、build-checker は low、レビュアーは high）
 - **`implementer` エージェント**: builder が `plan.md` の「実装の単位」（モジュールとそのテスト）ごとに実装を任せる。メインのセッションは計画・統合・検証を受け持つ
 - **`tasklist add --from <JSON>`**: 複数のビルドを1回で追加する。新しいビルド同士の依存や、既存のビルドの更新（`id` を書いた件）を含む一覧とグラフを、書き込む前に `--dry-run` で確かめられる
 - **直列だけの鎖**: `tasklist add` / `update` が、分けても並行して進められるビルドが増えない並びを示す（JSON の `serialChains`）

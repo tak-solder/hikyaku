@@ -43,11 +43,12 @@ Hikyaku の手順そのものに穴があると思える場合も、このリポ
 | `doc-reviewer` | planner / architect / build-manager / builder | 中間成果物の整合性・網羅性・曖昧さを証拠ベースで報告する |
 | `implementer` | builder | plan.md の「実装の単位」1つ分のコードとテストを書き、変えたファイルと計画との違いだけを返す |
 | `build-worker` | Workflow（通し実行） | ビルド1つ分のコードとテストを書き、変えたファイル・違えた点・確かめていない点だけを返す |
+| `build-checker` | Workflow（通し実行） | コミット・全体のテスト・差分の判定のコマンドを実行し、結果だけを返す。CLAUDE.md は読み込まない |
 | `change-reviewer` | Workflow（通し実行） | 作った本人ではない立場から、合意との突き合わせ・正しさ・テストの効き目・セキュリティを1回で見る |
 | `security-reviewer` | Workflow（通し実行） | セキュリティに関わる差分だけ、`change-reviewer` と並行に1回、セキュリティに絞って見る |
 | `doc-triager` | init（移行の回） | 既存の文書を項目ごとに読み、コードと突き合わせて、重要度と置き場を判定する |
 
-通し実行の3体は、定義の `effort` で思考の量を決めています（`build-worker` は medium、2つのレビュアーは high）。`CLAUDE_CODE_EFFORT_LEVEL` を設定していれば、そちらが優先されます。モデルは指定しないので、`CLAUDE_CODE_SUBAGENT_MODEL` か、無ければメインと同じモデルで動きます。
+通し実行の4体は、定義の `effort` で思考の量を決めています（`build-worker` は medium、`build-checker` は low、2つのレビュアーは high）。`CLAUDE_CODE_EFFORT_LEVEL` を設定していれば、そちらが優先されます。モデルは指定しないので、`CLAUDE_CODE_SUBAGENT_MODEL` か、無ければメインと同じモデルで動きます。
 
 これらを起動する順序は `workflows/build.js`（Workflow `hikyaku:build`）が決めます。`effort` は起動のときにも同じ値を渡します。
 

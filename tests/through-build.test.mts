@@ -11,19 +11,20 @@ const SOURCE = readFileSync(fileURLToPath(new URL("../workflows/build.js", impor
 
 interface Call { prompt: string; label: string; agentType?: string | undefined; effort?: string | undefined; schema: { required: string[] } }
 interface Stop { build: string; answerKey: string | null; reason: string }
-interface Result { finished: boolean; agents: number; stops: Stop[]; builds: { id: string; status: string; files: string[]; openFindings: string[]; deviations: string[] }[] }
+interface Result { started: boolean; finished: boolean; reason?: string; next: string; agents: number; stops: Stop[]; builds: { id: string; status: string; files: string[]; openFindings: string[]; deviations: string[] }[] }
 type Reply = (call: Call) => unknown;
 
-const work = (extra: object = {}) => ({ summary: "", files: ["src/a.ts"], criteria: [{ id: "US-1.1", verifiedBy: "t" }], deviations: [], rejected: [], decisions: [], ...extra });
-const passed = (extra: object = {}) => ({ commit: "c1", passed: true, failure: "", securityRequired: false, securityEvidence: "[]", ...extra });
+const work = (extra: object = {}) => ({ files: ["src/a.ts"], criteria: [{ id: "US-1.1", verifiedBy: "t" }], deviations: [], rejected: [], decisions: [], ...extra });
+const passed = (extra: object = {}) => ({ commit: "c1c1c1c", passed: true, failure: "", securityRequired: false, securityEvidence: "[]", ...extra });
 const review = (...severities: string[]) => ({ findings: severities.map((severity) => ({ severity, confidence: "高", where: "src/a.ts:1", what: `指摘${severity}`, evidence: "e", fix: "f" })), unmet: [] });
 const decision = { what: "w", tried: "t", options: "o", recommendation: "r" };
 
 const standard: Reply = (call) => (call.label.startsWith("検証") ? passed() : /レビュー|2回目|セキュリティ/.test(call.label) ? review() : work());
 
 /** Workflow の実行環境を真似る。返り値はスキーマの必須の欄をすべて持つこと（実物は持たない返答を通さない） */
-async function workflow(args: unknown, reply: Reply): Promise<{ result: Result; calls: Call[] }> {
+async function workflow(args: unknown, reply: Reply): Promise<{ result: Result; calls: Call[]; logs: string[] }> {
   const calls: Call[] = [];
+  const logs: string[] = [];
   const agent = async (prompt: string, options: Omit<Call, "prompt">) => {
     const call = { prompt, ...options };
     calls.push(call);
@@ -34,13 +35,13 @@ async function workflow(args: unknown, reply: Reply): Promise<{ result: Result; 
   const parallel = (tasks: (() => Promise<unknown>)[]) => Promise.all(tasks.map((task) => task()));
   const body = SOURCE.replace("export const meta", "const meta");
   const start = Object.getPrototypeOf(async () => {}).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<Result>;
-  const result = await new start("agent", "parallel", "phase", "log", "args", body)(agent, parallel, () => {}, () => {}, args);
-  return { result, calls };
+  const result = await new start("agent", "parallel", "phase", "log", "args", body)(agent, parallel, () => {}, (line: string) => logs.push(line), args);
+  return { result, calls, logs };
 }
 
 const build = (id: string, extra: object = {}) => ({ id, goal: `g${id}`, criteria: ["US-1.1"], dependsOn: [], scope: [`src/${id}/**`], ...extra });
 const input = (extra: Partial<BuildInput> = {}): BuildInput => ({
-  cycle: "001-test", cli: "HK", base: "c0", tests: "npm test", docs: { stories: "s.md", design: ["d.md"], rules: [] }, builds: [build("B1")], waves: [["B1"]], ...extra,
+  cycle: "001-test", cli: "HK", base: "c0c0c0c", tests: "npm test", docs: { stories: "s.md", design: ["d.md"], rules: [] }, builds: [build("B1")], waves: [["B1"]], ...extra,
 });
 const labels = (calls: Call[]) => calls.map((call) => call.label);
 
@@ -48,9 +49,9 @@ test("build workflow: 指摘が無ければ 実装 → 検証 → レビュー �
   const { result, calls } = await workflow(input(), standard);
   assert.deepEqual(labels(calls), ["実装 B1", "検証 B1", "レビュー B1"]);
   assert.deepEqual([result.finished, result.agents, result.builds[0]?.status], [true, 3, "終えた"]);
-  assert.deepEqual(calls.map((call) => call.agentType), ["hikyaku:build-worker", undefined, "hikyaku:change-reviewer"]);
-  assert.match(calls[1]?.prompt ?? "", /npm test[\s\S]*diff facts through 001-test --since c0 --format security/);
-  assert.match(calls[2]?.prompt ?? "", /git diff c0[\s\S]*セキュリティ: 含める/);
+  assert.deepEqual(calls.map((call) => call.agentType), ["hikyaku:build-worker", "hikyaku:build-checker", "hikyaku:change-reviewer"]);
+  assert.match(calls[1]?.prompt ?? "", /npm test[\s\S]*diff facts through 001-test --since c0c0c0c --format security/);
+  assert.match(calls[2]?.prompt ?? "", /git diff c0c0c0c[\s\S]*セキュリティ: 含める/);
 });
 
 test("build workflow: 判定が当たれば専任を並行に足し、中だけなら直して2回目は行わない。低は直さず返す", async () => {
@@ -67,7 +68,7 @@ test("build workflow: 高があれば直しの差分だけを2回目に見せ、
   const reply: Reply = (call) => (/^(レビュー|2回目)/.test(call.label) ? review("高") : standard(call));
   const first = await workflow(input(), reply);
   assert.deepEqual(labels(first.calls), ["実装 B1", "検証 B1", "レビュー B1", "直し B1", "2回目 B1"]);
-  assert.match(first.calls[4]?.prompt ?? "", /git diff c1 -- 'src\/a\.ts'/);
+  assert.match(first.calls[4]?.prompt ?? "", /git diff c1c1c1c -- 'src\/a\.ts'/);
   assert.equal(first.result.finished, false);
   assert.equal(first.result.stops[0]?.answerKey, "B1:レビュー");
 
@@ -89,16 +90,65 @@ test("build workflow: 実装が判断を求めたら段の終わりで止まり�
   assert.deepEqual(resumed.calls.slice(0, 2), first.calls);
   assert.deepEqual(labels(resumed.calls).slice(2), ["実装の続き B1", "検証 B1, B2", "レビュー B1", "レビュー B2", "実装 B3", "検証 B3", "レビュー B3"]);
   assert.match(resumed.calls[2]?.prompt ?? "", /案 b/);
-  assert.match(resumed.calls.at(-2)?.prompt ?? "", /--since c1/, "後の段は、前の段のコミットからの差分を見る");
+  assert.match(resumed.calls.at(-2)?.prompt ?? "", /--since c1c1c1c/, "後の段は、前の段のコミットからの差分を見る");
   assert.equal(resumed.result.finished, true);
 });
 
-test("build workflow: 検証が落ちたら1回直し、まだ落ちれば止まる。終わらなかったエージェントは黙って飛ばさない", async () => {
+test("build workflow: 検証が落ちたら1回直し、まだ落ちれば止まる", async () => {
   const failing = await workflow(input(), (call) => (call.label.startsWith("検証") ? passed({ passed: false, failure: "x 失敗" }) : standard(call)));
   assert.deepEqual(labels(failing.calls), ["実装 B1", "検証 B1", "直し B1", "検証 B1"]);
   assert.equal(failing.result.stops[0]?.answerKey, "B1:検証");
-  const dead = await workflow(input(), (call) => (call.label.startsWith("レビュー") ? null : standard(call)));
-  assert.deepEqual([dead.result.finished, dead.result.stops[0]?.answerKey], [false, null]);
+});
+
+test("build workflow: 読むだけのエージェントは1回だけやり直し、build-worker はやり直さずに止まる", async () => {
+  for (const [name, order] of [["検証", ["実装 B1", "検証 B1", "検証 B1:やり直し", "レビュー B1"]], ["レビュー", ["実装 B1", "検証 B1", "レビュー B1", "レビュー B1:やり直し"]]] as const) {
+    const once = await workflow(input(), (call) => (call.label === `${name} B1` ? null : standard(call)));
+    assert.deepEqual(labels(once.calls), order);
+    assert.equal(once.result.finished, true);
+    const retried = once.calls.find((call) => call.label.endsWith("やり直し"));
+    assert.equal(retried?.prompt, once.calls.find((call) => call.label === `${name} B1`)?.prompt);
+    const twice = await workflow(input(), (call) => (call.label.startsWith(name) ? null : standard(call)));
+    assert.deepEqual([twice.result.finished, twice.result.stops[0]?.answerKey, labels(twice.calls).filter((label) => label.startsWith(name)).length], [false, null, 2]);
+    assert.match(twice.result.next, /再開すればやり直される/);
+  }
+  const worker = await workflow(input(), (call) => (call.label.startsWith("実装") ? null : standard(call)));
+  assert.deepEqual([labels(worker.calls), worker.result.finished], [["実装 B1"], false]);
+});
+
+test("build workflow: args が無い・壊れているときは、何も起動せずに理由と next を返す", async () => {
+  const { waves: _, ...withoutWaves } = input();
+  const broken: [unknown, RegExp][] = [
+    [undefined, /args がありません/], ["{", /JSON/], [[], /オブジェクト/], [{}, /cycle.*builds/], [withoutWaves, /waves/],
+    [input({ base: "main; rm -rf x" }), /base/], [input({ waves: [["B9"]] }), /waves/], [input({ builds: [] }), /builds/],
+  ];
+  for (const [args, reason] of broken) {
+    const { result, calls } = await workflow(args, standard);
+    assert.deepEqual([result.started, calls.length], [false, 0]);
+    assert.match(result.reason ?? "", reason);
+    assert.match(result.next, /through input/);
+  }
+  assert.equal((await workflow(JSON.stringify(input()), standard)).result.finished, true, "文字列で渡された JSON は読む");
+});
+
+test("build workflow: 返させた文字列を上限で切り、切ったことを log に出す。読めないコミットは指示に入れない", async () => {
+  const long = "x".repeat(9000);
+  let fixed = false;
+  const { result, calls, logs } = await workflow(input(), (call) => {
+    if (call.label.startsWith("検証")) return passed({ passed: call.label !== "検証 B1" || fixed, failure: `${long}最後`, commit: "$(rm -rf x)" });
+    if (call.label.startsWith("直し")) { fixed = true; return work({ deviations: [long] }); }
+    return call.label.startsWith("レビュー") ? { findings: [{ ...review("低").findings[0], evidence: long }], unmet: [] } : standard(call);
+  });
+  const fix = calls.find((call) => call.label === "直し B1");
+  assert.ok((fix?.prompt.length ?? 0) < 6000);
+  assert.match(fix?.prompt ?? "", /最後/, "落ちた出力は末尾を残す");
+  assert.ok(JSON.stringify(result).length < 4000);
+  assert.ok(logs.some((line) => /切りました.*9000 字/.test(line)));
+  assert.ok(calls.every((call) => !call.prompt.includes("$(rm")));
+});
+test("build workflow: next が、答えのキーと再開のしかたを示す", async () => {
+  assert.match((await workflow(input(), standard)).result.next, /確かめる/);
+  const stopped = await workflow(input(), (call) => (call.label.startsWith("実装") ? work({ decisions: [decision] }) : standard(call)));
+  assert.match(stopped.result.next, /"B1:実装:1".*resumeFromRunId/);
 });
 
 test("build workflow: meta は値だけで、使えない API を使わない", () => {

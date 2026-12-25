@@ -18,18 +18,10 @@ HK through input C --tests "<全体のテスト && 型検査 && lint>" [--rules 
 
 ### 結果
 
-| 結果 | すること |
-|---|---|
-| `finished: true` | 下の「確かめる」へ |
-| `stops` に `answerKey` がある | 理由と `detail` を、問いの形にしてユーザーに尋ね、答えを記録して再開する |
-| `answerKey` が null | 途中で終わったエージェントがある。同じ `args` で再開する。続けて2回起きたら、理由を示してユーザーに尋ねる |
+返り値の `next` に沿って進める。`stops` は止まった理由、`builds` はビルドごとの報告。
 
-再開は、最初の起動が返した `scriptPath` と `resumeFromRunId` に、同じ `args` へ `answers` だけを足して渡す。終わったエージェントは結果が使い回される。
+再開は、同じ `name: "hikyaku:build"` に、起動の結果の Run ID を `resumeFromRunId` として添え、同じ `args` へ `answers` だけを足して渡す。終わったエージェントは結果が使い回される。
 `args` のほかの値を変えると、やり直しになる。
-
-```json
-"answers": { "B1:レビュー": { "action": "fix", "text": "<ユーザーの答え>" } }
-```
 
 `action` は、`fix`（答えに沿って直す・続ける）か `accept`（このまま受け入れる）。満たせない基準を受け入れるなら `--type risk --loses` で記録し、
 その ID を PR の表に書く。答えが設計を変えるなら、再開せずに design-delta.md を直し、`design` を `done` で報告し直す。

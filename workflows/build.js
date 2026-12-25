@@ -1,7 +1,7 @@
 export const meta = {
   name: 'build',
   description: 'Hikyaku の通し実行のビルド: 実装 → 検証 → レビュー → 直し を、サブエージェントの受け渡しで進める',
-  whenToUse: '通し実行の build の段階で、hikyaku through input の出力を args に渡して起動する',
+  whenToUse: '通し実行の build の段階で、hikyaku through input の出力を args に渡して起動する。ユーザーが引数なしで呼んだら起動せず、/hikyaku:planner から始めるよう伝える',
   phases: [
     { title: '実装', detail: 'ビルドごとに build-worker 1体。触るファイルが重ならないものは並行' },
     { title: '検証', detail: 'コミット・全体のテスト・セキュリティ専任が要るかの判定' },
@@ -18,7 +18,12 @@ export const meta = {
 //   - 止まるのは段（下の parallel）の終わりだけ。止まる理由があれば、後の段を始めない
 //   - 答えは、答えを受けて新しく始めるエージェントの指示にだけ入れる（前の指示を変えない）
 //   - ビルドごとに段を追い越させない（pipeline にすると、始まる順が実行のたびに変わる）
-const input = typeof args === 'string' ? JSON.parse(args) : args
+const started = readInput(args)
+if (started.reason !== undefined) {
+  log(`何も起動していません: ${started.reason}`)
+  return { started: false, reason: started.reason, next: 'エージェントは起動していない。hikyaku through input の出力の args を、そのまま JSON の値で渡して起動し直す。ユーザーが直接呼んだなら、/hikyaku:planner から始めるよう伝える' }
+}
+const input = started.input
 const answers = input.answers ?? {}
 const AGENT = (name) => `${input.agentPrefix ?? 'hikyaku:'}${name}`
 
@@ -28,30 +33,29 @@ const object = (properties, optional = []) => ({
   type: 'object', properties, additionalProperties: false, required: Object.keys(properties).filter((key) => !optional.includes(key)),
 })
 const DECISION = object({
-  what: { ...text, description: 'ユーザーが決めること（要件の未達・設計と違える必要・範囲の変更・行き詰まり）' },
-  tried: { ...text, description: '試したこと' },
-  options: { ...text, description: '選択肢と、それぞれで失うもの' },
-  recommendation: text,
+  what: { ...text, description: 'ユーザーが決めること（要件の未達・設計と違える必要・範囲の変更・行き詰まり）。2文まで' },
+  tried: { ...text, description: '試したこと。800 字まで' },
+  options: { ...text, description: '選択肢と、それぞれで失うもの。800 字まで' },
+  recommendation: { ...text, description: '推奨と理由。2文まで' },
 })
 const WORK = object({
-  summary: { ...text, description: '結果を1行で' },
   files: { ...list(text), description: '変えた・足した・消したファイル（リポジトリルートから）' },
-  criteria: list(object({ id: text, verifiedBy: { ...text, description: '確かめたテスト。確かめていなければ「未確認: 理由」' } })),
-  deviations: { ...list(text), description: '設計や基準と違えた点・解釈で決めた点' },
-  rejected: { ...list(object({ finding: text, reason: text })), description: '直さなかった指摘と理由。指摘を渡されていなければ空' },
+  criteria: list(object({ id: text, verifiedBy: { ...text, description: '確かめたテスト。確かめていなければ「未確認: 理由」。1文' } })),
+  deviations: { ...list(text), description: '設計や基準と違えた点・解釈で決めた点。1件2文まで' },
+  rejected: { ...list(object({ finding: text, reason: text })), description: '直さなかった指摘と理由（それぞれ2文まで）。指摘を渡されていなければ空' },
   decisions: { ...list(DECISION), description: 'ユーザーの判断が無いと進められないこと。無ければ空' },
 })
 const CHECK = object({
   commit: { ...text, description: 'git rev-parse HEAD の出力' },
   passed: { type: 'boolean', description: '確かめるコマンドがすべて終了コード 0 だったか' },
-  failure: { ...text, description: '落ちたときの出力の要る部分。通ったら空' },
+  failure: { ...text, description: '落ちたときの、失敗が分かる部分の出力。末尾 40 行まで。通ったら空' },
   securityRequired: { type: 'boolean', description: 'diff facts の出力の required' },
   securityEvidence: { ...text, description: 'diff facts の出力の signals をそのまま' },
 })
 const level = { type: 'string', enum: ['高', '中', '低'] }
 const REVIEW = object({
-  findings: list(object({ severity: level, confidence: level, where: { ...text, description: 'ファイル:行' }, what: text, evidence: text, fix: { ...text, description: '直し方の方向' } })),
-  unmet: { ...list(text), description: '満たしていない・確かめられない基準の番号と理由。2回目と専任のレビューでは空' },
+  findings: list(object({ severity: level, confidence: level, where: { ...text, description: 'ファイル:行' }, what: { ...text, description: 'どの入力・状態で何が起きるか。2文まで' }, evidence: { ...text, description: '辿ったコードか、動かした結果。800 字まで' }, fix: { ...text, description: '直し方の方向。2文まで' } })),
+  unmet: { ...list(text), description: '満たしていない・確かめられない基準の番号と理由（1件1文）。2回目と専任のレビューでは空' },
 })
 
 const builds = new Map(input.builds.map((build) => [build.id, build]))
@@ -60,8 +64,19 @@ const stops = []
 let agents = 0
 const run = (prompt, options) => { agents += 1; return agent(prompt, options) }
 const each = (items, start) => parallel(items.map((item) => () => start(item)))
+/** 読むだけのエージェントは、終わらなければその場で1回だけやり直す（書き込む build-worker は、途中の作業ツリーに同じ指示を重ねないよう対象にしない） */
+const read = async (prompt, options) => (await run(prompt, options)) ?? run(prompt, { ...options, label: `${options.label}:やり直し` })
 const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
 const lines = (items) => items.map((item) => `- ${item}`).join('\n')
+const isCommit = (value) => typeof value === 'string' && /^[0-9a-f]{7,64}$/.test(value)
+
+/** 次の指示とメインに載る文字列の上限。欄の description にも書く。切ったら log に出す */
+const LIMITS = { short: 300, text: 800, output: 4000 }
+function cut(value, limit, where, keep = 'head') {
+  if (value.length <= limit) return value
+  log(`長いので切りました: ${where}（${value.length} 字 → ${limit} 字）`)
+  return keep === 'tail' ? `（前略）${value.slice(-limit)}` : `${value.slice(0, limit)}（後略）`
+}
 const describe = (finding) => `[重要度 ${finding.severity}・確信度 ${finding.confidence}] ${finding.where} ${finding.what}（根拠: ${finding.evidence} / 直し方: ${finding.fix}）`
 
 /** そのビルドの前提。同じビルドのエージェントには同じ文面を渡す */
@@ -74,7 +89,15 @@ const brief = (build) => [
   `確かめ方: ${input.tests}`,
 ].join('\n')
 
-function merge(id, work) {
+function merge(id, received) {
+  const at = (field) => `${id} の ${field}`
+  const work = {
+    ...received,
+    criteria: received.criteria.map((item) => ({ ...item, verifiedBy: cut(item.verifiedBy, LIMITS.short, at('criteria')) })),
+    deviations: received.deviations.map((item) => cut(item, LIMITS.short, at('deviations'))),
+    rejected: received.rejected.map((item) => ({ finding: cut(item.finding, LIMITS.short, at('rejected')), reason: cut(item.reason, LIMITS.short, at('rejected')) })),
+    decisions: received.decisions.map((item) => Object.fromEntries(Object.entries(item).map(([field, value]) => [field, cut(value, LIMITS.text, at('decisions'))]))),
+  }
   const report = reports.get(id)
   report.files = [...new Set([...report.files, ...work.files])]
   for (const criterion of work.criteria) {
@@ -82,6 +105,7 @@ function merge(id, work) {
   }
   report.deviations.push(...work.deviations)
   report.rejected.push(...work.rejected)
+  return work
 }
 
 function stop(id, key, reason, detail) {
@@ -99,9 +123,9 @@ async function implement(ids) {
   let pending = ids.map((id, index) => ({ id, work: works[index] }))
   for (let round = 1; pending.length > 0; round += 1) {
     const next = []
-    for (const { id, work } of pending) {
-      if (work === null) { stop(id, null, 'エージェントが終わらなかった（答えは要らない。再開するとやり直す）', ''); continue }
-      merge(id, work)
+    for (const { id, work: received } of pending) {
+      if (received === null) { stop(id, null, 'エージェントが終わらなかった（答えは要らない。再開するとやり直す）', ''); continue }
+      const work = merge(id, received)
       if (work.decisions.length === 0) continue
       const key = `${id}:実装:${round}`
       const answer = answers[key]
@@ -122,16 +146,34 @@ async function check(ids, since, name) {
   phase('検証')
   // 前の段の直しも、ここでコミットに入れる
   const files = [...new Set([...reports.values()].flatMap((report) => report.files))]
-  return run(
+  const checked = await read(
     [
-      '次のコマンドをリポジトリのルートで順に実行し、結果だけを返す。コードの調査・修正・評価はしない。失敗しても残りは実行する。',
       `1. git add -A -- ${files.map(quote).join(' ')} && git commit -qm ${quote(`${name}（${ids.join(', ')}）`)}（コミットするものが無ければそのままでよい）`,
       `2. ${input.tests}`,
       `3. ${input.cli} diff facts through ${input.cycle} --since ${since} --format security`,
       '4. git rev-parse HEAD',
     ].join('\n'),
-    { label: `検証 ${ids.join(', ')}`, phase: '検証', effort: 'low', schema: CHECK },
+    { label: `検証 ${ids.join(', ')}`, phase: '検証', agentType: AGENT('build-checker'), effort: 'low', schema: CHECK },
   )
+  if (checked === null) return null
+  if (!isCommit(checked.commit)) log(`検証が返したコミットを読めないので、段の前のコミットを基準にします: ${cut(checked.commit, 40, 'commit')}`)
+  return {
+    ...checked,
+    commit: isCommit(checked.commit) ? checked.commit : since,
+    failure: cut(checked.failure, LIMITS.output, '検証の failure', 'tail'),
+    securityEvidence: cut(checked.securityEvidence, LIMITS.output, '検証の securityEvidence'),
+  }
+}
+
+/** レビューの結果を、上限で切って受け取る */
+async function review(prompt, options) {
+  const result = await read(prompt, { phase: 'レビュー', effort: 'high', schema: REVIEW, ...options })
+  if (result === null) return null
+  const field = (value, limit) => cut(value, limit, `${options.label} の指摘`)
+  return {
+    findings: result.findings.map((finding) => ({ ...finding, where: field(finding.where, LIMITS.short), what: field(finding.what, LIMITS.short), evidence: field(finding.evidence, LIMITS.text), fix: field(finding.fix, LIMITS.short) })),
+    unmet: result.unmet.map((item) => field(item, LIMITS.short)),
+  }
 }
 
 async function fix(targets) {
@@ -139,8 +181,7 @@ async function fix(targets) {
     `${brief(builds.get(id))}\n\n実装は作業ツリーにある。次の指摘の箇所を直し、テストを通し直す。確信度が低いものは、起きるかを確かめてから直す。誤りだと思う指摘は、直さずに rejected に理由を書く。\n${lines(items)}`,
     { label: `直し ${id}`, phase: '直し', agentType: AGENT('build-worker'), effort: 'medium', schema: WORK },
   ))
-  targets.forEach(({ id }, index) => { if (works[index] !== null) merge(id, works[index]) })
-  return works
+  return works.map((work, index) => (work === null ? null : merge(targets[index].id, work)))
 }
 
 /** 1つの段（触るファイルが重ならず、依存も片づいたビルド）を終わりまで進める。次の段の基準のコミットを返す */
@@ -174,13 +215,13 @@ async function wave(ids, since) {
     ...(secure ? [{ id: ids[0], kind: 'security' }] : []),
   ]
   const reviews = await each(jobs, ({ id, kind }) => kind === 'security'
-    ? run(
+    ? review(
       [`差分: git diff ${since}（未追跡のファイルを含む）`, `当たった区分と場所: ${checked?.securityEvidence || '設計から、危険があると分かっている'}`, `設計: ${input.docs.design.join('、')}`].join('\n'),
-      { label: `セキュリティ ${ids.join(', ')}`, phase: 'レビュー', agentType: AGENT('security-reviewer'), effort: 'high', schema: REVIEW },
+      { label: `セキュリティ ${ids.join(', ')}`, agentType: AGENT('security-reviewer') },
     )
-    : run(
+    : review(
       [brief(builds.get(id)), '', ...view(id), `作った側の申告: ${JSON.stringify({ deviations: reports.get(id).deviations, criteria: reports.get(id).criteria })}`, `セキュリティ: ${secure ? '専任が見る' : '含める'}`].join('\n'),
-      { label: `レビュー ${id}`, phase: 'レビュー', agentType: AGENT('change-reviewer'), effort: 'high', schema: REVIEW },
+      { label: `レビュー ${id}`, agentType: AGENT('change-reviewer') },
     ))
 
   const found = new Map(ids.map((id) => [id, []]))
@@ -215,14 +256,14 @@ async function wave(ids, since) {
     const again = targets.map((target, index) => ({ ...target, work: works[index] })).filter((target) => target.high.length > 0)
     if (again.length > 0) {
       phase('2回目のレビュー')
-      const seconds = await each(again, ({ id, high, work }) => run(
+      const seconds = await each(again, ({ id, high, work }) => review(
         [
           '2回目。直しの差分だけを対象にする。',
           `直しの差分: git diff ${commit} -- ${work.files.map(quote).join(' ')}（未追跡のファイルを含む）`,
           `前回の高の指摘:\n${lines(high)}`,
           `直さなかった指摘と理由: ${JSON.stringify(work.rejected)}`,
         ].join('\n'),
-        { label: `2回目 ${id}`, phase: '2回目のレビュー', agentType: AGENT('change-reviewer'), effort: 'high', schema: REVIEW },
+        { label: `2回目 ${id}`, phase: '2回目のレビュー', agentType: AGENT('change-reviewer') },
       ))
       again.forEach(({ id }, index) => {
         if (seconds[index] === null) { stop(id, null, '2回目のレビューのエージェントが終わらなかった（再開するとやり直す）', ''); return }
@@ -248,6 +289,34 @@ for (const ids of input.waves) {
   since = await wave(ids, since)
   if (stops.length > 0) break
 }
-const result = { finished: stops.length === 0, agents, stops, builds: [...reports.values()] }
+/** メインが次にすること。止まった理由ごとに1つ */
+function nextStep() {
+  if (stops.length === 0) return '検証へ進む（手順書の「確かめる」）'
+  const keys = [...new Set(stops.map((entry) => entry.answerKey).filter((key) => key !== null))]
+  const asks = keys.length === 0 ? [] : [`stops の reason と detail を問いの形にしてユーザーに尋ね、答えを記録する。同じ args の answers に ${keys.map((key) => `"${key}": {"action": "fix"|"accept", "text": "<ユーザーの答え>"}`).join('、')} を足す`]
+  const dead = stops.some((entry) => entry.answerKey === null) ? ['終わらなかったエージェントは、再開すればやり直される。同じところで2回続けて止まったら、理由を示してユーザーに尋ねる'] : []
+  return [...asks, ...dead, '同じ name に resumeFromRunId を添えて再開する（args のほかの値は変えない）'].join('。')
+}
+
+const result = { started: true, finished: stops.length === 0, next: nextStep(), agents, stops, builds: [...reports.values()] }
 log(result.finished ? `終えました（エージェント ${agents} 体）` : `止まりました: ${stops.map((entry) => `${entry.build} ${entry.reason}`).join(' / ')}`)
 return result
+
+/** args を確かめる。壊れた入力でエージェントを起動しないため */
+function readInput(raw) {
+  if (raw === undefined || raw === null || raw === '') return { reason: 'args がありません' }
+  let value = raw
+  if (typeof raw === 'string') {
+    try { value = JSON.parse(raw) } catch { return { reason: 'args を JSON として読めません' } }
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return { reason: 'args がオブジェクトではありません' }
+  const filled = (item) => typeof item === 'string' && item.trim() !== ''
+  const missing = ['cycle', 'cli', 'tests'].filter((key) => !filled(value[key]))
+  if (!(typeof value.base === 'string' && /^[0-9a-f]{7,64}$/.test(value.base))) missing.push('base（コミット ID）')
+  if (!filled(value.docs?.stories) || !Array.isArray(value.docs?.design) || !Array.isArray(value.docs?.rules)) missing.push('docs')
+  const planned = Array.isArray(value.builds) ? value.builds : []
+  if (planned.length === 0 || planned.some((build) => !filled(build?.id) || !filled(build.goal) || !Array.isArray(build.criteria) || !Array.isArray(build.scope))) missing.push('builds')
+  const order = Array.isArray(value.waves) && value.waves.every(Array.isArray) ? value.waves.flat() : []
+  if (order.length !== planned.length || planned.some((build) => !order.includes(build?.id))) missing.push('waves')
+  return missing.length === 0 ? { input: value } : { reason: `args に足りない・読めない値があります: ${missing.join(', ')}` }
+}
