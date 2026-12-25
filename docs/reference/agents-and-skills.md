@@ -38,7 +38,7 @@ Hikyaku の手順そのものに穴があると思える場合も、このリポ
 | エージェント | 呼ぶ側 | 役割 |
 |---|---|---|
 | `cycle-scanner` | architect | 走行中の他サイクルの設計差分を読み、重複を報告する（既定は軽量モデル。`[agents] cycle_scanner` で変えられる） |
-| `code-explorer` | architect / patch | 既存コード調査。`overview` が渡されると差分調査に切り替わる。patch では項目ごとの現状を調べる |
+| `code-explorer` | planner（通し実行）/ architect / patch | 既存コード調査。通し実行には結論と、チケットと食い違うこと・尋ねるべきことだけを返す。`overview` が渡されると差分調査に切り替わる。patch では項目ごとの現状を調べる |
 | `code-architect` | architect | 指定観点（Minimal / Clean / Pragmatic など）の単一設計案を返す |
 | `doc-reviewer` | planner / architect / build-manager / builder | 中間成果物の整合性・網羅性・曖昧さを証拠ベースで報告する |
 | `implementer` | builder | plan.md の「実装の単位」1つ分のコードとテストを書き、変えたファイルと計画との違いだけを返す |
@@ -54,7 +54,7 @@ Hikyaku の手順そのものに穴があると思える場合も、このリポ
 
 `doc-reviewer` は plan のレビューで、`issue.md` が指す節に加えて `decisions` / `constraints` / `conventions` の見出しの一覧を見て、効きそうな節だけを読みます。builder は `issue.md` が指す節しか読まないので、architect の選び漏れや、選んだあとに他サイクルが足した記述を拾えるのはここだけです。
 
-`code-explorer` が返す Key Files は本セッション自身が読みます。要約だけで設計を進めると、規約やインターフェースの解像度が落ちるためです。
+フェーズごとの経路では、`code-explorer` が返す Key Files は本セッション自身が読みます。要約だけで設計を進めると、規約やインターフェースの解像度が落ちるためです。通し実行では結論だけを受け取ります。メインのセッションが PR まで続き、読んだコードを往復のたびに読み直すことになるためで、規約やインターフェースは、実装する `build-worker` が自分でコードを読んで合わせます。
 
 `doc-reviewer` は渡された context（`user-stories` / `architecture` / `tasklist` / `plan` / `agreement`）に応じて観点を切り替えます。architecture と plan ではセキュリティ設計の考慮漏れも見ます。tasklist は予測ピークの見積もりの妥当性と分割の網羅性が対象で、tasklist.md・issue.md がまだファイルに書き込まれていない段階でレビューするため、build-manager が内容をプロンプトへ直接渡します。plan は、plan.md と test-spec.md がそろったところで2つをまとめて1回見ます。受け入れ基準の網羅とスコープ逸脱に加えて、plan.md に書かれた予測ピークの成分の妥当性も見ます（tasklist は issue.md のスコープ記述から、plan は実装計画から、それぞれ内訳表の成分と根拠が記述と合っているかを見ます。合計と判定はコマンドが行うので対象外です）。test-spec.md については、受け入れ基準ごとに確かめることの漏れと、解釈の印の漏れを見ます。
 

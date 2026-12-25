@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **通し実行の調査**: 企画と設計での既存コードの調査を `code-explorer` に任せ、結論だけを受け取る。チケットと食い違うこと・尋ねるべきことは全件返させる
 - **通し実行の指摘の直し**: 重要度が低の指摘も、数行で直せるものは `build-worker` が直す。メインのセッションはコードを直さない。レビューの指摘を直したあとは、コミットと全体のテストをもう1回通すまでビルドを終えない
 - **planner**: 先に通し実行にできるかを判定する。企画だけを行う手順は変えず、`references/phased.md` に移した
 - **navigator**: 設計がまだのサイクルには planner を勧める
