@@ -122,6 +122,11 @@ export interface StepDefinition {
    * gate だけが持てる
    */
   reworks?: string;
+  /**
+   * このステップで使うコマンドの形（通し実行）。手順書だけでは値が決まらず、--help や config を引くことになるものに限る
+   * （手順書にあるコマンドを写さない）。HK はスキルが決めた CLI の略記
+   */
+  commands?: (ctx: StepContext) => string[];
   /** ゲートの問いの ID */
   ask?: string;
   /** call で呼ぶ内部スキル */

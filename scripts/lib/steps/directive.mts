@@ -146,6 +146,8 @@ export interface Directive {
   /** 指示ファイルのうち、このステップの節（段階ごとに手順書をまとめたスキル） */
   section?: string;
   args?: Record<string, unknown>;
+  /** このステップで使うコマンドの形（通し実行） */
+  commands?: string[];
   /** 結果ごとの報告コマンド */
   report?: Partial<Record<StepResult, string>>;
   note?: string;
@@ -388,6 +390,8 @@ export function buildDirective(opened: Opened, evaluation: Evaluation, options: 
   // 手順の位置だけを読む側は、args と承認の種類を同じ positionOnly の ctx で評価する（directiveOf の評価とそろえる）
   const viewCtx = options.notices === false ? { ...ctx, positionOnly: true } : ctx;
   if (definition.args !== undefined) directive.args = definition.args(viewCtx);
+  const commands = options.notices === false ? [] : (definition.commands?.(ctx) ?? []);
+  if (commands.length > 0) directive.commands = commands;
   if (definition.notices !== undefined && options.notices !== false) directive.notices.push(...definition.notices(ctx));
   if (current.note !== undefined) directive.note = current.note;
   if (current.revise !== undefined) directive.revise = current.revise;
@@ -448,6 +452,7 @@ export function renderDirective(directive: Directive, options: { full?: boolean 
     const show = (value: unknown): string => (typeof value === "object" && value !== null ? JSON.stringify(value) : String(value));
     lines.push(`値: ${Object.entries(directive.args).map(([key, value]) => `${key}=${show(value)}`).join(" ")}`);
   }
+  if (directive.commands !== undefined) lines.push("使うコマンド:", ...directive.commands.map((command) => `  ${command}`));
   if (directive.note !== undefined) lines.push(`注意: ${directive.note}`);
   if (directive.revise !== undefined) lines.push(`差し戻しの答え: ${directive.revise === "" ? "（記録なし）" : directive.revise}`);
   if (directive.context !== undefined) appendContext(lines, directive.context);

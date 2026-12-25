@@ -122,6 +122,22 @@ test("through: 異議の案内の全文は、そのセッションの最初の�
   assert.match(show("s2"), /照合に使える/, "別のセッションでは、もう一度全文を出す");
 });
 
+test("through: 設計の値に宣言を示し、使うコマンドの形が実際に受け付けられる", (t) => {
+  const directory = planned(t, '\n[boundaries]\nexternal = ["src/api/**"]\n');
+  start(directory);
+  assert.match(succeeds(directory, "step", "next", "through", "001"), /値: app=なし boundaries=\{"external":\["src\/api\/\*\*"\]/);
+  write(directory, DELTA, "# 設計差分\n");
+  design(directory);
+  const text = succeeds(directory, "step", "next", "through", "001");
+  const form = /failed の --reason の形: "(.+)"（/.exec(text)?.[1];
+  assert.ok(form !== undefined, text);
+  const reason = form.replaceAll(" ⏎ ", "\n").replaceAll("…", "中身");
+  succeeds(directory, "step", "report", "through", "build", "001", "--result", "failed", "--reason", reason);
+  for (const when of ["gate:G4", "gate:G10", "merge", "close"]) {
+    succeeds(directory, "ledger", "open", "through", "001", "--type", "question", "--who", "user", "--when", when, "--summary", "x", "--dry-run");
+  }
+});
+
 test("gate brief G4 through: 契約は要点とパスだけを出し、--full で全文を出す", (t) => {
   const directory = planned(t);
   start(directory);

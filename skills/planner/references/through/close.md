@@ -23,7 +23,7 @@
 
 1. 永続ドキュメントを書く。所在は document-guide.md（`HK context through C` にも出る）。同意を得た文面と `overview` などの更新を、既存の形に合わせる。
    まだ無い文書は下の形で作り、document-guide.md の管理とパスを埋めて `HK docs link` で索引に載せる
-2. 外部連携が有効なら `HK external sync C`。続けて `HK cycle close C && HK validate C`
+2. directive の「使うコマンド」に `external sync` があれば、それを先に。続けて `HK cycle close C && HK validate C`
 3. 本文の下書きを `.tmp/hikyaku-pr-through.md` に書き、`HK pr body through C --draft` で、基準ごとの確認の表と差分の事実を入れる
 4. 全部コミットしてから `done` を報告し、記録をコミットして push する
 

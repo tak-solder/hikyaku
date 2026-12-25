@@ -107,6 +107,8 @@ function manualOf(stage: string, steps: string[]): Record<string, string> {
   return Object.fromEntries(steps.map((step) => [step, `planner/references/through/${stage}.md`]));
 }
 
+const cycleOf = (ctx: StepContext): string => ctx.cycle?.name ?? "C";
+
 const plansHere = (ctx: StepContext): boolean => ctx.cycle === undefined || !plannedBefore(ctx.cycle.directory);
 
 export const THROUGH_STEPS: SkillSteps = {
@@ -134,6 +136,9 @@ export const THROUGH_STEPS: SkillSteps = {
       when: plansHere,
       produces: ["planning/user-stories.md"],
       accepts: (ctx) => (ctx.cycle === undefined ? undefined : storiesProblem(ctx.cycle)),
+      commands: (ctx) => [
+        `HK ledger open through ${cycleOf(ctx)} … --when now   いま決まらない事項は now の代わりに、決める時を gate:G4 | gate:G10 | merge | close で書く（来たら示される）`,
+      ],
     },
     {
       id: "G1",
@@ -149,6 +154,11 @@ export const THROUGH_STEPS: SkillSteps = {
       kind: "run",
       title: "設計（調査・ユーザーへの問い・design-delta.md）",
       produces: ["design/design-delta.md"],
+      // 設計が照らす宣言。無ければ「なし」（G4 が要るかは、報告のあとにスクリプトが判定する）
+      args: (ctx) => ({
+        app: ctx.config.app === undefined ? "なし" : { ...ctx.config.app.axes, areas: ctx.config.app.areas },
+        boundaries: ctx.config.boundaries.external.length + ctx.config.boundaries.internal.length === 0 ? "なし" : ctx.config.boundaries,
+      }),
       peak: "required",
       declaresRisk: true,
     },
@@ -186,6 +196,7 @@ export const THROUGH_STEPS: SkillSteps = {
       kind: "run",
       title: "ビルド・レビュー・検証（サブエージェント）",
       escalates: true,
+      commands: () => ['failed の --reason の形: "試したこと: … ⏎ 問題を変える選択肢: ⏎ - A: … 失うもの: … ⏎ - B: … 失うもの: … ⏎ 推奨: …"（⏎ は改行。答えを待つだけのときも同じ）'],
     },
     {
       id: "candidates",
@@ -223,6 +234,10 @@ export const THROUGH_STEPS: SkillSteps = {
         return merged(ctx) ?? extraDocumentsProblem(ctx.cycle) ?? acceptanceProblem(ctx.config, ctx.cycle);
       },
       args: declarationArgs,
+      commands: (ctx) => [
+        ...(ctx.config.external.target === "none" ? [] : [`HK external sync ${cycleOf(ctx)}   cycle close の前に`]),
+        "HK docs link   新しい永続ドキュメントを document-guide.md に載せたとき（--dry-run で差分だけ）",
+      ],
     },
     publicationStep("through"),
   ],
