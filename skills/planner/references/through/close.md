@@ -55,9 +55,10 @@ PR の本文:
 | US-1.1 | `tests/…` の「…」 |
 | US-1.2 | 未達。<決定の ID>: 受け入れた理由 |
 ## 永続ドキュメント        （書いたものと置き場）
+ビルドの実行: Workflow（エージェント 4 体） | Agent ツール（Workflow を使えなかった理由）
 ```
 
-表は `done` の報告で検査される。どの基準にも1行を置き、1列目は番号だけにする。手で確かめた・確かめていないものは、そう書く。
+表は `done` の報告で検査される。どの基準にも1行を置き、1列目は番号だけにする。手で確かめた・確かめていないものは、そう書く。「ビルドの実行:」の行も検査される。
 
 ## publish
 
@@ -72,5 +73,5 @@ HK pr ready through C --pr <URL> && HK pr request-reviewers through C --pr <URL>
 `gh` が使えなければ、出力の `manual` か、ホストの GitHub のツールで行う。`done` を報告し、PR の URL・「見てほしいところ」の要点・
 マージはユーザーが行うこと（マージでサイクルが閉じる）を伝えて終える。
 
-PR への指摘は、直しと `HK step feedback through C --summary "<直したこと>"` の記録を同じコミットに入れて push し、
+PR への指摘は、小さければ自分で、大きければ `build-worker` で直し、直しと `HK step feedback through C --summary "<直したこと>"` の記録を同じコミットに入れて push し、
 `HK pr update-body through C --pr <URL> --facts` で事実の節を作り直す。

@@ -45,7 +45,7 @@ function planned(t: Parameters<typeof workspace>[0], tables = ""): string {
   return directory;
 }
 
-const draft = (directory: string, rows: string) => write(directory, ".tmp/hikyaku-pr-through.md", `# x\n\n| 基準 | 確認 |\n|---|---|\n${rows}\n`);
+const draft = (directory: string, rows: string) => write(directory, ".tmp/hikyaku-pr-through.md", `# x\n\n| 基準 | 確認 |\n|---|---|\n${rows}\n\nビルドの実行: Workflow（エージェント 3 体）\n`);
 
 test("through: 設計から PR までを通し、確認だけの回では止まらない", (t) => {
   const directory = planned(t);

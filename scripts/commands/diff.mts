@@ -11,14 +11,14 @@ import { judgeSecurity, renderSecurity } from "../lib/security-signals.mts";
 import { requirePhase, resolvePrBase, scopeFor } from "../lib/stack.mts";
 import { buildDirName, normalizeBuildId } from "../lib/tasklist.mts";
 
-const FORMATS = ["text", "json", "pr"] as const;
+const FORMATS = ["text", "json", "pr", "security"] as const;
 type Format = (typeof FORMATS)[number];
 
 register({
   name: "diff facts",
   summary: "ビルドの差分から、テストの削除・スキップ・アサーション・設定の宣言・合意の文書の書き換えを事実として並べる",
-  usage: "hikyaku diff facts <build-NN|through> [<cycle>] [--format text|json|pr] [--no-fetch] [--root <path>] [--json]",
-  options: ["format", "no-fetch"],
+  usage: "hikyaku diff facts <build-NN|through> [<cycle>] [--format text|json|pr|security] [--since <コミット>] [--no-fetch] [--root <path>] [--json]",
+  options: ["format", "since", "no-fetch"],
   maxOperands: 2,
   details: [
     "PR のマージ先（hikyaku pr base と同じ）と HEAD の merge-base から、作業ツリーまでを比べます。",
@@ -41,6 +41,9 @@ register({
     "  --format json  事実の全件（--json と同じ）",
     `  --format pr    PR 本文の節。変更ファイルの一覧は写さず、事実と ${AGREEMENT_FILE} の「返した理由」を並べる`,
     "",
+    "  --format security  through だけ。セキュリティ専任のレビューが要るかの判定（required と signals）を1行の JSON で出す",
+    "  --since <コミット>  through だけ。マージ先ではなく、そのコミットからの差分を見る（ビルドの段ごとのレビュー）",
+    "",
     "基準を解決できないときも止めず、理由を注意に出します（終了コード 0）。",
   ].join("\n"),
   run: async ({ args, operands }) => {
@@ -53,12 +56,15 @@ register({
       throw new HikyakuError(`--format の値が不正です: ${raw}`, `使用できる値: ${FORMATS.join(" | ")}`);
     }
     const format = raw as Format;
+    const since = flagString(args, "since");
+    if (phase !== "through" && (since !== undefined || format === "security")) throw new HikyakuError("--since と --format security は through でだけ使えます");
     const scope = scopeFor(args, phase, operands[1]);
     if (scope.context === undefined) throw new HikyakuError("対象のサイクルを決められません");
     // マージ先を決められなくても止めない（agreement-review と PR の手順が事実の欠けを注意として読めるように）
     let base: { name: string; ref: string | undefined };
     const notices: string[] = [];
-    try {
+    if (since !== undefined) base = { name: since, ref: since };
+    else try {
       const prBase = await resolvePrBase(scope, phase, { fetch: !flagBoolean(args, "no-fetch") });
       base = { name: prBase.base, ref: prBase.ref };
     } catch (error) {
@@ -86,6 +92,10 @@ register({
     }
     // 専任のセキュリティレビューが要るか。通し実行はこの出力を見てレビューを起動するので、同じ1回で返す
     const security = phase === "through" ? await judgeSecurity(scope.config, scope.context.directory, facts) : undefined;
+    if (format === "security" && security !== undefined) {
+      process.stdout.write(`${JSON.stringify({ required: security.required, signals: security.signals })}\n`);
+      return;
+    }
     const output = security === undefined ? facts : { ...facts, security };
     if (format === "json") {
       process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);

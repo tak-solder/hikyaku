@@ -52,6 +52,7 @@ import "./commands/step.mts";
 import "./commands/patch.mts";
 import "./commands/ledger.mts";
 import "./commands/diff.mts";
+import "./commands/through.mts";
 import "./commands/gate.mts";
 import "./commands/spike.mts";
 import "./commands/revisits.mts";

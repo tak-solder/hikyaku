@@ -67,6 +67,7 @@
 - patch のブランチ名（`{prefix}{sep}patch{sep}{YYYYMM}{sep}{slug}`）と作業単位（`patches/{YYYYMM}/{slug}/`）の対応は `scripts/lib/branch.mts` と `scripts/lib/patch.mts` が正です。Stop フックに限らず、ユーザーが手で呼ぶコマンドも含めて、patch の記録を全件走査する処理を足さないでください。`{HIKYAKU_ROOT}/patches/` を読む処理は、現在のブランチの patch か、サイクルの中の patch に絞ります（サイクルに属さない patch の記録はマージのたびに増えます）
 - 通し実行（`through`）の手順書は `skills/planner/references/through/` にあり、段階（plan / design / build / close）ごとに1ファイルです。止まる点・問いの形・共通の進め方は `planner/SKILL.md` に置き、**同意が要る行為の一覧はその先頭の1か所だけ**にします（文脈の圧縮のあとに付け直されるのは、起動したスキルの先頭だけで、読んだ参照ファイルは付け直されません）。**1ファイル 8,000 バイト以内、`planner/SKILL.md` と合わせて 30,000 バイト以内**にしてください（`step lint` と `tests/through.test.mts` が確かめます）。ほかの SKILL.md・steps・references を読ませず、サブエージェントにも Hikyaku の手順書を渡しません。足す前に、スクリプトの出力や検査で済まないかを確かめてください。字数だけを理由に、理由の1文・出力の雛形・CLI の契約を削らないでください。レビューには全件を重要度と確信度つきで返させ、絞り込みはメインが行います
 - 通し実行がサイクルに残すのは `planning/user-stories.md`・`planning/questions.md`・`design/design-delta.md`・`design/contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけです（`through.mts` の `extraDocumentsProblem` が、ほかの文書があれば pr の報告を拒みます）。足すときは、コード・diff・PR から復元できず、読む人か手順が決まっていることを確かめてください（原則7）
+- 通し実行のビルドの順序は `workflows/build.js` が正です。入力の形は `scripts/lib/through-build.mts` の `BuildInput` と組で、代替（Agent ツール）の順序は `through/build.md` と組です。再開は `agent()` の呼び出し順の先頭から照合されるので、止まるのは段の終わりだけにし、`answers` は新しく始めるエージェントの指示にだけ使ってください（`tests/through-build.test.mts` が確かめます）。スクリプトからはファイルもシェルも使えません
 - 通し実行でセキュリティ専任のレビューを起動するかは `scripts/lib/security-signals.mts` だけが判定します。拾い漏れを直すときは語かパスを足し、LLM に省かせる手順は足しません。根拠に行の中身は出しません（秘密情報が写るため）
 - PR 本文の「受け入れ基準ごとの確認」の表（1列目が基準の番号、満たせなければ `未達` と決定の ID）は、`through/close.md` と `through.mts` の `acceptanceProblem` が組です。通し実行の G4 の同意の条件は architect と同じ関数（`designConsent`）を使い、通し実行だけの条件を足しません
 - 子として動くスキル（architect / builder / build-manager / close-cycle / retrospective）にユーザーへ尋ねる箇所を足したら、`（ask: <id>）` のタグを付け、`scripts/lib/conductor.mts` の `ASKS` にも同じ ID を足してください。ID の改名・削除も両方で行います。`node scripts/hikyaku.mts conductor lint` が食い違いを検出し、CI（check-scripts）も同じコマンドを実行します。タグの付け忘れは検出できません
@@ -125,6 +126,7 @@
 │   ├── plugin.json            # プラグインマニフェスト
 │   └── marketplace.json       # マーケットプレイス定義（リポジトリ自身を単一プラグイン構成のマーケットプレイスとして配布）
 ├── agents/<name>.md           # スキルから委任される各サブエージェント定義
+├── workflows/build.js         # 通し実行のビルドを進める Dynamic Workflow（hikyaku:build）
 ├── hooks/hooks.json           # Claude Code のフック（Stop: 手順の途中で止まるのを1回だけ引き止める）
 ├── scripts/                   # CLI（実行時依存ゼロ）
 │   ├── hikyaku.mts

@@ -207,7 +207,9 @@ export const THROUGH_DRAFT = ".tmp/hikyaku-pr-through.md";
 export function acceptanceProblem(config: ResolvedConfig, cycle: CycleContext): string | undefined {
   const path = join(config.repoRoot, THROUGH_DRAFT);
   if (!existsSync(path)) return `PR の本文の下書き（${THROUGH_DRAFT}）がありません`;
-  const rows = readFileSync(path, "utf8").split("\n").filter((line) => line.trim().startsWith("|"));
+  const draft = readFileSync(path, "utf8");
+  if (!/^ビルドの実行: (Workflow|Agent ツール)/m.test(draft)) return "下書きに「ビルドの実行: Workflow（…）」か「ビルドの実行: Agent ツール（…）」の行がありません";
+  const rows = draft.split("\n").filter((line) => line.trim().startsWith("|"));
   const criteria = definedCriteria(readFileSync(join(cycle.directory, "planning", "user-stories.md"), "utf8"));
   const rowsOf = (id: string): string[] => rows.filter((row) => (row.split("|")[1] ?? "").split(/[^A-Za-z0-9.-]+/).includes(id));
   if (rows.length < 3) return "下書きに「受け入れ基準ごとの確認」の表がありません";
