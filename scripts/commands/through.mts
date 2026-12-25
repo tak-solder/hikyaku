@@ -1,14 +1,17 @@
-/** through input — 通し実行のビルドを進める Workflow（workflows/build.js）に渡す入力を作る（読み取り専用） */
+/** through — 通し実行のビルドを進める Workflow（workflows/build.js）に渡す入力と、基準ごとに何で確かめたかの記録 */
 
 import { flagBoolean, flagString } from "../lib/args.mts";
-import { HikyakuError } from "../lib/errors.mts";
+import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseCriteriaLines, readCriteria, recordCriteria } from "../lib/criteria-record.mts";
+import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { gitSync } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
+import { addGitExclude } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
 import { splitList } from "../lib/rules.mts";
 import { resolvePrBase, scopeFor } from "../lib/stack.mts";
+import { readStdin } from "../lib/stdin.mts";
 import { CLI } from "../lib/steps/directive.mts";
-import { AGENT_GUIDELINE, buildInput, estimateAgents } from "../lib/through-build.mts";
+import { AGENT_GUIDELINE, buildCriteria, buildInput, estimateAgents } from "../lib/through-build.mts";
 
 register({
   name: "through input",
@@ -57,5 +60,58 @@ register({
         JSON.stringify(input),
       ].join("\n"),
     );
+  },
+});
+
+register({
+  name: "through criteria",
+  summary: "通し実行で、受け入れ基準ごとに何で確かめたかを記録し、漏れを確かめる（PR の表は pr body が作る）",
+  usage: "hikyaku through criteria [<cycle>] [--build <B1,...>] [--record | --check] [--dry-run] [--root <path>] [--json]",
+  options: ["build", "record", "check"],
+  maxOperands: 1,
+  writes: true,
+  details: [
+    "  --record   標準入力の `US-1.1: 何で確かめたか` の行を記録する（1基準1行。同じ基準は書き換え）。テストはパスをバッククォートで囲み、",
+    "             確かめていなければ「未確認: 理由」、満たさないまま出すなら「未達。<決定の ID>: 理由」と書く。",
+    "             --build B1 でそのビルドの記録、省くとメインのセッションの記録になり、ビルドの記録より優先する",
+    "  --check    担当の基準（--build を省けば全基準）に記録があり、指しているファイルが在るかを確かめる。足りなければ終了コード 2",
+    "  指定なし   記録を並べる",
+    "",
+    "記録は .tmp/ に置き、git の除外に足します。PR の本文になる途中のもので、サイクルには残しません。",
+  ].join("\n"),
+  run: async ({ args, operands }) => {
+    const scope = scopeFor(args, "through", operands[0]);
+    const cycle = scope.context;
+    if (cycle === undefined) throw new HikyakuError("対象のサイクルを決められません");
+    const { repoRoot } = scope.config;
+    const planned = buildCriteria(cycle);
+    const ids = splitList(flagString(args, "build") ?? "").map((id) => id.trim()).filter((id) => id !== "");
+    const unknown = ids.filter((id) => !planned.has(id));
+    if (unknown.length > 0) throw new HikyakuError(`設計に無いビルドです: ${unknown.join(", ")}`, `使用できる値: ${[...planned.keys()].join(" | ")}`);
+    const defined = [...new Set([...planned.values()].flat())];
+
+    if (flagBoolean(args, "record")) {
+      if (ids.length > 1) throw new HikyakuError("--record の --build は1つだけです");
+      const entries = parseCriteriaLines(await readStdin(), defined);
+      const dryRun = flagBoolean(args, "dry-run");
+      if (!dryRun) {
+        addGitExclude(repoRoot, CRITERIA_EXCLUDE_LINE);
+        recordCriteria(repoRoot, cycle.name, ids[0] ?? MAIN_OWNER, entries);
+      }
+      emit({ recorded: Object.keys(entries), dryRun }, () => `${dryRun ? "記録します（--dry-run）" : "記録しました"}: ${Object.keys(entries).join(", ")}`);
+      return;
+    }
+    const records = readCriteria(repoRoot, cycle.name, ids.length === 0 ? undefined : ids);
+    const expected = ids.length === 0 ? defined : defined.filter((id) => ids.some((build) => planned.get(build)?.includes(id)));
+    if (!flagBoolean(args, "check")) {
+      emit(Object.fromEntries(records), () => (records.size === 0 ? "記録はありません" : [...records].map(([id, text]) => `${id}: ${text}`).join("\n")));
+      return;
+    }
+    const problems = criteriaProblems(repoRoot, expected, records);
+    const open = expected.filter((id) => isOpen(records.get(id) ?? ""));
+    emit({ ok: problems.length === 0, problems, open }, () =>
+      [...problems, `記録: ${expected.filter((id) => records.has(id)).length} / ${expected.length} 件`, ...open.map((id) => `確かめていない: ${id}: ${records.get(id)}`)].join("\n"),
+    );
+    if (problems.length > 0) throw new ValidationError(problems);
   },
 });

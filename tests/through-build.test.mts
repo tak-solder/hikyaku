@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { cli, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
+import { cli, cliInput, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
+import { CRITERIA_BEGIN, CRITERIA_END, replaceGenerated } from "../scripts/commands/pr-body.mts";
 import { estimateAgents, parseBuilds, planWaves, type BuildInput } from "../scripts/lib/through-build.mts";
 
 const SOURCE = readFileSync(fileURLToPath(new URL("../workflows/build.js", import.meta.url)), "utf8");
@@ -14,7 +15,7 @@ interface Stop { build: string; answerKey: string | null; reason: string }
 interface Result { started: boolean; finished: boolean; reason?: string; next: string; agents: number; stops: Stop[]; builds: { id: string; status: string; files: string[]; openFindings: string[]; deviations: string[] }[] }
 type Reply = (call: Call) => unknown;
 
-const work = (extra: object = {}) => ({ files: ["src/a.ts"], criteria: [{ id: "US-1.1", verifiedBy: "t" }], deviations: [], rejected: [], decisions: [], ...extra });
+const work = (extra: object = {}) => ({ files: ["src/a.ts"], deviations: [], rejected: [], decisions: [], ...extra });
 const passed = (extra: object = {}) => ({ commit: "c1c1c1c", passed: true, failure: "", securityRequired: false, securityEvidence: "[]", ...extra });
 const review = (...severities: string[]) => ({ findings: severities.map((severity) => ({ severity, confidence: "高", where: "src/a.ts:1", what: `指摘${severity}`, evidence: "e", fix: "f" })), unmet: [] });
 const decision = { what: "w", tried: "t", options: "o", recommendation: "r" };
@@ -50,7 +51,7 @@ test("build workflow: 指摘が無ければ 実装 → 検証 → レビュー �
   assert.deepEqual(labels(calls), ["実装 B1", "検証 B1", "レビュー B1"]);
   assert.deepEqual([result.finished, result.agents, result.builds[0]?.status], [true, 3, "終えた"]);
   assert.deepEqual(calls.map((call) => call.agentType), ["hikyaku:build-worker", "hikyaku:build-checker", "hikyaku:change-reviewer"]);
-  assert.match(calls[1]?.prompt ?? "", /npm test[\s\S]*diff facts through 001-test --since c0c0c0c --format security/);
+  assert.match(calls[1]?.prompt ?? "", /npm test[\s\S]*through criteria 001-test --build B1 --check[\s\S]*diff facts through 001-test --since c0c0c0c --format security/);
   assert.match(calls[2]?.prompt ?? "", /git diff c0c0c0c[\s\S]*セキュリティ: 含める/);
 });
 
@@ -163,6 +164,20 @@ test("build workflow: 返させた文字列を上限で切り、切ったこと�
   assert.ok(logs.some((line) => /切りました.*9000 字/.test(line)));
   assert.ok(calls.every((call) => !call.prompt.includes("$(rm")));
 });
+
+test("build workflow: 返り値は件数を減らさずに縮め、通知で切られない大きさに収める", async () => {
+  const many = (call: Call) => ({ findings: Array.from({ length: 20 }, () => ({ ...review("低").findings[0], what: "あ".repeat(280) })), unmet: [], call });
+  const { result, logs } = await workflow(input(), (call) => {
+    if (call.label.startsWith("レビュー")) return many(call);
+    return call.label.startsWith("直し") ? work({ rejected: Array.from({ length: 20 }, (_, index) => ({ id: `F${index + 1}`, reason: "い".repeat(280) })) }) : standard(call);
+  });
+  const rejected = (result.builds[0] as unknown as { rejected: unknown[] }).rejected;
+  assert.equal(rejected.length, 20);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) < 12_000, `${Buffer.byteLength(JSON.stringify(result))} バイト`);
+  assert.ok(logs.some((line) => /縮めました/.test(line)));
+  assert.equal("files" in (result.builds[0] ?? {}) || "criteria" in (result.builds[0] ?? {}), false);
+});
+
 test("build workflow: next が、答えのキーと再開のしかたを示す", async () => {
   assert.match((await workflow(input(), standard)).result.next, /確かめる/);
   const stopped = await workflow(input(), (call) => (call.label.startsWith("実装") ? work({ decisions: [decision] }) : standard(call)));
@@ -210,4 +225,46 @@ test("through input: 設計から Workflow の入力を作り、割り当ての�
   const security = JSON.parse(succeeds(directory, "diff", "facts", "through", "001", "--since", "HEAD", "--format", "security")) as { required: boolean };
   assert.equal(security.required, false);
   assert.ok(join(directory, cycle));
+});
+
+test("through criteria: ビルドごとに記録し、漏れと無いファイルを拒み、pr body --draft が表にする", (t) => {
+  const directory = workspace(t, true);
+  const cycle = "docs/hikyaku/cycles/001-test";
+  write(directory, `${cycle}/planning/user-stories.md`, "- [ ] US-1.1: a（出所: チケット）\n- [ ] US-1.2: b（出所: チケット）\n");
+  write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n\n## ビルド\n\n- B1: a（基準: US-1.1 / 依存: なし / 触る: src/a.ts）\n- B2: b（基準: US-1.2 / 依存: なし / 触る: src/b.ts）\n");
+  write(directory, "tests/a.test.ts", "x\n");
+  const record = (text: string, ...args: string[]) => cliInput(directory, text, {}, "through", "criteria", "001", "--record", ...args);
+  assert.match(record("US-9.9: x", "--build", "B1").stderr, /無い基準/);
+  assert.match(record("よくわからない行", "--build", "B1").stderr, /行を読めません/);
+  assert.match(record("US-1.1: x", "--build", "B9").stderr, /設計に無いビルド/);
+  assert.equal(record("US-1.1: x", "--build", "B1", "--dry-run").status, 0);
+  assert.equal(cli(directory, "through", "criteria", "001", "--build", "B1", "--check").status, 2, "--dry-run は書かない");
+  assert.equal(record("US-1.1: `tests/none.test.ts` の「x」", "--build", "B1").status, 0);
+  assert.match(cli(directory, "through", "criteria", "001", "--build", "B1", "--check").stdout, /ファイルがありません: tests\/none/);
+  assert.equal(record("- US-1.1: `tests/a.test.ts` の「a | b」", "--build", "B1").status, 0);
+  assert.equal(cli(directory, "through", "criteria", "001", "--build", "B1", "--check").status, 0);
+  assert.match(cli(directory, "through", "criteria", "001", "--check").stdout, /記録の無い基準があります: US-1\.2/);
+  assert.equal(record("US-1.2: 未確認: 手元に無い", "--build", "B2").status, 0);
+  assert.match(succeeds(directory, "through", "criteria", "001", "--check"), /確かめていない: US-1\.2/);
+  assert.equal(record("US-1.2: 未達。through.1-aaaa: 後でよい").status, 0, "メインの行はビルドの記録より優先する");
+
+  assert.match(cli(directory, "pr", "body", "through", "001", "--draft", "--no-fetch").stderr, /下書き.*がありません/);
+  write(directory, ".tmp/hikyaku-pr-through.md", "## 何が変わるか\n\n人の文\n");
+  const shown = succeeds(directory, "pr", "body", "through", "001", "--draft", "--no-fetch");
+  assert.match(shown, /受け入れ基準ごとの確認[\s\S]*確かめていない基準: US-1\.2/);
+  assert.doesNotMatch(shown, /tests\/a\.test\.ts/, "中身は出さない");
+  const draft = () => readFileSync(join(directory, ".tmp/hikyaku-pr-through.md"), "utf8");
+  const once = draft();
+  assert.match(once, /人の文[\s\S]*\| US-1\.1 \| `tests\/a\.test\.ts` の「a \\\| b」 \|\n\| US-1\.2 \| 未達。through\.1-aaaa/);
+  succeeds(directory, "pr", "body", "through", "001", "--draft", "--no-fetch");
+  assert.equal(draft(), once, "やり直しても増えない");
+  const status = spawnSync("git", ["status", "--porcelain", "-uall"], { cwd: directory, encoding: "utf8", env: testEnvironment() }).stdout;
+  assert.doesNotMatch(status, /\.tmp/, "記録も下書きもコミットの対象にしない");
+});
+
+test("replaceGenerated: 表の記録が無くなっていれば、本文にある表を残す", () => {
+  const current = `文\n\n${CRITERIA_BEGIN}\n表\n${CRITERIA_END}\n\n<!-- hikyaku:facts -->\n古い\n<!-- /hikyaku:facts -->\n`;
+  const facts = "<!-- hikyaku:facts -->\n新しい\n<!-- /hikyaku:facts -->";
+  assert.match(replaceGenerated(current, { body: facts }), /表[\s\S]*新しい/);
+  assert.doesNotMatch(replaceGenerated(current, { body: facts, criteria: `${CRITERIA_BEGIN}\n別\n${CRITERIA_END}` }), /\n表\n|古い/);
 });

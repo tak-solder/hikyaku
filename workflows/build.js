@@ -40,14 +40,13 @@ const DECISION = object({
 })
 const WORK = object({
   files: { ...list(text), description: '変えた・足した・消したファイル（リポジトリルートから）' },
-  criteria: list(object({ id: text, verifiedBy: { ...text, description: '確かめたテスト。確かめていなければ「未確認: 理由」。1文' } })),
   deviations: { ...list(text), description: '設計や基準と違えた点・解釈で決めた点。1件2文まで' },
   rejected: { ...list(object({ id: { ...text, description: '指摘の番号（F1 など）' }, reason: { ...text, description: '直さなかった理由。2文まで' } })), description: '直さなかった指摘。指摘を渡されていなければ空' },
   decisions: { ...list(DECISION), description: 'ユーザーの判断が無いと進められないこと。無ければ空' },
 })
 const CHECK = object({
   commit: { ...text, description: 'git rev-parse HEAD の出力' },
-  passed: { type: 'boolean', description: '確かめるコマンドがすべて終了コード 0 だったか' },
+  passed: { type: 'boolean', description: '2 と 3 のコマンドがどちらも終了コード 0 だったか' },
   failure: { ...text, description: '落ちたときの、失敗が分かる部分の出力。末尾 40 行まで。通ったら空' },
   securityRequired: { type: 'boolean', description: 'diff facts の出力の required' },
   securityEvidence: { ...text, description: 'diff facts の出力の signals をそのまま' },
@@ -59,7 +58,7 @@ const REVIEW = object({
 })
 
 const builds = new Map(input.builds.map((build) => [build.id, build]))
-const reports = new Map(input.builds.map((build) => [build.id, { id: build.id, status: '未着手', files: [], criteria: [], deviations: [], openFindings: [], rejected: [] }]))
+const reports = new Map(input.builds.map((build) => [build.id, { id: build.id, status: '未着手', files: [], deviations: [], openFindings: [], rejected: [] }]))
 const stops = []
 let agents = 0
 const run = (prompt, options) => { agents += 1; return agent(prompt, options) }
@@ -97,20 +96,19 @@ const brief = (build) => [
   `確かめ方: ${input.tests}`,
 ].join('\n')
 
+/** 書く側にだけ渡す。基準ごとの確認は、返り値に入れずに記録させ、PR の表は pr body が作る（メインの文脈を通さないため） */
+const task = (id) => `${brief(builds.get(id))}\n基準ごとの確認の記録: ${input.cli} through criteria ${input.cycle} --build ${id} --record （標準入力に、担当の基準ごとに1行「US-1.1: \`tests/…\` の「テスト名」」。確かめていなければ「US-1.1: 未確認: 理由」。直しでテストを変えたら、その基準を書き直す）`
+
 function merge(id, received) {
   const at = (field) => `${id} の ${field}`
   const work = {
     ...received,
-    criteria: received.criteria.map((item) => ({ ...item, verifiedBy: cut(item.verifiedBy, LIMITS.short, at('criteria')) })),
     deviations: received.deviations.map((item) => cut(item, LIMITS.short, at('deviations'))),
     rejected: received.rejected.map((item) => ({ finding: numbered.get(item.id) ?? cut(item.id, LIMITS.short, at('rejected')), reason: cut(item.reason, LIMITS.short, at('rejected')) })),
     decisions: received.decisions.map((item) => Object.fromEntries(Object.entries(item).map(([field, value]) => [field, cut(value, LIMITS.text, at('decisions'))]))),
   }
   const report = reports.get(id)
   report.files = [...new Set([...report.files, ...work.files])]
-  for (const criterion of work.criteria) {
-    report.criteria = [...report.criteria.filter((known) => known.id !== criterion.id), criterion]
-  }
   report.deviations.push(...work.deviations)
   report.rejected.push(...work.rejected)
   return work
@@ -125,7 +123,7 @@ function stop(id, key, reason, detail) {
 async function implement(ids) {
   phase('実装')
   const works = await each(ids, (id) => run(
-    `${brief(builds.get(id))}${input.continuing ? '\n前の実行が途中で終わっている。作業ツリーにある変更を確かめ、足りないところから続ける' : ''}`,
+    `${task(id)}${input.continuing ? '\n前の実行が途中で終わっている。作業ツリーにある変更を確かめ、足りないところから続ける' : ''}`,
     { label: `実装 ${id}`, phase: '実装', agentType: AGENT('build-worker'), effort: 'medium', schema: WORK },
   ))
   let pending = ids.map((id, index) => ({ id, work: works[index] }))
@@ -142,7 +140,7 @@ async function implement(ids) {
       else next.push({ id, work, answer })
     }
     const again = await each(next, ({ id, work, answer }) => run(
-      `${brief(builds.get(id))}\n\n前の担当が作業ツリーに途中まで作り、次の判断をユーザーに求めた。答えに沿って続きを終える。\n判断: ${JSON.stringify(work.decisions)}\nユーザーの答え: ${answer.text}`,
+      `${task(id)}\n\n前の担当が作業ツリーに途中まで作り、次の判断をユーザーに求めた。答えに沿って続きを終える。\n判断: ${JSON.stringify(work.decisions)}\nユーザーの答え: ${answer.text}`,
       { label: `実装の続き ${id}`, phase: '実装', agentType: AGENT('build-worker'), effort: 'medium', schema: WORK },
     ))
     pending = next.map(({ id }, index) => ({ id, work: again[index] }))
@@ -158,8 +156,9 @@ async function check(ids, since, name) {
     [
       `1. git add -A -- ${files.map(quote).join(' ')} && git commit -qm ${quote(`${name}（${ids.join(', ')}）`)}（コミットするものが無ければそのままでよい）`,
       `2. ${input.tests}`,
-      `3. ${input.cli} diff facts through ${input.cycle} --since ${since} --format security`,
-      '4. git rev-parse HEAD',
+      `3. ${input.cli} through criteria ${input.cycle} --build ${ids.join(',')} --check`,
+      `4. ${input.cli} diff facts through ${input.cycle} --since ${since} --format security`,
+      '5. git rev-parse HEAD',
     ].join('\n'),
     { label: `検証 ${ids.join(', ')}`, phase: '検証', agentType: AGENT('build-checker'), effort: 'low', schema: CHECK },
   )
@@ -188,7 +187,7 @@ async function fix(targets) {
   if (targets.length === 0) return []
   phase('直し')
   const works = await each(targets, ({ id, items }) => run(
-    `${brief(builds.get(id))}\n\n実装は作業ツリーにある。次の指摘の箇所を直し、テストを通し直す。確信度が低いものは、起きるかを確かめてから直す。重要度が低のものは、範囲の中で数行で直せるものだけ直す。直さないもの（誤りだと思う・大きい・範囲の外）は、番号と理由を rejected に書く。\n${lines(items)}`,
+    `${task(id)}\n\n実装は作業ツリーにある。次の指摘の箇所を直し、テストを通し直す。確信度が低いものは、起きるかを確かめてから直す。重要度が低のものは、範囲の中で数行で直せるものだけ直す。直さないもの（誤りだと思う・大きい・範囲の外）は、番号と理由を rejected に書く。\n${lines(items)}`,
     { label: `直し ${id}`, phase: '直し', agentType: AGENT('build-worker'), effort: 'medium', schema: WORK },
   ))
   return works.map((work, index) => {
@@ -247,7 +246,7 @@ async function wave(ids, since) {
       { label: `セキュリティ ${ids.join(', ')}`, agentType: AGENT('security-reviewer') },
     )
     : review(
-      [brief(builds.get(id)), '', ...view(id), `作った側の申告: ${JSON.stringify({ deviations: reports.get(id).deviations, criteria: reports.get(id).criteria })}`, `セキュリティ: ${secure ? '専任が見る' : '含める'}`].join('\n'),
+      [brief(builds.get(id)), '', ...view(id), `作った側の申告: 違えた点 ${JSON.stringify(reports.get(id).deviations)}。基準ごとの確認は ${input.cli} through criteria ${input.cycle} --build ${id}`, `セキュリティ: ${secure ? '専任が見る' : '含める'}`].join('\n'),
       { label: `レビュー ${id}`, agentType: AGENT('change-reviewer') },
     ))
 
@@ -339,7 +338,29 @@ function nextStep() {
   return [...asks, ...dead, '同じ name に resumeFromRunId を添えて再開する（args のほかの値は変えない）'].join('。')
 }
 
-const result = { started: true, finished: stops.length === 0, next: nextStep(), agents, stops, builds: [...reports.values()] }
+/**
+ * メインに返す報告。返り値は起動した側の文脈に最後まで残り、約 12KB を超えると通知で切られて読み直しになるので、収まるまで1件ずつを縮める。
+ * 件数は減らさない（直さなかったことを、黙って落とさないため）。変えたファイルは diff facts、基準ごとの確認は through criteria で見られる
+ */
+function summaries() {
+  const bytes = (value) => [...JSON.stringify(value)].reduce((sum, letter) => sum + (letter.codePointAt(0) > 0x7f ? 3 : 1), 0)
+  const line = (value, limit) => (value.length <= limit ? value : `${value.slice(0, limit)}…`)
+  const make = (limit) => [...reports.values()].map(({ id, status, deviations, openFindings, rejected }) => ({
+    id, status,
+    deviations: deviations.map((item) => line(item, limit)),
+    openFindings: openFindings.map((item) => line(item, limit)),
+    rejected: rejected.map((item) => ({ finding: line(item.finding, limit), reason: line(item.reason, limit) })),
+  }))
+  for (const limit of [200, 120, 80]) {
+    const builds = make(limit)
+    if (bytes(builds) <= 8000 || limit === 80) {
+      if (JSON.stringify(builds) !== JSON.stringify(make(Infinity))) log(`報告の各行を ${limit} 字までに縮めました（全文は実行の記録にある）`)
+      return builds
+    }
+  }
+}
+
+const result = { started: true, finished: stops.length === 0, next: nextStep(), agents, stops, builds: summaries() }
 log(result.finished ? `終えました（エージェント ${agents} 体）` : `止まりました: ${stops.map((entry) => `${entry.build} ${entry.reason}`).join(' / ')}`)
 return result
 

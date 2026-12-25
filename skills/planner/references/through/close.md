@@ -23,8 +23,8 @@
 
 1. 永続ドキュメントを書く。所在は document-guide.md（`HK context through C` にも出る）。同意を得た文面と `overview` などの更新を、既存の形に合わせる。
    まだ無い文書は下の形で作り、document-guide.md の管理とパスを埋めて `HK docs link` で索引に載せる
-2. 外部連携が有効なら `HK external sync C`。続けて `HK cycle close C && HK validate C && HK pr body through C`
-3. 本文の下書きを `.tmp/hikyaku-pr-through.md` に書き、末尾に `pr body` の出力をそのまま貼る
+2. 外部連携が有効なら `HK external sync C`。続けて `HK cycle close C && HK validate C`
+3. 本文の下書きを `.tmp/hikyaku-pr-through.md` に書き、`HK pr body through C --draft` で、基準ごとの確認の表と差分の事実を入れる
 4. 全部コミットしてから `done` を報告し、記録をコミットして push する
 
 G10 が返ったら、同意の無い `decisions`・`constraints` の差分か、未決の事項が残っている。
@@ -49,16 +49,12 @@ PR の本文:
 ```markdown
 ## 何が変わるか            （使う人の言葉で数行）
 ## 見てほしいところ        （同意を得たこと / AI が決めたこと / 直さなかった指摘 / 運用する人がすること / 既存テストの変更。1件1行）
-## 受け入れ基準ごとの確認
-| 基準 | 何で確かめたか |
-|---|---|
-| US-1.1 | `tests/…` の「…」 |
-| US-1.2 | 未達。<決定の ID>: 受け入れた理由 |
 ## 永続ドキュメント        （書いたものと置き場）
 ビルドの実行: Workflow（エージェント 4 体） | Agent ツール（Workflow を使えなかった理由）
 ```
 
-表は `done` の報告で検査される。どの基準にも1行を置き、1列目は番号だけにする。手で確かめた・確かめていないものは、そう書く。「ビルドの実行:」の行も検査される。
+「見てほしいところ」には、`pr body` が出した「確かめていない基準」も入れる。表の行を直すなら、`HK through criteria C --record` に `US-1.1: …` の行を渡して
+`--draft` をやり直す。`done` の報告で、どの基準にも行があること、`未達` の行に決定の ID があること、「ビルドの実行:」の行が検査される。
 
 ## publish
 

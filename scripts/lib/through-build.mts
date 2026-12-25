@@ -100,6 +100,14 @@ export function estimateAgents(waves: string[][], security: boolean): { usual: n
   return { usual: builds * 2 + waves.length * (security ? 2 : 1), most: builds * 4 + waves.length * 3 };
 }
 
+/** ビルドごとの担当の基準。「ビルド」の節が無ければ、全基準が B1 の担当 */
+export function buildCriteria(cycle: CycleContext): Map<string, string[]> {
+  const read = (name: string): string => (existsSync(join(cycle.directory, name)) ? readFileSync(join(cycle.directory, name), "utf8") : "");
+  const planned = parseBuilds(read("design/design-delta.md"));
+  if (planned.length > 0) return new Map(planned.map((build) => [build.id, build.criteria]));
+  return new Map([["B1", [...new Set(definedCriteria(read("planning/user-stories.md")))]]]);
+}
+
 export function buildInput(
   config: ResolvedConfig,
   cycle: CycleContext,

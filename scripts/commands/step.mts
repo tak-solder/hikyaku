@@ -27,6 +27,7 @@ import {
   type StepResult,
 } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
+import { readStdin } from "../lib/stdin.mts";
 import { openCycle } from "../lib/workspace.mts";
 import { formatTokens, measureCurrent } from "../lib/session.mts";
 import { parseTokenAmount } from "../lib/tokens.mts";
@@ -813,13 +814,6 @@ register({
     if (reason !== undefined) process.stdout.write(`${JSON.stringify({ decision: "block", reason })}\n`);
   },
 });
-
-async function readStdin(): Promise<string> {
-  if (process.stdin.isTTY === true) return "";
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString("utf8");
-}
 
 /** PR を出したあとの修正の記録（step feedback） */
 function feedbackOf(opened: Opened): { at: string; summary: string; sources: string[] }[] {

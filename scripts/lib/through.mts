@@ -212,13 +212,13 @@ export function acceptanceProblem(config: ResolvedConfig, cycle: CycleContext): 
   const rows = draft.split("\n").filter((line) => line.trim().startsWith("|"));
   const criteria = definedCriteria(readFileSync(join(cycle.directory, "planning", "user-stories.md"), "utf8"));
   const rowsOf = (id: string): string[] => rows.filter((row) => (row.split("|")[1] ?? "").split(/[^A-Za-z0-9.-]+/).includes(id));
-  if (rows.length < 3) return "下書きに「受け入れ基準ごとの確認」の表がありません";
+  if (rows.length < 3) return "下書きに「受け入れ基準ごとの確認」の表がありません。through criteria --check で記録を確かめ、pr body through --draft で入れてください";
   const missing = criteria.filter((id) => rowsOf(id).length === 0);
   if (missing.length > 0) return `下書きの「受け入れ基準ごとの確認」の表に行の無い基準があります: ${missing.join(", ")}`;
   const decided = readLedger(cycle.directory).items.filter(consentDecided).map((item) => item.open.id);
   const unmet = criteria.filter((id) => rowsOf(id).some((row) => row.includes("未達") && !decided.some((item) => row.includes(item))));
   if (unmet.length > 0) {
-    return `未達の基準に、ユーザーの決定がありません: ${unmet.join(", ")}。ユーザーに尋ねて ledger open / ledger decide で記録し、その ID を行に書いてください`;
+    return `未達の基準に、ユーザーの決定がありません: ${unmet.join(", ")}。ユーザーに尋ねて ledger open / ledger decide で記録し、through criteria --record でその ID を書いてから、pr body through --draft をやり直してください`;
   }
   return undefined;
 }

@@ -10,7 +10,7 @@ import { ghRest, prRef } from "../lib/github.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { requirePhase, scopeFor } from "../lib/stack.mts";
-import { composePrBody, FACTS_BEGIN, FACTS_END, replaceFacts } from "./pr-body.mts";
+import { composePrBody, FACTS_BEGIN, FACTS_END, replaceGenerated } from "./pr-body.mts";
 
 /** gh の失敗の stderr（gh api は API のエラーの本文を stderr に出す） */
 function errorText(error: unknown): string {
@@ -185,7 +185,7 @@ register({
     "--body-file は本文を丸ごと差し替えます（追記ではありません）。--dry-run は書き込みません。",
     "",
     `--facts は、いまの PR の本文のうち目印（${FACTS_BEGIN} と ${FACTS_END}）の間だけを、pr body <phase> の出力で`,
-    "作り直します。人が書いた部分には触れません。目印が無ければ（以前の版で作った PR）、末尾に足します。",
+    "作り直します。通し実行では、受け入れ基準ごとの確認の表も、記録があれば作り直します。人が書いた部分には触れません。目印が無ければ（以前の版で作った PR）、末尾に足します。",
     "PR を作ったあとにレビューの指摘で直したとき、差分の事実（テストの削除・アサーションの変更など）を本文に",
     "反映するために使います。コミットも push もしません。--dry-run は差し替えた本文を出して書き込みません。",
     "マージの前にユーザーが同意する項目に決定が足りなければ、pr body と同じく終了コード 2 で止まります。",
@@ -234,7 +234,7 @@ async function updateFacts(
   } catch (error) {
     throw new HikyakuError(`PR ${pr} の本文を読めませんでした`, errorText(error).trim());
   }
-  const body = replaceFacts(current, composed.body);
+  const body = replaceGenerated(current, composed);
   const changed = body !== current;
   if (!dryRun && changed) {
     try {
