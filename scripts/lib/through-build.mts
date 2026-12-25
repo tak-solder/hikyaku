@@ -94,10 +94,10 @@ export function planWaves(builds: PlannedBuild[], files: string[]): { waves: str
   return { waves, notices };
 }
 
-/** エージェントの数の見込み。usual は指摘が無いとき、most は全ビルドに高の指摘が出て、専任のレビューも毎回要るとき */
+/** エージェントの数の見込み。usual は指摘が無いとき、most は全ビルドに高の指摘が出て、専任のレビューも毎回要るとき（検証は、直しのあとにもう1回） */
 export function estimateAgents(waves: string[][], security: boolean): { usual: number; most: number } {
   const builds = waves.flat().length;
-  return { usual: builds * 2 + waves.length * (security ? 2 : 1), most: builds * 4 + waves.length * 2 };
+  return { usual: builds * 2 + waves.length * (security ? 2 : 1), most: builds * 4 + waves.length * 3 };
 }
 
 export function buildInput(

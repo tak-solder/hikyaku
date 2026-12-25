@@ -6,7 +6,7 @@ export const meta = {
     { title: '実装', detail: 'ビルドごとに build-worker 1体。触るファイルが重ならないものは並行' },
     { title: '検証', detail: 'コミット・全体のテスト・セキュリティ専任が要るかの判定' },
     { title: 'レビュー', detail: 'ビルドごとに change-reviewer 1体。当たるときは security-reviewer を並行' },
-    { title: '直し', detail: '重要度が高・中の指摘だけを直す' },
+    { title: '直し', detail: '重要度が高・中の指摘と、数行で直せる低を直し、検証をもう1回通す' },
     { title: '2回目のレビュー', detail: '1回目に高の指摘があったときだけ、直しの差分を見る' },
   ],
 }
@@ -42,7 +42,7 @@ const WORK = object({
   files: { ...list(text), description: '変えた・足した・消したファイル（リポジトリルートから）' },
   criteria: list(object({ id: text, verifiedBy: { ...text, description: '確かめたテスト。確かめていなければ「未確認: 理由」。1文' } })),
   deviations: { ...list(text), description: '設計や基準と違えた点・解釈で決めた点。1件2文まで' },
-  rejected: { ...list(object({ finding: text, reason: text })), description: '直さなかった指摘と理由（それぞれ2文まで）。指摘を渡されていなければ空' },
+  rejected: { ...list(object({ id: { ...text, description: '指摘の番号（F1 など）' }, reason: { ...text, description: '直さなかった理由。2文まで' } })), description: '直さなかった指摘。指摘を渡されていなければ空' },
   decisions: { ...list(DECISION), description: 'ユーザーの判断が無いと進められないこと。無ければ空' },
 })
 const CHECK = object({
@@ -77,7 +77,15 @@ function cut(value, limit, where, keep = 'head') {
   log(`長いので切りました: ${where}（${value.length} 字 → ${limit} 字）`)
   return keep === 'tail' ? `（前略）${value.slice(-limit)}` : `${value.slice(0, limit)}（後略）`
 }
-const describe = (finding) => `[重要度 ${finding.severity}・確信度 ${finding.confidence}] ${finding.where} ${finding.what}（根拠: ${finding.evidence} / 直し方: ${finding.fix}）`
+/** 指摘の番号。直さなかった指摘は番号で返させ、元の指摘の1行に戻す */
+const numbered = new Map()
+const number = (finding) => {
+  const id = `F${numbered.size + 1}`
+  numbered.set(id, `[重要度 ${finding.severity}] ${finding.where} ${finding.what}`)
+  return { ...finding, id }
+}
+const describe = (finding) => `${finding.id} ${detail(finding)}`
+const detail = (finding) => `[重要度 ${finding.severity}・確信度 ${finding.confidence}] ${finding.where} ${finding.what}（根拠: ${finding.evidence} / 直し方: ${finding.fix}）`
 
 /** そのビルドの前提。同じビルドのエージェントには同じ文面を渡す */
 const brief = (build) => [
@@ -95,7 +103,7 @@ function merge(id, received) {
     ...received,
     criteria: received.criteria.map((item) => ({ ...item, verifiedBy: cut(item.verifiedBy, LIMITS.short, at('criteria')) })),
     deviations: received.deviations.map((item) => cut(item, LIMITS.short, at('deviations'))),
-    rejected: received.rejected.map((item) => ({ finding: cut(item.finding, LIMITS.short, at('rejected')), reason: cut(item.reason, LIMITS.short, at('rejected')) })),
+    rejected: received.rejected.map((item) => ({ finding: numbered.get(item.id) ?? cut(item.id, LIMITS.short, at('rejected')), reason: cut(item.reason, LIMITS.short, at('rejected')) })),
     decisions: received.decisions.map((item) => Object.fromEntries(Object.entries(item).map(([field, value]) => [field, cut(value, LIMITS.text, at('decisions'))]))),
   }
   const report = reports.get(id)
@@ -177,11 +185,41 @@ async function review(prompt, options) {
 }
 
 async function fix(targets) {
+  if (targets.length === 0) return []
+  phase('直し')
   const works = await each(targets, ({ id, items }) => run(
-    `${brief(builds.get(id))}\n\n実装は作業ツリーにある。次の指摘の箇所を直し、テストを通し直す。確信度が低いものは、起きるかを確かめてから直す。誤りだと思う指摘は、直さずに rejected に理由を書く。\n${lines(items)}`,
+    `${brief(builds.get(id))}\n\n実装は作業ツリーにある。次の指摘の箇所を直し、テストを通し直す。確信度が低いものは、起きるかを確かめてから直す。重要度が低のものは、範囲の中で数行で直せるものだけ直す。直さないもの（誤りだと思う・大きい・範囲の外）は、番号と理由を rejected に書く。\n${lines(items)}`,
     { label: `直し ${id}`, phase: '直し', agentType: AGENT('build-worker'), effort: 'medium', schema: WORK },
   ))
-  return works.map((work, index) => (work === null ? null : merge(targets[index].id, work)))
+  return works.map((work, index) => {
+    if (work === null) { stop(targets[index].id, null, '直しのエージェントが終わらなかった（再開するとやり直す）', ''); return null }
+    return merge(targets[index].id, work)
+  })
+}
+
+/** 答えを受けた直しでも残った判断。もう一度は止まらず、PR に並べる */
+const leftover = (ids, works) => works.forEach((work, index) => {
+  for (const decision of work?.decisions ?? []) reports.get(ids[index]).deviations.push(`直しのあとも判断が残っている: ${decision.what}`)
+})
+
+/** コミットして検証を通す。落ちたら1回だけ直し、それでも落ちればユーザーに上げる。直しを、検証を通さずに終えないために、書いたあとは必ずここを通る */
+async function verified(ids, since, name, key) {
+  let checked = await check(ids, since, name)
+  for (let round = 0; checked !== null && !checked.passed; round += 1) {
+    const failure = `全体の検証が落ちた: ${checked.failure}`
+    if (round === 0) await fix(ids.map((id) => ({ id, items: [`${failure}（自分の担当に関わるところだけ直す）`] })))
+    else {
+      const answerKey = `${ids.join('+')}:${key}:${round}`
+      const answer = answers[answerKey]
+      if (answer === undefined) { for (const id of ids) stop(id, answerKey, '直しても検証が通らない', checked.failure); return null }
+      if (answer.action === 'accept') { for (const id of ids) reports.get(id).deviations.push(`検証が通らないまま、ユーザーが受け入れた: ${answer.text}`); return checked }
+      leftover([ids[0]], await fix([{ id: ids[0], items: [failure, `ユーザーの答え: ${answer.text}`] }]))
+    }
+    if (stops.length > 0) return null
+    checked = await check(ids, since, '検証で落ちたところの直し')
+  }
+  if (checked === null) for (const id of ids) stop(id, null, '検証のエージェントが終わらなかった（再開するとやり直す）', '')
+  return checked
 }
 
 /** 1つの段（触るファイルが重ならず、依存も片づいたビルド）を終わりまで進める。次の段の基準のコミットを返す */
@@ -189,23 +227,12 @@ async function wave(ids, since) {
   await implement(ids)
   if (stops.length > 0) return since
 
-  let checked = await check(ids, since, '通し実行のビルド')
-  if (checked === null) { for (const id of ids) stop(id, null, '検証のエージェントが終わらなかった（再開するとやり直す）', ''); return since }
-  if (!checked.passed) {
-    phase('直し')
-    const works = await fix(ids.map((id) => ({ id, items: [`全体の検証が落ちた（自分の担当に関わるところだけ直す）: ${checked.failure}`] })))
-    if (works.includes(null)) { ids.forEach((id, index) => { if (works[index] === null) stop(id, null, '直しのエージェントが終わらなかった（再開するとやり直す）', '') }); return since }
-    checked = await check(ids, since, '検証で落ちたところの直し')
-    if (checked === null || !checked.passed) {
-      const key = `${ids.join('+')}:検証`
-      if (answers[key]?.action === 'fix') await fix([{ id: ids[0], items: [`全体の検証が通らない: ${checked === null ? '' : checked.failure}`, `ユーザーの答え: ${answers[key].text}`] }])
-      else if (answers[key] === undefined) { for (const id of ids) stop(id, key, '直しても検証が通らない', checked === null ? '' : checked.failure); return since }
-    }
-  }
-  const commit = checked === null ? since : checked.commit
+  const built = await verified(ids, since, '通し実行のビルド', '検証')
+  if (built === null) return since
+  const { commit } = built
 
   phase('レビュー')
-  const secure = input.security === true || (checked !== null && checked.securityRequired)
+  const secure = input.security === true || built.securityRequired
   const view = (id) => [
     `差分: git diff ${since}（未追跡のファイルを含む。対象は ${ids.length === 1 ? 'すべて' : `ビルド ${id} の変更: ${reports.get(id).files.join(', ')}`}）`,
     `差分の事実: ${input.cli} diff facts through ${input.cycle} --since ${since}`,
@@ -216,7 +243,7 @@ async function wave(ids, since) {
   ]
   const reviews = await each(jobs, ({ id, kind }) => kind === 'security'
     ? review(
-      [`差分: git diff ${since}（未追跡のファイルを含む）`, `当たった区分と場所: ${checked?.securityEvidence || '設計から、危険があると分かっている'}`, `設計: ${input.docs.design.join('、')}`].join('\n'),
+      [`差分: git diff ${since}（未追跡のファイルを含む）`, `当たった区分と場所: ${built.securityEvidence || '設計から、危険があると分かっている'}`, `設計: ${input.docs.design.join('、')}`].join('\n'),
       { label: `セキュリティ ${ids.join(', ')}`, agentType: AGENT('security-reviewer') },
     )
     : review(
@@ -231,55 +258,69 @@ async function wave(ids, since) {
     for (const finding of review.findings) {
       // 専任の指摘は、そのファイルを変えたビルドに返す
       const owner = kind === 'change' ? id : (ids.find((candidate) => reports.get(candidate).files.some((file) => finding.where.startsWith(file))) ?? id)
-      found.get(owner).push(finding)
+      found.get(owner).push(number(finding))
     }
-    for (const unmet of review.unmet) found.get(id).push({ severity: '高', confidence: '高', where: '受け入れ基準', what: unmet, evidence: 'レビュー', fix: '基準を満たす' })
+    for (const unmet of review.unmet) found.get(id).push(number({ severity: '高', confidence: '高', where: '受け入れ基準', what: unmet, evidence: 'レビュー', fix: '基準を満たす' }))
   })
   if (stops.length > 0) return since
 
-  for (const id of ids) reports.get(id).openFindings.push(...found.get(id).filter((finding) => finding.severity === '低').map(describe))
+  // 低も、文脈を持つ build-worker に渡す（メインが直すと、コードを読む量が増え、直しが誰の目も通らない）
+  const bySeverity = (id) => ['高', '中', '低'].flatMap((severity) => found.get(id).filter((finding) => finding.severity === severity))
   const targets = ids
-    .map((id) => ({ id, high: found.get(id).filter((finding) => finding.severity === '高').map(describe), middle: found.get(id).filter((finding) => finding.severity === '中').map(describe) }))
-    .map((target) => ({ ...target, items: [...target.high, ...target.middle] }))
+    .map((id) => ({ id, high: found.get(id).filter((finding) => finding.severity === '高').map(describe), items: bySeverity(id).map(describe) }))
     .filter((target) => target.items.length > 0)
-  if (targets.length > 0) {
-    phase('直し')
-    const works = await fix(targets)
-    targets.forEach(({ id }, index) => {
-      if (works[index] === null) stop(id, null, '直しのエージェントが終わらなかった（再開するとやり直す）', '')
-      else if (works[index].decisions.length > 0 && answers[`${id}:直し`] === undefined) stop(id, `${id}:直し`, 'ユーザーの判断が要る', works[index].decisions)
-      else if (works[index].decisions.length > 0) reports.get(id).deviations.push(`ユーザーの答え: ${answers[`${id}:直し`].text}`)
-    })
-    if (stops.length > 0) return since
-    await fix(targets.filter(({ id }, index) => works[index].decisions.length > 0 && answers[`${id}:直し`].action === 'fix').map(({ id }) => ({ id, items: [`ユーザーの答えに沿って直す: ${answers[`${id}:直し`].text}`] })))
+  if (targets.length === 0) return finish(ids, commit)
 
-    const again = targets.map((target, index) => ({ ...target, work: works[index] })).filter((target) => target.high.length > 0)
-    if (again.length > 0) {
-      phase('2回目のレビュー')
-      const seconds = await each(again, ({ id, high, work }) => review(
-        [
-          '2回目。直しの差分だけを対象にする。',
-          `直しの差分: git diff ${commit} -- ${work.files.map(quote).join(' ')}（未追跡のファイルを含む）`,
-          `前回の高の指摘:\n${lines(high)}`,
-          `直さなかった指摘と理由: ${JSON.stringify(work.rejected)}`,
-        ].join('\n'),
-        { label: `2回目 ${id}`, phase: '2回目のレビュー', agentType: AGENT('change-reviewer') },
-      ))
-      again.forEach(({ id }, index) => {
-        if (seconds[index] === null) { stop(id, null, '2回目のレビューのエージェントが終わらなかった（再開するとやり直す）', ''); return }
-        const left = seconds[index].findings
-        reports.get(id).openFindings.push(...left.filter((finding) => finding.severity !== '高').map(describe))
-        const high = left.filter((finding) => finding.severity === '高').map(describe)
-        if (high.length === 0) return
-        const key = `${id}:レビュー`
-        if (answers[key] === undefined) stop(id, key, '2回目のレビューでも重要度が高の指摘が残った', high)
-        else reports.get(id).openFindings.push(...high.map((finding) => `${finding} → ユーザーの答え: ${answers[key].text}`))
-      })
-      if (stops.length > 0) return since
-      // 答えが「直す」なら、答えに沿って1回直す。3回目のレビューは行わず、メインの検証で確かめる
-      await fix(again.filter(({ id }) => answers[`${id}:レビュー`]?.action === 'fix').map(({ id }) => ({ id, items: [`ユーザーの答えに沿って直す: ${answers[`${id}:レビュー`].text}`] })))
-    }
+  const works = await fix(targets)
+  if (stops.length > 0) return since
+  const asked = targets.filter((_, index) => works[index].decisions.length > 0)
+  for (const { id } of asked) {
+    const answer = answers[`${id}:直し`]
+    if (answer === undefined) stop(id, `${id}:直し`, 'ユーザーの判断が要る', works[targets.findIndex((target) => target.id === id)].decisions)
+    else reports.get(id).deviations.push(`ユーザーの答え: ${answer.text}`)
   }
+  if (stops.length > 0) return since
+  const answered = asked.filter(({ id }) => answers[`${id}:直し`].action === 'fix')
+  leftover(answered.map(({ id }) => id), await fix(answered.map(({ id }) => ({ id, items: [`ユーザーの答えに沿って直す: ${answers[`${id}:直し`].text}`] }))))
+  if (stops.length > 0) return since
+
+  const fixed = await verified(targets.map(({ id }) => id), commit, 'レビューの指摘の直し', '直しの検証')
+  if (fixed === null) return since
+  if (fixed.securityRequired && !secure) for (const { id } of targets) reports.get(id).deviations.push('直しの差分がセキュリティの区分に当たった（専任のレビューは見ていない）')
+
+  const again = targets.map((target, index) => ({ ...target, work: works[index] })).filter((target) => target.high.length > 0)
+  if (again.length === 0) return finish(ids, fixed.commit)
+  phase('2回目のレビュー')
+  const seconds = await each(again, ({ id, high, work }) => review(
+    [
+      '2回目。直しの差分だけを対象にする。',
+      `直しの差分: git diff ${commit} -- ${reports.get(id).files.map(quote).join(' ')}（未追跡のファイルを含む）`,
+      `前回の高の指摘:\n${lines(high)}`,
+      `直さなかった指摘と理由: ${JSON.stringify(work.rejected)}`,
+    ].join('\n'),
+    { label: `2回目 ${id}`, phase: '2回目のレビュー', agentType: AGENT('change-reviewer') },
+  ))
+  again.forEach(({ id }, index) => {
+    if (seconds[index] === null) { stop(id, null, '2回目のレビューのエージェントが終わらなかった（再開するとやり直す）', ''); return }
+    const left = seconds[index].findings
+    reports.get(id).openFindings.push(...left.filter((finding) => finding.severity !== '高').map(detail))
+    const high = left.filter((finding) => finding.severity === '高').map(detail)
+    if (high.length === 0) return
+    const key = `${id}:レビュー`
+    if (answers[key] === undefined) stop(id, key, '2回目のレビューでも重要度が高の指摘が残った', high)
+    else reports.get(id).openFindings.push(...high.map((finding) => `${finding} → ユーザーの答え: ${answers[key].text}`))
+  })
+  if (stops.length > 0) return since
+  // 答えが「直す」なら、答えに沿って1回直す。3回目のレビューは行わず、検証で確かめる
+  const last = again.filter(({ id }) => answers[`${id}:レビュー`]?.action === 'fix').map(({ id }) => id)
+  if (last.length === 0) return finish(ids, fixed.commit)
+  leftover(last, await fix(last.map((id) => ({ id, items: [`ユーザーの答えに沿って直す: ${answers[`${id}:レビュー`].text}`] }))))
+  if (stops.length > 0) return since
+  const settled = await verified(last, fixed.commit, '2回目の指摘の直し', '2回目の直しの検証')
+  return settled === null ? since : finish(ids, settled.commit)
+}
+
+function finish(ids, commit) {
   for (const id of ids) reports.get(id).status = '終えた'
   return commit
 }

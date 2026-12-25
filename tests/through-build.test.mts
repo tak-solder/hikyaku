@@ -54,21 +54,21 @@ test("build workflow: 指摘が無ければ 実装 → 検証 → レビュー �
   assert.match(calls[2]?.prompt ?? "", /git diff c0c0c0c[\s\S]*セキュリティ: 含める/);
 });
 
-test("build workflow: 判定が当たれば専任を並行に足し、中だけなら直して2回目は行わない。低は直さず返す", async () => {
+test("build workflow: 判定が当たれば専任を並行に足し、低も一緒に直させて検証を通し、高が無ければ2回目は行わない", async () => {
   const { result, calls } = await workflow(input(), (call) =>
     call.label.startsWith("検証") ? passed({ securityRequired: true }) : call.label.startsWith("レビュー") ? review("中", "低") : standard(call));
-  assert.deepEqual(labels(calls), ["実装 B1", "検証 B1", "レビュー B1", "セキュリティ B1", "直し B1"]);
+  assert.deepEqual(labels(calls), ["実装 B1", "検証 B1", "レビュー B1", "セキュリティ B1", "直し B1", "検証 B1"]);
   assert.match(calls[2]?.prompt ?? "", /専任が見る/);
-  assert.match(calls[4]?.prompt ?? "", /指摘中/);
-  assert.doesNotMatch(calls[4]?.prompt ?? "", /指摘低/);
-  assert.match(result.builds[0]?.openFindings.join() ?? "", /指摘低/);
+  assert.match(calls[4]?.prompt ?? "", /F1 .*指摘中[\s\S]*F2 .*指摘低/);
+  assert.match(calls[5]?.prompt ?? "", /npm test[\s\S]*--since c1c1c1c/, "直しの差分も検証を通す");
+  assert.deepEqual(result.builds[0]?.openFindings, []);
 });
 
 test("build workflow: 高があれば直しの差分だけを2回目に見せ、まだ残れば3回目に進まず止まる。答えで終える", async () => {
   const reply: Reply = (call) => (/^(レビュー|2回目)/.test(call.label) ? review("高") : standard(call));
   const first = await workflow(input(), reply);
-  assert.deepEqual(labels(first.calls), ["実装 B1", "検証 B1", "レビュー B1", "直し B1", "2回目 B1"]);
-  assert.match(first.calls[4]?.prompt ?? "", /git diff c1c1c1c -- 'src\/a\.ts'/);
+  assert.deepEqual(labels(first.calls), ["実装 B1", "検証 B1", "レビュー B1", "直し B1", "検証 B1", "2回目 B1"]);
+  assert.match(first.calls[5]?.prompt ?? "", /git diff c1c1c1c -- 'src\/a\.ts'/);
   assert.equal(first.result.finished, false);
   assert.equal(first.result.stops[0]?.answerKey, "B1:レビュー");
 
@@ -76,8 +76,8 @@ test("build workflow: 高があれば直しの差分だけを2回目に見せ、
   assert.equal(accepted.result.finished, true);
   assert.deepEqual(accepted.calls, first.calls, "再開しても、終わったエージェントの指示は変わらない");
   const fixed = await workflow({ ...input(), answers: { "B1:レビュー": { action: "fix", text: "こう直す" } } }, reply);
-  assert.deepEqual(labels(fixed.calls).slice(5), ["直し B1"]);
-  assert.deepEqual(fixed.calls.slice(0, 5), first.calls);
+  assert.deepEqual(labels(fixed.calls).slice(6), ["直し B1", "検証 B1"]);
+  assert.deepEqual(fixed.calls.slice(0, 6), first.calls);
 });
 
 test("build workflow: 実装が判断を求めたら段の終わりで止まり、答えを渡すと続きだけを始める", async () => {
@@ -97,7 +97,25 @@ test("build workflow: 実装が判断を求めたら段の終わりで止まり�
 test("build workflow: 検証が落ちたら1回直し、まだ落ちれば止まる", async () => {
   const failing = await workflow(input(), (call) => (call.label.startsWith("検証") ? passed({ passed: false, failure: "x 失敗" }) : standard(call)));
   assert.deepEqual(labels(failing.calls), ["実装 B1", "検証 B1", "直し B1", "検証 B1"]);
-  assert.equal(failing.result.stops[0]?.answerKey, "B1:検証");
+  assert.equal(failing.result.stops[0]?.answerKey, "B1:検証:1");
+  const answered = await workflow({ ...input(), answers: { "B1:検証:1": { action: "fix", text: "こう直す" } } }, (call) => (call.label.startsWith("検証") ? passed({ passed: false, failure: "x 失敗" }) : standard(call)));
+  assert.deepEqual([labels(answered.calls).slice(4), answered.result.stops[0]?.answerKey], [["直し B1", "検証 B1"], "B1:検証:2"], "答えで直しても、通るまで先へ進めない");
+});
+
+test("build workflow: レビューの指摘の直しで検証が落ちたら、直すか止まるまで終えない。直さなかった指摘は番号から元の文に戻す", async () => {
+  let fixes = 0;
+  const reply: Reply = (call) => {
+    if (call.label.startsWith("レビュー")) return review("低");
+    if (call.label.startsWith("直し")) { fixes += 1; return work({ rejected: [{ id: "F1", reason: "範囲の外" }] }); }
+    return call.label.startsWith("検証") ? passed({ passed: fixes !== 1, failure: "壊れた", securityRequired: fixes > 0 }) : standard(call);
+  };
+  const { result, calls } = await workflow(input(), reply);
+  assert.deepEqual(labels(calls), ["実装 B1", "検証 B1", "レビュー B1", "直し B1", "検証 B1", "直し B1", "検証 B1"]);
+  assert.equal(result.finished, true);
+  assert.match(JSON.stringify(result.builds[0]), /\[重要度 低\] src\/a\.ts:1 指摘低.*範囲の外/);
+  assert.match(result.builds[0]?.deviations.join() ?? "", /専任のレビューは見ていない/);
+  const stopped = await workflow(input(), (call) => (call.label.startsWith("検証") && call.prompt.includes("レビューの指摘の直し") ? passed({ passed: false }) : call.label.startsWith("検証") && call.prompt.includes("検証で落ちた") ? passed({ passed: false }) : call.label.startsWith("レビュー") ? review("低") : standard(call)));
+  assert.equal(stopped.result.stops[0]?.answerKey, "B1:直しの検証:1");
 });
 
 test("build workflow: 読むだけのエージェントは1回だけやり直し、build-worker はやり直さずに止まる", async () => {
@@ -164,7 +182,7 @@ test("planWaves: 依存と触るファイルの重なりで段を分ける", () 
   assert.match(shared.notices.join(), /B1 と B2/);
   assert.throws(() => plan([build("B1", { dependsOn: ["B2"] }), build("B2", { dependsOn: ["B1"] })]), /循環/);
   assert.throws(() => plan([build("B1", { dependsOn: ["B9"] })]), /B9/);
-  assert.deepEqual(estimateAgents([["B1"]], false), { usual: 3, most: 6 });
+  assert.deepEqual(estimateAgents([["B1"]], false), { usual: 3, most: 7 });
 });
 
 test("parseBuilds: 決まった形の行を読み、崩れた行はエラーにする", () => {
