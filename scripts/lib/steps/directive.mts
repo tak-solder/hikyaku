@@ -429,7 +429,7 @@ export function renderDirective(directive: Directive, options: { full?: boolean 
     return lines.join("\n");
   }
 
-  lines.push(head, "", `${directive.kind}: ${directive.step}（${directive.title}）`, directive.section === undefined ? `指示: ${directive.read} を読んで行う` : `指示: ${directive.read} の「${directive.section}」の節（このセッションで読んでいれば読み直さない）`);
+  lines.push(head, "", `${directive.kind}: ${directive.step}（${directive.title}）`, directive.section === undefined ? `指示: ${directive.read} を読んで行う` : `指示: ${directive.read} の「${directive.section}」の節（いまの文脈に残っていれば読み直さない）`);
   if (directive.kind === "gate") {
     lines.push(`問いの ID: ${directive.ask}`);
     lines.push(directive.approval === "consent" ? `承認: 同意（${directive.approvalReason ?? ""}）` : "承認: 確認");

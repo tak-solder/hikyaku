@@ -225,6 +225,11 @@ function listTranscripts(directory: string): string[] {
   }
 }
 
+/** Claude Code が、プロジェクトごとの記録を置くディレクトリ */
+export function claudeProjectDirectories(env: Env): string[] {
+  return listDirectories(join(claudeConfigDir(env), "projects"));
+}
+
 export function findClaudeTranscript(env: Env, sessionId: string): string | undefined {
   for (const directory of listDirectories(join(claudeConfigDir(env), "projects"))) {
     const candidate = join(directory, `${sessionId}.jsonl`);

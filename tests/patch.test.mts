@@ -225,7 +225,11 @@ test("CLI: decisions・constraints の差分は、P1 で示した文面なら尋
   write(directory, "docs/hikyaku/document-guide.md", "# Document Guide\n\n| 論理名 | 管理 | パス | 概要 |\n|---|---|---|---|\n| overview | hikyaku | docs/overview.md | 構造 |\n| constraints | hikyaku | docs/constraints.md | 制約 |\n");
   write(directory, "docs/constraints.md", "# 制約\n\n## 件数\n\n- **制約**: 100 件まで\n");
   git(directory, "add", "-A");
-  git(directory, "commit", "-q", "-m", "guide", "--date", "2020-01-01T00:00:00Z");
+  // 始める前の状態は、記録の1秒前までのコミットで区切られるので、日時を過去にする
+  const dated = spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--amend", "-m", "guide"], {
+    cwd: directory, encoding: "utf8", env: { ...testEnvironment(), GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z" },
+  });
+  assert.equal(dated.status, 0, dated.stderr);
   built(t, directory, `${AGREED}\n## 同意する文面\n\n\`\`\`diff\n-- **制約**: 100 件まで\n+- **制約**: 50 件まで\n\`\`\`\n`);
   write(directory, "docs/overview.md", "# overview\n\n直した\n");
   write(directory, "docs/constraints.md", "# 制約\n\n## 件数\n\n- **制約**: 50 件まで\n");

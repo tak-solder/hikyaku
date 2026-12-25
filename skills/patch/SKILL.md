@@ -44,6 +44,8 @@ HK patch start <slug> [--cycle <cycle>] --build-title "<依頼の要約>" && HK 
 - 未初期化と出たら `/hikyaku:init` を案内して終える
 
 `step next` と `step report` は、次に判断が要る点までのまとまりを1つ返す。その「指示」が指す節を、その段階に入ったときに読む。
+文脈が圧縮されたあとは、`HK step next U` で現在地と指す節を取り戻して読み直す。合意は値の `draft` のファイルか PR の本文、ビルドの途中の入力と答えは
+`HK build input U --resume` にある。
 
 ## 進め方
 

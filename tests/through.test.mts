@@ -250,6 +250,7 @@ test("手順書: 通し実行でメインが読む量が上限に収まり、既
   assert.ok(total <= 30_000, `${total} バイト`);
   assert.ok(Buffer.byteLength(skill) <= 8_000, "圧縮のあとに付け直されるのは、スキルの先頭の約 5,000 トークンだけ");
   assert.equal(/^## (.+)$/m.exec(skill)?.[1], "ユーザーの同意で止まる点", "止まる点を先頭に置く");
+  assert.match(skill, /圧縮されたあとは、`HK step next through C`[\s\S]*build input U --resume/, "現在地とビルドの入力を取り戻す手順も、付け直される SKILL.md に置く");
   for (const text of stages) assert.doesNotMatch(text, /skills\/|steps\//);
   // $ARGUMENTS を書くとチケットの全文がもう一度載り、置き場が1つも無いとホストが末尾に全文を足す
   assert.doesNotMatch(skill, /\$ARGUMENTS/);

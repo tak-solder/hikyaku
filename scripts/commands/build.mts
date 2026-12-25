@@ -2,7 +2,8 @@
 
 import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
 import { isPatchPhase, type Phase } from "../lib/branch.mts";
-import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseCriteriaLines, readCriteria, recordCriteria } from "../lib/criteria-record.mts";
+import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseRecordLines, readCriteria, readNotes, recordCriteria, unreported } from "../lib/criteria-record.mts";
+import { BUILD_RUN_EXCLUDE_LINE, findRunId, parseAnswers, readBuildRun, writeBuildRun, type BuildRun } from "../lib/build-run.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { gitSync } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
@@ -27,9 +28,10 @@ function target(args: ParsedArgs, operands: string[]): { phase: Phase; scope: Sc
 register({
   name: "build input",
   summary: "通し実行と patch のビルドを進める Workflow（hikyaku:build）の入力と、起動するエージェントの数の見込みを出す",
-  usage: "hikyaku build input <through|patch-YYYYMM-slug> [<cycle>] --tests <コマンド> [--rules <パス,...>] [--security] [--continuing] [--no-fetch] [--root <path>] [--json]",
-  options: ["tests", "rules", "security", "continuing", "no-fetch"],
+  usage: "hikyaku build input <through|patch-YYYYMM-slug> [<cycle>] --tests <コマンド> [--rules <パス,...>] [--security] [--continuing] [--no-fetch] | --resume | --answer <キー=fix|accept:答え> [--dry-run] [--root <path>] [--json]",
+  options: ["tests", "rules", "security", "continuing", "no-fetch", "resume", "answer"],
   maxOperands: 2,
+  writes: true,
   details: [
     "design-delta.md の「ビルド」の節（無ければ全基準を1つのビルドにする）から、ビルドと段を決めます。",
     "",
@@ -45,14 +47,40 @@ register({
     "  --security    差分の判定に関わらず、セキュリティ専任のレビューを起動する",
     "  --continuing  前の実行を再開できないとき（別のセッションなど）。作業ツリーにある変更の続きから始める",
     "",
+    "  --answer      止まった理由への答えを控えに足し、再開で渡す answers と Run ID だけを出す（\"B1:レビュー=fix:Q13 の答えに沿う\"）",
+    "  --resume      起動したときの args と、ここまでの答えと、Run ID を出す（文脈の圧縮や中断のあとに、同じ入力で再開するため）",
+    "",
+    "起動の入力は .tmp/ に控えます。始めた実行が見つかるときに同じ形で作り直そうとすると、最初からやり直しになるので止めます。",
+    "",
     "エージェントの数の見込みは、ユーザーに示すだけで止まりません。多いほうの見込みが [agents] build_limit を超えるときだけ、",
     "confirm: true を返し、始める前に尋ねます（既定では上限なし）。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const { phase, scope } = target(args, operands);
+    const { repoRoot } = scope.config;
+    const unit = criteriaUnit(phase, scope.context);
+    const saved = readBuildRun(repoRoot, unit);
+    const dryRun = flagBoolean(args, "dry-run");
+    const answer = flagString(args, "answer");
+    if (flagBoolean(args, "resume") || answer !== undefined) {
+      if (saved === undefined) throw new HikyakuError("起動したビルドの入力の控えがありません", "build input --tests … --continuing で、作業ツリーの続きから始めてください。");
+      const run: BuildRun = { args: saved.args, answers: { ...saved.answers, ...(answer === undefined ? {} : parseAnswers(answer)) } };
+      if (answer !== undefined && !dryRun) writeBuildRun(repoRoot, unit, run);
+      const runId = findRunId(run);
+      const input = { ...run.args, ...(Object.keys(run.answers).length === 0 ? {} : { answers: run.answers }) };
+      emit({ workflow: "hikyaku:build", resumeFromRunId: runId ?? null, args: input, dryRun }, () => [
+        `resumeFromRunId: ${runId ?? "（見つかりません。起動の結果か完了の通知にある Run ID を使う）"}`,
+        ...(answer === undefined
+          ? ['Workflow の name: "hikyaku:build"。args:', JSON.stringify(input)]
+          : [`answers: ${JSON.stringify(run.answers)}`, "args のほかの値は、起動のときと同じ（手元に無ければ --resume で全体を出す）"]),
+      ].join("\n"));
+      return;
+    }
     const tests = flagString(args, "tests")?.trim();
     if (tests === undefined || tests === "") throw new HikyakuError("--tests に、全体のテスト・型検査・lint のコマンドを指定してください", '例: --tests "npm test && npx tsc --noEmit"');
     const continuing = flagBoolean(args, "continuing");
+    const running = saved === undefined || continuing ? undefined : findRunId(saved);
+    if (running !== undefined) throw new HikyakuError(`このビルドは始めています（${running}）`, "続けるなら --resume の args と Run ID で再開してください。ビルドの分け方を変えて作業ツリーの続きから始めるなら --continuing を付けます。");
     // 始めの基準は今のコミット（企画と設計の文書を、レビューする差分に入れない）。続きからなら、前の実行のコミットも見る
     const head = gitSync(scope.config.repoRoot, ["rev-parse", "HEAD"])?.trim();
     const prBase = continuing ? (await resolvePrBase(scope, phase, { fetch: !flagBoolean(args, "no-fetch") })).ref : undefined;
@@ -65,6 +93,10 @@ register({
       ? buildInput(scope.config, scope.context as CycleContext, options)
       : patchBuildInput(scope.config, phase, scope.context, "合意した変更を作る", options);
     if (scope.config.review.code.provider.provider === "codex") notices.push("コードレビューは [review] の codex ではなく、サブエージェントが行います");
+    if (!dryRun) {
+      addGitExclude(repoRoot, BUILD_RUN_EXCLUDE_LINE);
+      writeBuildRun(repoRoot, unit, { args: input, answers: {} });
+    }
     const agents = estimateAgents(input.waves, security);
     const limit = scope.config.agents.buildLimit;
     const confirm = limit !== undefined && agents.most > limit;
@@ -86,16 +118,19 @@ register({
 
 register({
   name: "build criteria",
-  summary: "通し実行と patch で、受け入れ基準ごとに何で確かめたかを記録し、漏れを確かめる（PR の表は pr body が作る）",
-  usage: "hikyaku build criteria <through|patch-YYYYMM-slug> [<cycle>] [--build <B1,...>] [--record | --check] [--dry-run] [--root <path>] [--json]",
-  options: ["build", "record", "check"],
+  summary: "通し実行と patch で、受け入れ基準ごとに何で確かめたかと、設計と違えた点を記録し、漏れを確かめる（PR の表は pr body が作る）",
+  usage: "hikyaku build criteria <through|patch-YYYYMM-slug> [<cycle>] [--build <B1,...>] [--record | --check | --notes] [--dry-run] [--root <path>] [--json]",
+  options: ["build", "record", "check", "notes"],
   maxOperands: 2,
   writes: true,
   details: [
     "  --record   標準入力の `US-1.1: 何で確かめたか` の行を記録する（1基準1行。同じ基準は書き換え）。テストはパスをバッククォートで囲み、",
     "             確かめていなければ「未確認: 理由」、満たさないまま出すなら「未達。<決定の ID>: 理由」と書く。",
     "             --build B1 でそのビルドの記録、省くとメインのセッションの記録になり、ビルドの記録より優先する",
-    "  --check    担当の基準（--build を省けば全基準）に記録があり、指しているファイルが在るかを確かめる。足りなければ終了コード 2",
+    "             `違えた点: …`（無ければ「なし」）と `直さなかった指摘: …` の行も受け付ける。書き足すだけで、前の行は消えない",
+    "  --check    担当の基準（--build を省けば全基準）に記録があり、指しているファイルが在り、違えた点（なしを含む）が",
+    "             報告されているかを確かめる。足りなければ終了コード 2",
+    "  --notes    違えた点と直さなかった指摘だけを並べる（PR の「見てほしいところ」を書く前に1回読む）",
     "  指定なし   記録を並べる",
     "",
     "記録は .tmp/ に置き、git の除外に足します。PR の本文になる途中のもので、サイクルには残しません。",
@@ -112,25 +147,32 @@ register({
 
     if (flagBoolean(args, "record")) {
       if (ids.length > 1) throw new HikyakuError("--record の --build は1つだけです");
-      const entries = parseCriteriaLines(await readStdin(), defined);
+      const entries = parseRecordLines(await readStdin(), defined);
+      const recorded = [...Object.keys(entries.criteria), ...entries.notes];
       const dryRun = flagBoolean(args, "dry-run");
       if (!dryRun) {
         addGitExclude(repoRoot, CRITERIA_EXCLUDE_LINE);
         recordCriteria(repoRoot, unit, ids[0] ?? MAIN_OWNER, entries);
       }
-      emit({ recorded: Object.keys(entries), dryRun }, () => `${dryRun ? "記録します（--dry-run）" : "記録しました"}: ${Object.keys(entries).join(", ")}`);
+      emit({ recorded, dryRun }, () => `${dryRun ? "記録します（--dry-run）" : "記録しました"}: ${recorded.length} 行`);
+      return;
+    }
+    const notes = readNotes(repoRoot, unit, ids.length === 0 ? undefined : ids);
+    if (flagBoolean(args, "notes")) {
+      emit(notes, () => (notes.length === 0 ? "違えた点・直さなかった指摘はありません" : notes.map((note) => `- ${note}`).join("\n")));
       return;
     }
     const records = readCriteria(repoRoot, unit, ids.length === 0 ? undefined : ids);
     const expected = ids.length === 0 ? defined : defined.filter((id) => ids.some((build) => planned.get(build)?.includes(id)));
     if (!flagBoolean(args, "check")) {
-      emit(Object.fromEntries(records), () => (records.size === 0 ? "記録はありません" : [...records].map(([id, text]) => `${id}: ${text}`).join("\n")));
+      emit({ criteria: Object.fromEntries(records), notes }, () => (records.size + notes.length === 0 ? "記録はありません" : [...[...records].map(([id, text]) => `${id}: ${text}`), ...notes].join("\n")));
       return;
     }
-    const problems = criteriaProblems(repoRoot, expected, records);
+    const silent = unreported(repoRoot, unit, ids.length === 0 ? [...planned.keys()] : ids);
+    const problems = [...criteriaProblems(repoRoot, expected, records), ...(silent.length === 0 ? [] : [`違えた点の報告がありません（無ければ「違えた点: なし」）: ${silent.join(", ")}`])];
     const open = expected.filter((id) => isOpen(records.get(id) ?? ""));
     emit({ ok: problems.length === 0, problems, open }, () =>
-      [...problems, `記録: ${expected.filter((id) => records.has(id)).length} / ${expected.length} 件`, ...open.map((id) => `確かめていない: ${id}: ${records.get(id)}`)].join("\n"),
+      [...problems, `記録: ${expected.filter((id) => records.has(id)).length} / ${expected.length} 件${notes.length === 0 ? "" : `。違えた点・直さなかった指摘 ${notes.length} 件（--notes）`}`, ...open.map((id) => `確かめていない: ${id}: ${records.get(id)}`)].join("\n"),
     );
     if (problems.length > 0) throw new ValidationError(problems);
   },

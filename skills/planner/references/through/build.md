@@ -20,23 +20,31 @@ HK build input U --tests "<全体のテスト && 型検査 && lint>" [--rules <�
 
 ### 結果
 
-返り値の `next` に沿って進める。`stops` は止まった理由、`builds` はビルドごとの報告。
+返り値の `next` に沿って進める。`stops` は止まった理由、`remarks` はまだ返していない残りの指摘だけ。前の段の報告は繰り返されないので、実行の記録を読み直さない。
 
-再開は、同じ `name: "hikyaku:build"` に、起動の結果の Run ID を `resumeFromRunId` として添え、同じ `args` へ `answers` だけを足して渡す。終わったエージェントは結果が使い回される。
-`args` のほかの値を変えると、やり直しになる。
+止まったら、チケット・questions.md・設計・`constraints` から答えが決まるものは、それで答える（決めた根拠を PR に書く）。決まらないものを、問いの形で
+尋ねる。同意を得た設計を変える直しは、レビューが動かして確かめた結果と、変えないと起きることを添える。答えは questions.md に書き、次で控える。
 
-`action` は、`fix`（答えに沿って直す・続ける）か `accept`（このまま受け入れる）。満たせない基準を受け入れるなら `--type risk --loses` で記録し、
-その ID を PR の表に入れる（`echo "US-1.2: 未達。<ID>: 受け入れた理由" | HK build criteria U --record`）。答えが設計を変えるなら、再開せずに design-delta.md を直し、`design` を `done` で報告し直す。
-patch では、未達のまま出す受け入れは無い。合意を変える答えなら、再開せずに下書きを直し、`scope` を `done` で報告し直して P1 で合意を取り直す。
+```bash
+HK build input U --answer "<answerKey>=fix|accept:<結論の1文（Q13）>" && git add -A && git commit -qm "<何の答えか>"
+```
 
-別のセッションで再開して `nothing to resume` と出たら、`HK build input … --continuing` の `args` で始める（作業ツリーの続きから進む）。
+再開は、同じ `name: "hikyaku:build"` に、出力の `resumeFromRunId` と、起動したときの `args` に `answers` だけを足したものを渡す。終わったエージェントは
+結果が使い回され、`args` のほかの値を変えるとやり直しになる。手元に `args` が無ければ（文脈の圧縮のあとなど）`HK build input U --resume` が全体を出す。
+
+- `fix` は答えに沿って直す・続ける、`accept` はこのまま受け入れる。答えは `Q13` のように番号で指し、全文を書き写さない（作業役が questions.md を読む）
+- 満たせない基準を受け入れるなら `--type risk --loses` で記録し、その ID を PR の表に入れる
+  （`echo "US-1.2: 未達。<ID>: 受け入れた理由" | HK build criteria U --record`）。patch には未達のまま出す受け入れは無い
+- 答えが設計や基準を変えるなら、先に design-delta.md を直して `design` を `done` で報告し直し（patch は下書きを直して `scope` から）、コミットしてから、
+  同じ `args` で再開する。ビルドの分け方が変わるときと、別のセッションで `nothing to resume` と出たときは、`HK build input … --continuing` の `args` で始める
+  （作業ツリーの続きから進む）
 
 ### Workflow が使えないとき
 
 ツールが無い・起動を拒まれたなら、`build input` の `args` の `waves` の順に、同じことを Agent ツールで行う。段の中のビルドは1つのメッセージで並行に起動する。
 
-1. `build-worker` に、目的・受け入れ基準と設計と規約のパス・範囲・確かめるコマンドと、基準ごとの確認を記録するコマンド
-   （`HK build criteria U --build B1 --record`）を渡す
+1. `build-worker` に、目的・受け入れ基準と設計と規約のパス・範囲・確かめるコマンドと、基準ごとの確認・違えた点・
+   直さなかった指摘を記録するコマンド（`HK build criteria U --build B1 --record`。行の形は `--help`）を渡す
 2. コミットしてテストと `HK build criteria U --build B1 --check` を実行し、`HK diff facts U --since <段の前のコミット>` を見る
 3. `change-reviewer` に、基準のコミット・文書のパス・担当の基準・後の段か別の担当に回した基準（未達に数えない）・作った側の申告を渡す。出力が「起動する」なら `security-reviewer` も同じメッセージで起動し、
    `change-reviewer` には「専任が見る」と伝える
@@ -46,11 +54,11 @@ patch では、未達のまま出す受け入れは無い。合意を変える�
 
 ### 確かめる
 
-`HK build criteria U --check && HK diff facts U` で、確かめていない基準と、テストの削除・スキップ・期待値の変更に基準か設計の根拠があるかを見る。検証は最後の直しのあとに通っているので、
+`HK build criteria U --check && HK build criteria U --notes && HK diff facts U` で、確かめていない基準、違えた点と直さなかった指摘、テストの削除・スキップ・期待値の変更に基準か設計の根拠があるかを見る。検証は最後の直しのあとに通っているので、
 テストを流し直さず、コードも読み直さない。
 
-- 根拠の無い変更や、`rejected`（直さなかった指摘と理由）のうち基準と設計に照らして直すべきものは、`build-worker` に渡す。返ってきたらコミットし、
-  全体のテストをここで実行して（出力は末尾だけを残す）、直しが検証を通ったことを確かめる。自分で直すと、コードを読む量がここに残り、直しを見る人もいなくなる
-- 残した `rejected`・`openFindings`・`deviations` は PR の「見てほしいところ」に入れる
+- 根拠の無い変更や、直さなかった指摘と `remarks` のうち基準と設計に照らして直すべきものは、`build-worker` に渡す。返ってきたらコミットし、全体のテストを
+  ここで実行して（出力は末尾だけを残す）、直しが検証を通ったことを確かめる。自分で直すと、コードを読む量がここに残り、直しを見る人もいなくなる
+- 残したものは PR の「見てほしいところ」に入れる。基準ごとの表は `pr body` が作るので、`build criteria` の全体を並べて読まない
 
 答えを待って止まるなら `failed` を報告する（`--reason` の形は directive の「使うコマンド」にある）。

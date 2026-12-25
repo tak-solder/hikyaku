@@ -1,6 +1,7 @@
 /**
  * 通し実行と patch の「受け入れ基準ごとに何で確かめたか」の記録。書くのは確かめた本人（build-worker）で、PR の表は pr body が組み立てる。
- * メインのセッションを経由させない（受け取って書き写すと、基準の数に比例して文脈が増えるため）。
+ * 設計と違えた点と、直さなかった指摘も一緒に記録する。メインのセッションを経由させず、最後に1回だけ読ませる
+ * （受け取って書き写すと、基準とビルドの数に比例して文脈が増えるため）。
  *
  * PR の本文になる途中のものなので、サイクルには残さず .tmp/ に置く。ビルドは並行に書くので、ビルドごとに1ファイル。
  * メインが足す行（未達の受け入れなど）は main に書き、同じ基準ではビルドの記録より優先する
@@ -19,47 +20,90 @@ const prefix = (unit: string): string => `hikyaku-criteria-${unit}-`;
 
 type Entries = Record<string, string>;
 
-function readEntries(path: string): Entries {
+export interface BuildRecords {
+  criteria: Entries;
+  /** `違えた点: …`・`直さなかった指摘: …` の行。「なし」は入れない */
+  notes: string[];
+  /** 違えた点を（なしも含めて）報告したか */
+  noted: boolean;
+}
+
+const NOTE = /^(?:[-*]\s+)?(違えた点|直さなかった指摘)\s*[:：]\s*(.+)$/;
+
+function readRecords(path: string): BuildRecords {
   try {
-    const value: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (typeof value === "object" && value !== null && Object.values(value).every((entry) => typeof entry === "string")) return value as Entries;
+    const value = JSON.parse(readFileSync(path, "utf8")) as Partial<BuildRecords> | null;
+    if (typeof value?.criteria === "object" && Array.isArray(value.notes)) return { criteria: value.criteria, notes: value.notes, noted: value.noted === true };
   } catch {
     // 下で同じ案内を出す
   }
   throw new HikyakuError(`基準ごとの確認の記録を読めません: ${path}`, "消して、build criteria --record で記録し直してください。");
 }
 
-/** 標準入力の `US-1.1: 何で確かめたか` の行を読む。読めない行・知らない番号はエラー */
-export function parseCriteriaLines(source: string, defined: string[]): Entries {
-  const entries: Entries = {};
+/** 標準入力の `US-1.1: 何で確かめたか`・`違えた点: …`・`直さなかった指摘: …` の行を読む。読めない行・知らない番号はエラー */
+export function parseRecordLines(source: string, defined: string[]): BuildRecords {
+  const records: BuildRecords = { criteria: {}, notes: [], noted: false };
   for (const line of source.split("\n").map((raw) => raw.trim()).filter((raw) => raw !== "")) {
+    const note = NOTE.exec(line);
+    if (note !== null) {
+      if (note[1] === "違えた点") records.noted = true;
+      if (!/^(なし|無し)[。.]?$/.test((note[2] as string).trim())) records.notes.push(`${note[1]}: ${note[2]}`);
+      continue;
+    }
     const match = /^(?:[-*]\s+)?((?:US|P)-\d+\.\d+)\s*[:：]\s*(.+)$/.exec(line);
-    if (match === null) throw new HikyakuError(`行を読めません: ${line}`, "形: US-1.1: `tests/a.test.ts` の「…」（1基準1行）");
+    if (match === null) throw new HikyakuError(`行を読めません: ${line}`, "形: US-1.1: `tests/a.test.ts` の「…」 / 違えた点: … / 直さなかった指摘: …（1件1行）");
     const id = match[1] as string;
     if (!defined.includes(id)) throw new HikyakuError(`合意に無い基準です: ${id}`);
-    entries[id] = match[2] as string;
+    records.criteria[id] = match[2] as string;
   }
-  if (Object.keys(entries).length === 0) throw new HikyakuError("記録する行がありません", "標準入力に「US-1.1: `tests/a.test.ts` の「…」」を1行ずつ渡してください。");
-  return entries;
+  if (Object.keys(records.criteria).length === 0 && records.notes.length === 0 && !records.noted) {
+    throw new HikyakuError("記録する行がありません", "標準入力に「US-1.1: `tests/a.test.ts` の「…」」を1行ずつ渡してください。");
+  }
+  return records;
 }
 
-export function recordCriteria(repoRoot: string, unit: string, owner: string, entries: Entries): void {
+export function recordCriteria(repoRoot: string, unit: string, owner: string, records: BuildRecords): void {
   const path = join(directory(repoRoot), `${prefix(unit)}${owner}.json`);
-  const merged = { ...(existsSync(path) ? readEntries(path) : {}), ...entries };
+  const before: BuildRecords = existsSync(path) ? readRecords(path) : { criteria: {}, notes: [], noted: false };
+  const merged: BuildRecords = {
+    criteria: { ...before.criteria, ...records.criteria },
+    notes: [...new Set([...before.notes, ...records.notes])],
+    noted: before.noted || records.noted,
+  };
   mkdirSync(directory(repoRoot), { recursive: true });
   writeFileSync(path, `${JSON.stringify(merged, null, 2)}\n`, "utf8");
+}
+
+/** 記録のファイルを書いた側（ビルドの番号順、main は最後） */
+function ownersOf(repoRoot: string, unit: string): string[] {
+  if (!existsSync(directory(repoRoot))) return [];
+  const found = readdirSync(directory(repoRoot))
+    .filter((name) => name.startsWith(prefix(unit)) && name.endsWith(".json"))
+    .map((name) => name.slice(prefix(unit).length, -".json".length));
+  const builds = found.filter((owner) => /^B\d+$/.test(owner)).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+  return [...builds, ...found.filter((owner) => owner === MAIN_OWNER)];
+}
+
+const recordsOf = (repoRoot: string, unit: string, owner: string): BuildRecords => readRecords(join(directory(repoRoot), `${prefix(unit)}${owner}.json`));
+
+/** 違えた点と直さなかった指摘。書いたビルドの番号を付ける */
+export function readNotes(repoRoot: string, unit: string, owners?: string[]): string[] {
+  return ownersOf(repoRoot, unit)
+    .filter((owner) => owners === undefined || owners.includes(owner))
+    .flatMap((owner) => recordsOf(repoRoot, unit, owner).notes.map((note) => `${owner} ${note}`));
+}
+
+/** 違えた点を報告していないビルド */
+export function unreported(repoRoot: string, unit: string, builds: string[]): string[] {
+  const owners = ownersOf(repoRoot, unit);
+  return builds.filter((id) => !owners.includes(id) || !recordsOf(repoRoot, unit, id).noted);
 }
 
 /** 基準ごとの記録。複数のビルドが同じ基準を担当していれば、番号の順に並べる。owners を渡すと、そのビルドの分だけ */
 export function readCriteria(repoRoot: string, unit: string, owners?: string[]): Map<string, string> {
   const result = new Map<string, string>();
-  if (!existsSync(directory(repoRoot))) return result;
-  const found = readdirSync(directory(repoRoot))
-    .filter((name) => name.startsWith(prefix(unit)) && name.endsWith(".json"))
-    .map((name) => name.slice(prefix(unit).length, -".json".length))
-    .filter((owner) => owner === MAIN_OWNER || /^B\d+$/.test(owner))
-    .sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
-  const read = (owner: string): [string, string][] => Object.entries(readEntries(join(directory(repoRoot), `${prefix(unit)}${owner}.json`)));
+  const found = ownersOf(repoRoot, unit);
+  const read = (owner: string): [string, string][] => Object.entries(recordsOf(repoRoot, unit, owner).criteria);
   for (const owner of found.filter((name) => name !== MAIN_OWNER && (owners === undefined || owners.includes(name)))) {
     for (const [id, text] of read(owner)) result.set(id, result.has(id) ? `${result.get(id)} / ${text}` : text);
   }

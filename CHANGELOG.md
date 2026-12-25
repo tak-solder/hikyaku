@@ -31,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **通し実行で、段をまたいで積もる量**: Workflow は、前の実行で返した報告を繰り返さない。設計と違えた点と直さなかった指摘は `build-worker` が `build criteria --record` で記録し、メインは最後に `--notes` で1回だけ読む。止まった理由への答えは `build input --answer` で控え、`questions.md` の番号で指す
+- **文脈の圧縮のあとの再開**: `hikyaku build input --resume` が、起動した入力・答え・Run ID を返す。始めたビルドの入力を作り直そうとすると、最初からやり直しになるので止める
 - **所要時間**: 通し実行と patch は、作業にかかる時間を見積もって伝えない。尋ねられたら、終えた段の実際の時間と残りの段の数を答える
 - **通し実行のエージェントの数**: 目安を超えうるときも、止まって尋ねずに1行で示して進める。止めたいときは `[agents] build_limit` に上限を書く
 - **planner**: チケットの全文を、スキルの本文にもう一度載せない（引数は1語目だけを受け取る）

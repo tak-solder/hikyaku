@@ -27,6 +27,8 @@ const BOOLEAN_FLAGS = new Set([
   "record",
   "check",
   "draft",
+  "resume",
+  "notes",
   "defer",
   "security",
   "continuing",

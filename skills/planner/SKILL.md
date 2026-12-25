@@ -68,7 +68,9 @@ directive の「異議」に当たる答え（ユーザー自身の宣言や記�
 | 未初期化 | `/hikyaku:init` を代行してからやり直す |
 
 `step next` と `step report` は、次に判断が要る点までのまとまりを1つ返す。その「指示」が、段階の手順書（plan / design / build / close.md）の節を指すので、
-その段階に入ったときにその1ファイルを読む。ほかのスキルの手順書は、この経路では使わない。
+その段階に入ったときにその1ファイルを読む。
+文脈が圧縮されたあとは、`HK step next through C` で現在地と指す節を取り戻して読み直す。ビルドの途中なら `HK build input U --resume` が、起動した入力・答え・
+Run ID を返す。決まったことは questions.md・design-delta.md と `HK ledger list C` にある。ほかのスキルの手順書は、この経路では使わない。
 
 ## 進め方
 

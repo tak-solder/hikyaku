@@ -241,8 +241,8 @@ patch（`patch-YYYYMM-slug`）は、サイクルに属さなければ `<cycle>` 
 | `review action` | コード・セキュリティの指摘の妥当性を判断したあと、対応確認と再レビューの要否を設定から決めるとき。合意との突き合わせ（`doc --context agreement`）の指摘にも使い、こちらは1回で終わって止まらない |
 | `revisits [--within <日数>]` | ADR と constraints の再評価条件のうち、期日の過ぎたもの・近いもの（既定 60 日以内）を確かめるとき。`start plan` と navigator も同じ一覧を示す |
 | `gate brief G1\|G4\|G8 <phase> [<cycle>]` | G1・G4・G8 でユーザーに示す中身を組み立てるとき。G1 は AI が補った受け入れ基準と、出所を確かめられないものを出す。G4 は境界（`[boundaries]`）の変更と G3 の申告に無い重い領域（`contracts.md` があればその全文も）と、運用する人の行動を変えること、G8 は「（解釈）」の行・テストの例外・備えない障害・未対応の受け入れ基準だけを出す。全文は `--full`（architect の G4・builder の G8 の手順が使う） |
-| `build input <through\|patch-…> [<cycle>] --tests <コマンド>` | 通し実行と patch のビルドを始めるとき（通常は手順が呼ぶ）。設計の「ビルド」の節から段を決め、Workflow（`hikyaku:build`）に渡す入力と、起動するエージェントの数の見込みを出す |
-| `build criteria <through\|patch-…> [<cycle>]` | 通し実行と patch で、受け入れ基準ごとに何で確かめたかを記録し（`--record`）、漏れを確かめる（`--check`）とき（通常は `build-worker` と検証が呼ぶ）。PR の表は `pr body` がこの記録から作る |
+| `build input <through\|patch-…> [<cycle>] --tests <コマンド>` | 通し実行と patch のビルドを始めるとき（通常は手順が呼ぶ）。設計の「ビルド」の節から段を決め、Workflow（`hikyaku:build`）に渡す入力と、起動するエージェントの数の見込みを出す。`--answer` は止まった理由への答えを控え、`--resume` は起動した入力・答え・Run ID を取り戻す（文脈の圧縮や中断のあと） |
+| `build criteria <through\|patch-…> [<cycle>]` | 通し実行と patch で、受け入れ基準ごとに何で確かめたかと、設計と違えた点・直さなかった指摘を記録し（`--record`）、漏れを確かめ（`--check`）、違えた点だけを読む（`--notes`）とき（通常は `build-worker` と検証が呼ぶ）。PR の表は `pr body` がこの記録から作る |
 | `diff facts <build-NN\|through\|patch-…> [<cycle>]` | （`through` と patch では、セキュリティ専任のレビューが要るかの判定も添える） 合意との突き合わせの前に、テストの削除・スキップ・アサーションの変更・設定の宣言の変更・合意の文書の書き換えを差分から事実として並べるとき。`--format pr` は PR 本文の節を組み立てる（builder の PR の手順が貼る） |
 | `review resolve <kind> <phase> [<cycle>]` | レビューをどのプロバイダ・モデル・回数で、どう起動するか確かめるとき |
 | `review run <kind> <phase> [<cycle>]` | コードやセキュリティのレビューを別プロセスで実行するとき（builder が呼ぶ）。Codex で動かす doc-reviewer も同じ |
