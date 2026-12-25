@@ -210,7 +210,7 @@ register({
       }
     }
     emit({ pr: ref.number, updated: !dryRun, dryRun }, () =>
-      dryRun ? `PR #${ref.number} の本文を差し替えます（--dry-run）` : `PR #${ref.number} の本文を差し替えました`,
+      dryRun ? `PR #${ref.number} の本文を差し替えます（--dry-run）` : `PR #${ref.number} の本文を、渡したファイルの中身に差し替えました（読み返して確かめなくてよい）`,
     );
   },
 });

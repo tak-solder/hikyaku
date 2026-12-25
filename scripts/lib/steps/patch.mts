@@ -102,6 +102,7 @@ export const PATCH_STEPS: SkillSteps = {
       accepts: (ctx) => agreementProblem(ctx.config.repoRoot, ctx.unit),
       args: (ctx) => ({
         draft: draftPath(ctx.unit),
+        estimateLimit: formatK(ctx.config.peakBands.estimateLimit),
         cycle: ctx.cycle?.name ?? "なし",
         app: ctx.config.app === undefined ? "なし" : { ...ctx.config.app.axes, areas: ctx.config.app.areas },
         boundaries: ctx.config.boundaries.external.length + ctx.config.boundaries.internal.length === 0 ? "なし" : ctx.config.boundaries,
@@ -132,6 +133,7 @@ export const PATCH_STEPS: SkillSteps = {
       escalates: true,
       commands: (ctx) => [
         `手順書の U は ${unitOf(ctx)}`,
+        `HK build input ${unitOf(ctx)} --tests "<全体のテスト>" --rules <constraints など> --places "<scope で調べた、変える場所（ファイル:関数）・倣う先例・直すテスト>"`,
         'failed の --reason の形: "試したこと: … ⏎ 問題を変える選択肢: ⏎ - A: … 失うもの: … ⏎ - B: … 失うもの: … ⏎ 推奨: …"（⏎ は改行）',
       ],
     },

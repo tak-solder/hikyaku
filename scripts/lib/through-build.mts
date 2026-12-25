@@ -38,6 +38,8 @@ export interface BuildInput {
   waves: string[][];
   /** true なら、判定に関わらずセキュリティ専任のレビューを起動する（LLM は足すことだけできる） */
   security?: true;
+  /** 調べてある、変える場所・倣う先例・直すテスト（patch。作業役が探し直して、ファイルを全文で読まないように） */
+  places?: string;
   /** 前の実行を再開できず、作業ツリーの続きから始める */
   continuing?: true;
 }
@@ -131,13 +133,14 @@ function common(options: BuildOptions, unit: string, operand: string): Pick<Buil
 }
 
 /** patch の入力。合意（PR の本文の下書き）を受け入れ基準として、いつも1つのビルドで作る */
-export function patchBuildInput(config: ResolvedConfig, phase: string, cycle: CycleContext | undefined, goal: string, options: BuildOptions): { input: BuildInput; notices: string[] } {
+export function patchBuildInput(config: ResolvedConfig, phase: string, cycle: CycleContext | undefined, goal: string, options: BuildOptions & { places?: string | undefined }): { input: BuildInput; notices: string[] } {
   const problem = agreementProblem(config.repoRoot, phase);
   if (problem !== undefined) throw new HikyakuError(problem);
   const criteria = agreedItems(readDraft(config.repoRoot, phase) ?? "");
   return {
     input: {
       ...common(options, phase, `${phase}${cycle === undefined ? "" : ` ${cycle.name}`}`),
+      ...(options.places === undefined || options.places.trim() === "" ? {} : { places: options.places.trim() }),
       docs: { stories: draftPath(phase), design: [], rules: options.rules },
       builds: [{ id: "B1", goal, criteria, dependsOn: [], scope: [] }],
       waves: [["B1"]],

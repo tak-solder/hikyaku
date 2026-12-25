@@ -163,7 +163,7 @@ test("CLI: patch start は、ブランチと記録を作り、別の作業のブ
   assert.equal(asked.status, 2);
   assert.match(asked.stdout, /ユーザーに尋ねて/);
   git(directory, "switch", "-q", "main");
-  assert.match(succeeds(directory, "patch", "start", "list-sort"), new RegExp(`次: step next ${PHASE}$`, "m"));
+  assert.match(succeeds(directory, "patch", "start", "list-sort"), new RegExp(`次: step next ${PHASE}\\nコードは、.*要る行だけを読む`));
   assert.ok(existsSync(join(directory, ROOT_UNIT, "progress.jsonl")));
   assert.match(succeeds(directory, "patch", "start"), /再開/);
   write(directory, DRAFT, AGREED);
@@ -255,6 +255,8 @@ test("CLI: patch の build input と diff facts は、合意を基準にし、�
   built(t, directory);
   const input = json(directory, "build", "input", PHASE, "--tests", "npm test")["args"];
   assert.deepEqual([input["docs"]["stories"], input["builds"][0]["criteria"], input["waves"]], [DRAFT, ["P-1.1", "P-1.2"], [["B1"]]]);
+  assert.equal("places" in input, false);
+  assert.equal(json(directory, "build", "input", PHASE, "--tests", "npm test", "--places", "src/api/list.ts:sort")["args"]["places"], "src/api/list.ts:sort");
   assert.match(input["commands"]["facts"], new RegExp(`diff facts ${PHASE}$`));
   const judge = () => json(directory, "diff", "facts", PHASE, "--no-fetch", "--format", "security") as unknown as { required: boolean; signals: { title: string }[] };
   assert.equal(judge().required, false, "記録と下書きだけでは当たらない");

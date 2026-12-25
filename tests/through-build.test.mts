@@ -17,7 +17,7 @@ type Reply = (call: Call) => unknown;
 
 const work = (extra: object = {}) => ({ files: ["src/a.ts"], decisions: [], unfixed: [], ...extra });
 const passed = (extra: object = {}) => ({ commit: "c1c1c1c", passed: true, failure: "", securityRequired: false, securityEvidence: "[]", ...extra });
-const review = (...severities: string[]) => ({ findings: severities.map((severity) => ({ severity, confidence: "高", where: "src/a.ts:1", what: `指摘${severity}`, evidence: "e", fix: "f", userRisk: false })), unmet: [] });
+const review = (...severities: string[]) => ({ findings: severities.map((severity) => ({ severity, confidence: "高", where: "src/a.ts:1", what: `指摘${severity}`, evidence: "e", fix: "f", userRisk: false, consent: "" })), unmet: [] });
 const decision = { what: "w", tried: "t", options: "o", recommendation: "r" };
 
 const standard: Reply = (call) => (call.label.startsWith("検証") ? passed() : /レビュー|2回目|セキュリティ/.test(call.label) ? review() : work());
@@ -52,7 +52,7 @@ test("build workflow: 指摘が無ければ 実装 → 検証 → レビュー �
   assert.deepEqual([result.finished, result.agents, result.status["B1"]], [true, 3, "終えた"]);
   assert.deepEqual(calls.map((call) => call.agentType), ["hikyaku:build-worker", "hikyaku:build-checker", "hikyaku:change-reviewer"]);
   assert.match(calls[1]?.prompt ?? "", /npm test[\s\S]*build criteria through 001-test --build B1 --check[\s\S]*diff facts through 001-test --since c0c0c0c --format security/);
-  assert.match(calls[2]?.prompt ?? "", /git diff c0c0c0c[\s\S]*セキュリティ: 含める/);
+  assert.match(calls[2]?.prompt ?? "", /git diff -W c0c0c0c[\s\S]*セキュリティ: 含める/);
 });
 
 test("build workflow: 判定が当たれば専任を並行に足し、低も一緒に直させて検証を通し、高が無ければ2回目は行わない", async () => {
@@ -69,7 +69,7 @@ test("build workflow: 高があれば直しの差分だけを2回目に見せ、
   const reply: Reply = (call) => (/^(レビュー|2回目)/.test(call.label) ? review("高") : standard(call));
   const first = await workflow(input(), reply);
   assert.deepEqual(labels(first.calls), ["実装 B1", "検証 B1", "レビュー B1", "直し B1", "検証 B1", "2回目 B1"]);
-  assert.match(first.calls[5]?.prompt ?? "", /git diff c1c1c1c -- 'src\/a\.ts'/);
+  assert.match(first.calls[5]?.prompt ?? "", /git diff -W c1c1c1c -- 'src\/a\.ts'/);
   assert.equal(first.result.finished, false);
   assert.equal(first.result.stops[0]?.answerKey, "B1:レビュー");
 
@@ -122,6 +122,15 @@ test("build workflow: 残すと害が残る指摘を直さなかったら、重�
   assert.match(JSON.stringify(stopped.result.stops), /設計や README の記述は同意ではない.*外から届く/);
   assert.doesNotMatch(JSON.stringify(stopped.result.stops), /指摘中/);
   for (const unfixed of [[], ["F2"]]) assert.equal((await workflow(input(), reply(unfixed))).result.finished, true);
+
+  // ユーザーの同意が残る場所を示したときだけ止まらない。設計や README の記述では外れない
+  const cited = async (consent: string) => (await workflow(input(), (call) => (call.label.startsWith("セキュリティ") ? { ...risky, findings: [{ ...risky.findings[0], consent }] } : reply(["F1"])(call)))).result;
+  for (const consent of ["Q6", "合意の下書きの「同意する文面」", "docs/constraints.md の「受け入れたこと」"]) {
+    const result = await cited(consent);
+    assert.equal(result.finished, true, consent);
+    assert.match(result.remarks.join(), /同意済みとして残した危険: .*外から届く.*違えばユーザーに尋ねる/);
+  }
+  for (const consent of ["", "design-delta.md の「残る危険」", "README に注意がある"]) assert.equal((await cited(consent)).finished, false, consent);
 
   const accepted = await workflow({ ...input(), answers: { "B1:受け入れ": { action: "accept", text: "Q8" } } }, reply(["F1"]));
   assert.equal(accepted.result.finished, true);
@@ -225,7 +234,7 @@ test("build workflow: 答えを番号で指せば、questions.md の在処を作
 });
 
 test("build workflow: next が、答えのキーと再開のしかたを示す", async () => {
-  assert.match((await workflow(input(), standard)).result.next, /確かめる/);
+  assert.match((await workflow(input(), standard)).result.next, /確かめる.*全文は読まない/);
   const stopped = await workflow(input(), (call) => (call.label.startsWith("実装") ? work({ decisions: [decision] }) : standard(call)));
   assert.match(stopped.result.next, /チケット・questions\.md.*B1:実装:1.*resumeFromRunId/);
 });

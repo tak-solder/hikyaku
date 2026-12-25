@@ -62,7 +62,7 @@ const CHECK = object({
 })
 const level = { type: 'string', enum: ['高', '中', '低'] }
 const REVIEW = object({
-  findings: list(object({ severity: level, confidence: level, where: { ...text, description: 'ファイル:行' }, what: { ...text, description: 'どの入力・状態で何が起きるか。2文まで' }, evidence: { ...text, description: '辿ったコードか、動かした結果。800 字まで' }, fix: { ...text, description: '直し方の方向。2文まで' }, userRisk: { type: 'boolean', description: '直さずに出すと、外の人か権限の無い人がデータや操作に届く経路、情報の漏れ、戻せない損失が残るか。重要度と、設計や README に「残る危険」と書いてあるかには関わらず判定する' } })),
+  findings: list(object({ severity: level, confidence: level, where: { ...text, description: 'ファイル:行' }, what: { ...text, description: 'どの入力・状態で何が起きるか。2文まで' }, evidence: { ...text, description: '辿ったコードか、動かした結果。800 字まで' }, fix: { ...text, description: '直し方の方向。2文まで' }, userRisk: { type: 'boolean', description: '直さずに出すと、外の人か権限の無い人がデータや操作に届く経路、情報の漏れ、戻せない損失が残るか。重要度と、設計や README に「残る危険」と書いてあるかには関わらず判定する' }, consent: { ...text, description: 'userRisk が true で、ユーザーが同じ危険に同意した記録があるときだけ、その在処（questions.md の答えの番号 Q6、合意の下書きの「同意する文面」、constraints の「受け入れたこと」のどれか）。AI が設計や README に書いた「残る危険」は同意ではない。無ければ空' } })),
   unmet: { ...list(text), description: '満たしていない・確かめられない基準の番号と理由（1件1文）。2回目と専任のレビューでは空' },
 })
 
@@ -90,7 +90,10 @@ function cut(value, limit, where, keep = 'head') {
 /** 指摘の番号。直さなかった指摘を、build-worker が記録で指すため */
 let findings = 0
 const number = (finding) => { findings += 1; return { ...finding, id: `F${findings}` } }
-const describe = (finding) => `${finding.id} ${finding.userRisk ? '（残すならユーザーの同意が要る）' : ''}${detail(finding)}`
+/** 残すかをユーザーに尋ねる指摘。同意の在処は、ユーザーの答えが残る3か所だけを認める（設計や README の記述では外さない） */
+const consentedAt = (finding) => (/Q\d|同意する文面|受け入れたこと/.test(finding.consent) ? finding.consent : '')
+const needsUser = (finding) => finding.userRisk && consentedAt(finding) === ''
+const describe = (finding) => `${finding.id} ${needsUser(finding) ? '（残すならユーザーの同意が要る）' : ''}${detail(finding)}`
 const detail = (finding) => `[重要度 ${finding.severity}・確信度 ${finding.confidence}] ${finding.where} ${finding.what}（根拠: ${finding.evidence} / 直し方: ${finding.fix}）`
 
 /** そのビルドの前提。同じビルドのエージェントには同じ文面を渡す */
@@ -100,6 +103,7 @@ const brief = (build) => [
   ...(input.docs.design.length === 0 ? [] : [`設計: ${input.docs.design.join('、')}`]),
   ...(input.docs.rules.length === 0 ? [] : [`規約と制約: ${input.docs.rules.join('、')}`]),
   `範囲: ${build.scope.length === 0 ? '受け入れ基準と設計が触れるファイル' : build.scope.join(', ')}`,
+  ...(input.places === undefined ? [] : [`調べてある場所（ここから読む）: ${input.places}`]),
   `確かめ方: ${input.tests}`,
 ].join('\n')
 
@@ -206,7 +210,7 @@ async function fix(targets) {
   if (targets.length === 0) return []
   phase('直し')
   const works = await each(targets, ({ id, items }) => run(
-    `${task(id)}\n\n実装は作業ツリーにある。次の指摘の箇所を直し、テストを通し直す。確信度が低いものは、起きるかを確かめてから直す。重要度が低のものは、範囲の中で数行で直せるものだけ直す。「残すならユーザーの同意が要る」とあるものは、合意した契約の中で直せるなら直す。直すと契約や設計が変わるものは、注意書きで済ませずに unfixed に入れる（依頼した側がユーザーに尋ねる）。設計に「残る危険」と書いてあっても、それは同意ではない。直さないもの（誤りだと思う・大きい・範囲の外）は、理由を「直さなかった指摘」として記録する。\n${lines(items)}`,
+    `${task(id)}\n\n実装は作業ツリーにある。次の指摘の箇所を直し、テストを通し直す。読むのは指摘の場所と、それを確かめるテストだけでよい。確信度が低いものは、起きるかを確かめてから直す。重要度が低のものは、範囲の中で数行で直せるものだけ直す。「残すならユーザーの同意が要る」とあるものは、合意した契約の中で直せるなら直す。直すと契約や設計が変わるものは、注意書きで済ませずに unfixed に入れる（依頼した側がユーザーに尋ねる）。設計に「残る危険」と書いてあっても、それは同意ではない。直さないもの（誤りだと思う・大きい・範囲の外）は、理由を「直さなかった指摘」として記録する。\n${lines(items)}`,
     { label: `直し ${id}`, phase: '直し', agentType: AGENT('build-worker'), effort: 'medium', schema: WORK },
   ))
   return works.map((work, index) => {
@@ -252,7 +256,7 @@ async function wave(ids, since) {
   phase('レビュー')
   const secure = input.security === true || built.securityRequired
   const view = (id) => [
-    `差分: git diff ${since}（未追跡のファイルを含む。対象は ${ids.length === 1 ? 'すべて' : `ビルド ${id} の変更: ${reports.get(id).files.join(', ')}`}）`,
+    `差分: git diff -W ${since} -- <コード>（変わった関数の全体が出るので、ファイルの全文は読まなくてよい。文書は -W 無し。未追跡のファイルを含む。対象は ${ids.length === 1 ? 'すべて' : `ビルド ${id} の変更: ${reports.get(id).files.join(', ')}`}）`,
     `差分の事実: ${input.commands.facts} --since ${since}`,
   ]
   const jobs = [
@@ -261,7 +265,7 @@ async function wave(ids, since) {
   ]
   const reviews = await each(jobs, ({ id, kind }) => kind === 'security'
     ? review(
-      [`差分: git diff ${since}（未追跡のファイルを含む）`, `当たった区分と場所: ${built.securityEvidence || '設計から、危険があると分かっている'}`, ...(input.docs.design.length === 0 ? [] : [`設計: ${input.docs.design.join('、')}`])].join('\n'),
+      [`差分: git diff -W ${since} -- <コード>（変わった関数の全体が出る。未追跡のファイルを含む）`, `当たった区分と場所: ${built.securityEvidence || '設計から、危険があると分かっている'}`, `合意と、ユーザーの同意の記録: ${[input.docs.stories, ...input.docs.rules].join('、')}`, ...(input.docs.design.length === 0 ? [] : [`設計: ${input.docs.design.join('、')}`])].join('\n'),
       { label: `セキュリティ ${ids.join(', ')}`, agentType: AGENT('security-reviewer') },
     )
     : review(
@@ -282,7 +286,7 @@ async function wave(ids, since) {
     for (const unmet of review.unmet) {
       const ids = unmet.match(/(?:US|P)-\d+\.\d+/g) ?? []
       if (ids.length > 0 && ids.every((criterion) => others.includes(criterion))) { log(`担当の外の基準なので、${id} の未達に数えません: ${ids.join(', ')}`); continue }
-      found.get(id).push(number({ severity: '高', confidence: '高', where: '受け入れ基準', what: unmet, evidence: 'レビュー', fix: '基準を満たす', userRisk: false }))
+      found.get(id).push(number({ severity: '高', confidence: '高', where: '受け入れ基準', what: unmet, evidence: 'レビュー', fix: '基準を満たす', userRisk: false, consent: '' }))
     }
   })
   if (stops.length > 0) return since
@@ -308,7 +312,12 @@ async function wave(ids, since) {
   if (stops.length > 0) return since
 
   // 害が成果物に残る指摘を残すかは、重要度によらずユーザーが決める。build-worker が直さなかったものを、記録だけで通さない
-  const risks = targets.map((target, index) => ({ id: target.id, items: found.get(target.id).filter((finding) => finding.userRisk && works[index].unfixed.includes(finding.id)).map(describe) })).filter((risk) => risk.items.length > 0)
+  const risks = targets.map((target, index) => ({ id: target.id, items: found.get(target.id).filter((finding) => needsUser(finding) && works[index].unfixed.includes(finding.id)).map(describe) })).filter((risk) => risk.items.length > 0)
+  targets.forEach(({ id }, index) => {
+    for (const finding of found.get(id).filter((item) => item.userRisk && !needsUser(item) && works[index].unfixed.includes(item.id))) {
+      reports.get(id).remarks.push(`同意済みとして残した危険: ${finding.where} ${finding.what}（同意: ${cut(finding.consent, LIMITS.short, '同意の在処')}）。同じ危険への同意かを確かめ、違えばユーザーに尋ねる`)
+    }
+  })
   for (const { id, items } of risks) {
     const answer = answerTo(`${id}:受け入れ`)
     if (answer === undefined) stop(id, `${id}:受け入れ`, '直していない危険がある。直すか、受け入れて制約に書くかを、ユーザーが決める（questions.md の答えか constraints の「受け入れたこと」に同じ危険への同意があるときだけ、それで答える。設計や README の記述は同意ではない）', items)
@@ -330,7 +339,7 @@ async function wave(ids, since) {
     [
       '2回目。直しの差分だけを対象にする。',
       ...assigned(id),
-      `直しの差分: git diff ${commit} -- ${reports.get(id).files.map(quote).join(' ')}（未追跡のファイルを含む）`,
+      `直しの差分: git diff -W ${commit} -- ${reports.get(id).files.map(quote).join(' ')}（未追跡のファイルを含む）`,
       `前回の高の指摘:\n${lines(high)}`,
       `直さなかった指摘と理由: ${input.commands.criteria} --build ${id} --notes`,
     ].join('\n'),
@@ -368,7 +377,7 @@ for (const ids of input.waves) {
 }
 /** メインが次にすること。止まった理由ごとに1つ */
 function nextStep() {
-  if (stops.length === 0) return '検証へ進む（手順書の「確かめる」）'
+  if (stops.length === 0) return '手順書の「確かめる」へ進む。差分とコードの全文は読まない（作った本人ではないレビューと検証が済んでいる）'
   const keys = [...new Set(stops.map((entry) => entry.answerKey).filter((key) => key !== null))]
   const asks = keys.length === 0 ? [] : [`stops の reason と detail を読む。チケット・questions.md・設計から答えが決まるものはそれで答え（「受け入れ」のキーは、同じ危険へのユーザーの同意があるときだけ）、決まらないものだけを問いの形にしてユーザーに尋ねて記録する。hikyaku build input --answer に、答えのキー（${keys.join('、')}）ごとの答えを渡し、出力の answers を args に足す`]
   const dead = stops.some((entry) => entry.answerKey === null) ? ['終わらなかったエージェントは、再開すればやり直される。同じところで2回続けて止まったら、理由を示してユーザーに尋ねる'] : []

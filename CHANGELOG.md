@@ -32,6 +32,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **読む量**: `build-worker`・レビュアー・`code-explorer` は、検索で場所を決めて要る行だけを読む。レビューには関数ごと出した差分を渡し、patch は調べた場所を `build input --places` で作業役に渡す
+- **patch の調査**: メインが検索して要る行だけを読む。`code-explorer` は、検索で場所が決まらないときだけ使う（全部を読ませると、かえって高い）
+- **同意済みの危険**: レビューが、ユーザーの答え・同意した文面・`constraints` の「受け入れたこと」に同じ危険への同意を示せば、止まらずに PR に並べる
 - **通し実行で、段をまたいで積もる量**: Workflow は、前の実行で返した報告を繰り返さない。設計と違えた点と直さなかった指摘は `build-worker` が `build criteria --record` で記録し、メインは最後に `--notes` で1回だけ読む。止まった理由への答えは `build input --answer` で控え、`questions.md` の番号で指す
 - **文脈の圧縮のあとの再開**: `hikyaku build input --resume` が、起動した入力・答え・Run ID を返す。始めたビルドの入力を作り直そうとすると、最初からやり直しになるので止める
 - **所要時間**: 通し実行と patch は、作業にかかる時間を見積もって伝えない。尋ねられたら、終えた段の実際の時間と残りの段の数を答える

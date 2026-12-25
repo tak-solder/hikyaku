@@ -31,8 +31,8 @@ function target(args: ParsedArgs, operands: string[]): { phase: Phase; scope: Sc
 register({
   name: "build input",
   summary: "通し実行と patch のビルドを進める Workflow（hikyaku:build）の入力と、起動するエージェントの数の見込みを出す",
-  usage: "hikyaku build input <through|patch-YYYYMM-slug> [<cycle>] --tests <コマンド> [--rules <パス,...>] [--security] [--continuing] [--no-fetch] | --resume | --answer <キー=fix|accept:答え> [--dry-run] [--root <path>] [--json]",
-  options: ["tests", "rules", "security", "continuing", "no-fetch", "resume", "answer"],
+  usage: "hikyaku build input <through|patch-YYYYMM-slug> [<cycle>] --tests <コマンド> [--rules <パス,...>] [--places <場所>] [--security] [--continuing] [--no-fetch] | --resume | --answer <キー=fix|accept:答え> [--dry-run] [--root <path>] [--json]",
+  options: ["tests", "rules", "places", "security", "continuing", "no-fetch", "resume", "answer"],
   maxOperands: 2,
   writes: true,
   details: [
@@ -47,6 +47,7 @@ register({
     "",
     "  --tests       全体のテスト・型検査・lint のコマンド（&& でつなぐ）。実装と検証のエージェントが実行する",
     "  --rules       読ませる規約・constraints の節（パス、または パス#節）",
+    "  --places      patch だけ。調べてある、変える場所（ファイル:関数）・倣う先例・直すテスト。作業役がここから読む",
     "  --security    差分の判定に関わらず、セキュリティ専任のレビューを起動する",
     "  --continuing  前の実行を再開できないとき（別のセッションなど）。作業ツリーにある変更の続きから始める",
     "",
@@ -97,7 +98,7 @@ register({
     const options = { cli: CLI, base, tests, rules: splitList(flagString(args, "rules") ?? ""), security, continuing };
     const { input, notices } = phase === "through"
       ? buildInput(scope.config, scope.context as CycleContext, options)
-      : patchBuildInput(scope.config, phase, scope.context, "合意した変更を作る", options);
+      : patchBuildInput(scope.config, phase, scope.context, "合意した変更を作る", { ...options, places: flagString(args, "places") });
     if (scope.config.review.code.provider.provider === "codex") notices.push("コードレビューは [review] の codex ではなく、サブエージェントが行います");
     if (!dryRun) {
       addGitExclude(repoRoot, BUILD_RUN_EXCLUDE_LINE);

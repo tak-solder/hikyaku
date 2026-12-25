@@ -189,6 +189,7 @@ register({
       sessionTitle === undefined ? "セッション名: 変更しない（[session] title が空）" : `セッション名: ${sessionTitle}`,
       "",
       `次: ${next}`,
+      "コードは、指示を読んでから、検索で場所を決めて要る行だけを読む（ここで読んだ分は PR まで毎回読み直され、費用の大半になる）",
     ].join("\n"));
   },
 });
