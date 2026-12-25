@@ -60,6 +60,8 @@ export interface ReviewPlan {
   mode: ReviewMode;
   style: ReviewStyle;
   model: string | undefined;
+  /** model がどこから来たか。conductor は、子のモデルを継いだとき */
+  modelSource: "review" | "conductor" | "default";
   effort: string | undefined;
   maxRounds: number;
   autoFix: boolean;
@@ -84,6 +86,7 @@ export function planReview(input: ReviewPlanInput): ReviewPlan {
     mode,
     style,
     model: models.model,
+    modelSource: models.model === undefined ? "default" : "review",
     effort: models.effort,
     maxRounds: settings.maxRounds,
     autoFix: settings.autoFix,
@@ -115,6 +118,15 @@ export function nativeSecurityReason(input: {
     };
   }
   return { native: true, reason: "PR のマージ先が origin のデフォルトブランチと一致する" };
+}
+
+/**
+ * conductor の子が起動するレビューで、[review] にモデルの指定が無ければ、その子のモデルを継ぐ。継がないと、レビューだけが
+ * 環境の既定のモデルで動く。Codex のモデル名は体系が違い、サブエージェントは親のセッションのモデルで動くので、継がない
+ */
+export function inheritModel(plan: ReviewPlan, model: string | undefined): ReviewPlan {
+  if (model === undefined || plan.model !== undefined || plan.provider !== "claude" || plan.mode !== "process") return plan;
+  return { ...plan, model, modelSource: "conductor" };
 }
 
 export interface ReviewInvocation {

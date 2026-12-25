@@ -122,6 +122,7 @@ planning/user-stories.md を承認済みの要件として扱います。
 監督が判断する問い: {asks の出力}
 ユーザーに上げる問い: {asks の出力（同意ゲートを含む）}、回によって同意になるゲート（consentWhen）、およびスコープを広げる回答が要る問い
 子のモデル: {asks の出力の models。null は「既定」と書く}
+レビューとサブエージェントのモデル: {asks のテキスト出力の「レビューのモデル」「サブエージェントのモデル」の行}
 ビルドの並列数: {asks の出力の parallel}
 子の作業場所: 作業単位ごとの worktree（.claude/worktrees/）。作った直後の準備: {asks の出力の worktreeSetup。null は「なし」}
 フェーズの PR のレビュアーと、待つ上限: {asks の出力の review}
@@ -130,6 +131,7 @@ planning/user-stories.md を承認済みの要件として扱います。
 事後同意: {asks の出力の deferredConsent。有効 / 無効（reason） / 選んでいない}
   （有効なら: 上限を超える受け入れは各フェーズで止めず、最後のビルドの同意ゲートで一覧にしてユーザーに尋ねます）
 各フェーズの PR は conductor ブランチ（{conductor}）に向け、監督が取り込みます。
+取り込んだフェーズのブランチは削除します。この環境でリモートのブランチを削除できなければ、残したまま進めて最後に一覧で示します。
 デフォルトブランチにはマージしません。最後のビルドが終わったら、{conductor} → デフォルトブランチの
 PR を作って止まります。
 ```
@@ -215,7 +217,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" ledger consent-list build-NN {c
 ```
 
   （`--all` は、最後のビルドの子の同意ゲートと同じくサイクル全体の項目を並べるため）
-- [ ] 返事を問いごとに対応づける（「ユーザーに上げるとき」）
+  - `conductor waiting` の `pending`（止まってはいないが、ユーザーが決める未決の事項。受け入れたリスクなど）のうち、同じ話題のものは
+    ID と要約を並べて一緒に決めてもらう
+- [ ] 返事を問いごとに対応づける（「ユーザーに上げるとき」）。返事が `pending` の事項にも答えていれば、その ID も `--closes` に足す
+  （足さないと子は決定を記録できず、答えたのに未決のまま PR と CLOSE に残って、同じことを尋ね直すことになる）
 - [ ] 答えを渡すビルドを `conductor slots {cycle} --answered {build,...} --json` に渡し、`launch` に返ったビルドだけを
   再開する（並列数と事後同意の制限は再開にも効く）。残りのビルドの答えは会話に控え、次に `launch` に返ったときに渡す。
   architect・close の待ちはそのまま再開する
@@ -231,8 +236,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor launch {phase} {cycle
   [--resume {sessionId}] --message {回答ファイル} --from user --closes {ID,...} --expect-digest {digest} --json
 ```
 
-  - 結果は Step 3 の解析から処理する。`--closes` に渡せるのは、worktree の記録にある未決の待ちの事項と、
-    再開する子の同意ゲートの項目だけ（conductor ブランチを取り込む前に再開すると拒まれる）
+  - 結果は Step 3 の解析から処理する。`--closes` に渡せるのは、worktree の記録にある、ユーザーが決める未決の事項
+    （答えを待つ問いは、再開する子の作業単位のものだけ）と、再開する子の同意ゲートの項目（conductor ブランチを取り込む前に再開すると拒まれる）
   - `deferred-consent` の待ちは、`--closes` に待ちの ID と同意の項目の ID をすべて渡す。回答ファイルには項目ごとの
     ユーザーの決定を、ID を添えて書く（子が項目ごとに `ledger decide --by user` で記録する）
   - close の G10 の待ちで、子の問いにユーザーが決める未決の事項（G10 の `userItems`）が並んでいれば、`--closes` に待ちの ID と
@@ -432,14 +437,13 @@ git push origin {conductor}
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor worktree remove {unit} {cycle}
 git branch -d {フェーズのブランチ}
 git push origin --delete {フェーズのブランチ}
-git ls-remote --heads origin {フェーズのブランチ}
 ```
 
   - ブランチ名ではなく、`check-pr` が検証したコミット（`headSha`）を `--no-ff` で取り込む
-  - 取り込んだブランチは消す。残すと、次のフェーズの PR の向き先（`pr base`）を導くときの候補に混ざる。checkout された
-    ブランチは消せないので、先に worktree を外す（外せなければユーザーに上げる）
-  - `ls-remote` の出力が空であることを確かめる。削除が何も消さずに終わる（Everything up-to-date）ことがあるので、
-    残っていれば次のフェーズへ進まず、ユーザーに上げる
+  - checkout されたブランチは消せないので、先に worktree を外す（外せなければユーザーに上げる）
+  - **リモートの削除が拒まれても（403 など）止まらず、尋ねない。** Step 0 で合意してある。以後のフェーズではリモートの削除を
+    試みず、最後の PR の案内で残ったブランチを一覧にする。残っていても `pr base` は取り込み済みのブランチを選ばず、
+    同じブランチを使い直すときは `conductor worktree add` が conductor ブランチの先端に進める
   - push すると、GitHub はその PR をマージ済みとして扱う
   - 取り込んだ PR の `check-pr` の結果（CI の状態）は、Step 4 の最後の PR の本文に、PR へのリンクと1行で残す
     （チェックの件数は PR から読めるので写さない）
@@ -549,6 +553,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready conductor {cycle} --pr
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr request-reviewers conductor {cycle} --pr {PR の URL}
 ```
+- [ ] リモートに残ったフェーズのブランチがあれば、名前を並べて、不要なら消してよいことを伝える
 - [ ] PR の URL を示し、「マージしたら `/hikyaku:conductor {cycle}` を実行すると CLOSE から再開する」と
   案内して**終了**する
 
@@ -568,8 +573,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready conductor {cycle} --pr
   PR で読んでいるので、PR の URL を問いの文に入れれば `AskUserQuestion` でよい）。対応しないなら、マージ後の
   再開を案内して**終了**する
 - [ ] 対応するなら、対応する指摘をユーザーから受け取る（PR のコメントの URL と内容。監督は指摘を選ばない）。
-  architect のブランチ（`branch verify architect {cycle}` の `expected`）が残っていれば、前回の追加設計が
-  途中で止まっている。そのこともユーザーに示す
+  architect のブランチ（`branch verify architect {cycle}` の `expected`）が残っていて、conductor ブランチに
+  取り込んでいないコミットがあれば、前回の追加設計が途中で止まっている。そのこともユーザーに示す
 - [ ] 指摘をスクラッチパッドのファイルに書き、architect を指摘からの追加設計として起動する。worktree は
   Step 2 の architect と同じく用意する（残っていればそのまま使う）
 

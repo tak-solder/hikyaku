@@ -169,8 +169,8 @@ export interface ConductorConfig {
   requireApproval: boolean;
   /** conductor ブランチ向けのフェーズの PR にアサインするレビュアー。人間を入れると取り込みが止まる */
   phaseReviewers: string[];
-  /** 子（claude -p）のメインの会話のプロンプトキャッシュの保持時間。settings の promptCacheTtl として渡す */
-  cacheTtl: CacheTtl;
+  /** 子（claude -p）のメインの会話のプロンプトキャッシュの保持時間。未指定なら渡さず、Claude Code の既定に任せる */
+  cacheTtl: CacheTtl | undefined;
   /** レビューの依頼や CI を待つ上限（分）。0 なら待たずにその場で判定する */
   reviewTimeoutMinutes: number;
   /** 子のモデル（全フェーズの既定）。未指定なら Claude Code の既定に任せる */
@@ -202,7 +202,7 @@ export const DEFAULT_CONDUCTOR: ConductorConfig = {
   budgetPerRun: 0,
   requireApproval: false,
   phaseReviewers: [],
-  cacheTtl: "5m",
+  cacheTtl: undefined,
   reviewTimeoutMinutes: 15,
   model: undefined,
   models: {},
@@ -210,6 +210,11 @@ export const DEFAULT_CONDUCTOR: ConductorConfig = {
   maxParallelSource: "default",
   worktreeSetup: undefined,
 };
+
+/** このプロセスが conductor の子（launch が HIKYAKU_CONDUCTOR_CHILD=1 を置く）の中で動いているか */
+export function isConductorChild(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env["HIKYAKU_CONDUCTOR_CHILD"] === "1";
+}
 
 /** そのフェーズの子に渡すモデル。undefined なら --model を渡さない */
 export function modelFor(conductor: ConductorConfig, phase: ConductorPhase): string | undefined {
@@ -427,9 +432,9 @@ export function closesMessage(
   }
   if (userItems.length > 0) {
     lines.push(
-      "次の事項は、close でユーザーが決める未決の事項です（G10 の userItems）。ユーザーの答えに従って事項ごとに decided / consented / rejected を選んで" +
-        "記録してください（答えから決められない事項は記録せず、gate でもう一度尋ねる）。",
-      ...userItems.map(({ open }) => `- hikyaku ledger decide ${unit} ${open.id} ${cycle} --decision <decided|consented|rejected> --by user --input=${input}`),
+      "次の事項は、同じ答えの中でユーザーが決めた未決の事項です（close では G10 の userItems）。ユーザーの答えに従って事項ごとに decided / consented / rejected を選び、" +
+        "高として扱う異議はユーザーが受け入れると書いた言葉を --accepts に添えて記録してください（答えから決められない事項は記録せず、gate でもう一度尋ねる）。",
+      ...userItems.map(({ open }) => `- hikyaku ledger decide ${unit} ${open.id} ${cycle} --decision <decided|consented|rejected> --by user --input=${input} [--accepts=<ユーザーの言葉>]`),
       "",
     );
   }

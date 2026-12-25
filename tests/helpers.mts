@@ -133,6 +133,17 @@ export function workspace(t: TestContext, withCycle = false): string {
   return directory;
 }
 
+/**
+ * ルートの .hikyaku.config にテーブルを足す。init の雛形には空の見出し（[conductor] など）があり、同じ見出しを2回書くと
+ * エラーになるので、足すテーブルと同じ見出しの行を雛形から除く
+ */
+export function addTables(directory: string, tables: string): void {
+  const path = join(directory, ".hikyaku.config");
+  const headers = tables.split("\n").filter((line) => /^\[[^[]/.test(line));
+  const kept = readFileSync(path, "utf8").split("\n").filter((line) => !headers.includes(line));
+  writeFileSync(path, `${kept.join("\n")}\n${tables}`, "utf8");
+}
+
 export function write(directory: string, path: string, content = "# テスト成果物\n"): void {
   const target = join(directory, path);
   mkdirSync(dirname(target), { recursive: true });

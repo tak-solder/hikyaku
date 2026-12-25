@@ -37,7 +37,7 @@ Hikyaku の手順そのものに穴があると思える場合も、このリポ
 
 | エージェント | 呼ぶ側 | 役割 |
 |---|---|---|
-| `cycle-scanner` | architect | 走行中の他サイクルの設計差分を読み、重複を報告する（軽量モデル） |
+| `cycle-scanner` | architect | 走行中の他サイクルの設計差分を読み、重複を報告する（既定は軽量モデル。`[agents] cycle_scanner` で変えられる） |
 | `code-explorer` | architect / patch | 既存コード調査。`overview` が渡されると差分調査に切り替わる。patch では項目ごとの現状を調べる |
 | `code-architect` | architect | 指定観点（Minimal / Clean / Pragmatic など）の単一設計案を返す |
 | `doc-reviewer` | planner / architect / build-manager / builder | 中間成果物の整合性・網羅性・曖昧さを証拠ベースで報告する |

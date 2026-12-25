@@ -460,6 +460,8 @@ export const ARCHITECT_STEPS: SkillSteps = {
       kind: "run",
       title: "並行サイクルの確認（cycle-scanner）",
       when: (ctx) => roundOf(ctx) !== "add" && otherActiveCycles(ctx),
+      // null ならエージェントの定義のモデル（軽量モデル）のまま起動する
+      args: (ctx) => ({ scannerModel: ctx.config.agents.cycleScanner ?? null }),
     },
     {
       id: "survey",

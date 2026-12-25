@@ -424,3 +424,11 @@ function closeCycle(directory: string): void {
   const path = join(directory, "docs/hikyaku/cycles.md");
   writeFileSync(path, readFileSync(path, "utf8").replace(/\| active \|/, "| closed |"));
 }
+
+test("config validate: 同じテーブルを2回書いた設定を問題として示す", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[conductor]\nmodel = "opus"\n[conductor]\nmax_parallel = 2\n');
+  const result = cli(directory, "config", "validate");
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}${result.stderr}`, /テーブルが重複しています: \[conductor\]/);
+});

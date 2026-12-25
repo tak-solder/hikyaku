@@ -498,7 +498,7 @@ test("conductor: delegation はユーザーに固定され、delegate に書け�
 // ---------------------------------------------------------------------------
 // G1・記録する側
 
-test("planner: G1 の args にプロファイルが入る", (t) => {
+test("planner: G1 の args には事後同意の値が入り、プロファイルは入れない（create-cycle で選んでいる）", (t) => {
   const directory = workspace(t, true);
   const step = (id: string) => {
     const counts = id === "review" ? ["--findings", "0", "--adopted", "0"] : [];
@@ -512,7 +512,7 @@ test("planner: G1 の args にプロファイルが入る", (t) => {
   step("user-stories");
   const g1 = step("review");
   assert.equal(g1.step, "G1");
-  assert.equal(g1.args?.["profile"], "standard");
+  assert.deepEqual(g1.args?.["profile"], undefined);
 });
 
 test("記録する側: planner の user-stories と builder の handoff の最中に記録すると、その単位とステップに入る", (t) => {
@@ -551,7 +551,7 @@ test("記録する側: 各スキルの指示ファイルが ledger open（close-
   assert.match(read("skills/architect/steps/design-delta.md"), /ledger open architect --type provisional/);
   assert.match(read("skills/close-cycle/steps/collect.md"), /ledger list/);
   assert.match(read("skills/close-cycle/steps/G10.md"), /ledger decide close <ID> \{cycle\}.*--by user/);
-  assert.match(read("skills/planner/steps/G1.md"), /`profile`/);
+  assert.doesNotMatch(read("skills/planner/steps/G1.md"), /`profile`/, "プロファイルは create-cycle で選んでいる");
   assert.match(read("skills/builder/references/templates.md"), /未決事項の ID だけを1件1行で書く/);
   assert.match(read("skills/builder/steps/review.md"), /未決事項として記録する/);
   assert.match(read("skills/builder/steps/pr.md"), /未決事項の ID と要点/);

@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import {
@@ -18,7 +18,7 @@ import {
   type AskSettings,
 } from "../scripts/lib/conductor.mts";
 import { answerProblem, childAnswer } from "../scripts/lib/ledger.mts";
-import { cli, cliWith, ESCALATION_BODY, succeeds, temporaryDirectory, testEnvironment, workspace, write, cliLaunch, succeedsLaunch, launchedEnv } from "./helpers.mts";
+import { addTables, cli, cliWith, ESCALATION_BODY, succeeds, temporaryDirectory, testEnvironment, workspace, write, cliLaunch, succeedsLaunch, launchedEnv } from "./helpers.mts";
 
 const settings: AskSettings = {
   gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
@@ -51,10 +51,7 @@ function result(text: string): string {
 /** build-01 を登録し、回答ファイルを置いたワークスペース */
 function built(t: TestContext, config?: string): string {
   const directory = workspace(t, true);
-  if (config !== undefined) {
-    const path = join(directory, ".hikyaku.config");
-    writeFileSync(path, `${readFileSync(path, "utf8")}${config}`);
-  }
+  if (config !== undefined) addTables(directory, config);
   succeeds(directory, "tasklist", "add", "001", "--title", "export", "--peak", "350k");
   write(directory, `${BUILD}/issue.md`);
   write(directory, "answer.txt", "既存の API は残す\n");
@@ -696,4 +693,34 @@ test("CLI: conductor launch --integrate は統合の回を始める固定文で 
   const architect = cliLaunch(directory, "conductor", "launch", "architect", "001", "--integrate", "--expect-digest", digest(directory));
   assert.equal(architect.status, 1);
   assert.match(architect.stderr, /builder のビルドにだけ使えます/);
+});
+
+test("CLI: ユーザーの1つの答えで、待ちの問いと、ほかの未決の事項（受け入れたリスク）を一緒に閉じられる", (t) => {
+  const directory = built(t);
+  const question = openQuestion(directory);
+  const open = (phase: string, ...extra: string[]) =>
+    JSON.parse(succeeds(directory, "ledger", "open", phase, "001", "--summary", "x", "--json", ...extra)).record.id as string;
+  const own = open("build-01", "--type", "risk", "--who", "user", "--when", "close");
+  const other = open("architect", "--type", "risk", "--who", "user", "--when", "phase:close");
+  const foreign = open("architect", "--type", "question", "--who", "user", "--when", "now");
+  const ai = open("build-01", "--type", "question", "--who", "ai:build-01", "--when", "now");
+
+  const waiting = JSON.parse(succeeds(directory, "conductor", "waiting", "001", "--json"));
+  assert.deepEqual(waiting.pending.map((item: { id: string }) => item.id).sort(), [own, other].sort());
+
+  write(directory, "answer.txt", "全部それでよい\n");
+  const output = launched(directory, ...RESUME, "--from", "user", "--closes", [question, own, other].join(","));
+  for (const id of [question, own, other]) assert.match(output.argv[2] as string, new RegExp(id.replace(".", "\\.")));
+  for (const id of [foreign, ai]) assert.equal(launch(directory, ...RESUME, "--from", "user", "--closes", `${question},${id}`).status, 1, id);
+
+  // 子は、渡された ID をまとめて1回で決められる。1件でも渡されていなければ、どれも書かない
+  const env = { HIKYAKU_CONDUCTOR_CHILD: "1", HIKYAKU_ANSWER_FROM: "user", HIKYAKU_ANSWER_ITEMS: [question, own, other].join(",") };
+  const decide = (ids: string) => cliWith(directory, env, "ledger", "decide", "build-01", ids, "001", "--decision", "decided", "--by", "user", "--input", "全部それでよい", "--json");
+  assert.equal(decide([own, foreign].join(",")).status, 1);
+  const decided = decide([question, own, other].join(","));
+  assert.equal(decided.status, 0, decided.stderr);
+  assert.equal(JSON.parse(decided.stdout).records.length, 3);
+  const after = JSON.parse(succeeds(directory, "conductor", "waiting", "001", "--json"));
+  assert.deepEqual(after.pending, []);
+  assert.deepEqual(after.items.map((item: { id: string }) => item.id), [foreign]);
 });

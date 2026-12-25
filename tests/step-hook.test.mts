@@ -294,3 +294,17 @@ test("step hook stop: 記録した問いを待つ blocked（waiting: <ID>）は�
   write(directory, `${BUILD}/decisions.jsonl`, "壊れた行\n");
   assert.equal(hook(directory, { session_id: SESSION, last_assistant_message: blocked(id) }), undefined, "台帳を読めなければ止めない");
 });
+
+test("step hook stop: ユーザーへの問いで終えるなら引き止めず、conductor の子と問いでない報告は引き止める", (t) => {
+  const directory = built(t);
+  write(directory, `${BUILD}/plan.md`);
+  report(t, directory, "plan", "--result", "done", "--peak", "350k");
+  for (const message of ["境界値はどれにしますか？\n\n1. 含む\n2. 含まない", "上の表でよければ「OK」と返信してください。", "**どちらで進めますか？**"]) {
+    assert.equal(hook(directory, { session_id: SESSION, last_assistant_message: message }), undefined, message);
+  }
+  const plain = hook(directory, { session_id: SESSION, last_assistant_message: "plan.md を書きました。" });
+  assert.equal(plain?.decision, "block");
+  assert.match(plain?.reason ?? "", /問いの全文を書いて/);
+  const child = cliInput(directory, JSON.stringify({ session_id: SESSION, cwd: directory, last_assistant_message: "どちらですか？" }), { HIKYAKU_CONDUCTOR_CHILD: "1" }, "step", "hook", "stop");
+  assert.match(child.stdout, /"block"/, "子のブロックの無い問いは監督が読めない");
+});

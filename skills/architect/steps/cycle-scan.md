@@ -7,6 +7,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" cycle list --active
 ```
 
 - [ ] `cycle-scanner` エージェントを起動する
+  - 値 `scannerModel` が null でなければ、そのモデルを指定して起動する（`[agents] cycle_scanner`。null なら指定しない）
   - 渡す情報: 今回の `user-stories.md` のパス / 走行中サイクルのディレクトリ一覧 / `document-guide.md` のパス
   - 出力フォーマットは `${CLAUDE_PLUGIN_ROOT}/agents/cycle-scanner.md` を参照
 - [ ] 重複が報告されたら、ユーザーに提示して方針を確認する（ask: overlap）

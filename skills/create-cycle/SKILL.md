@@ -56,7 +56,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" cycle list --active
 - [ ] チケットを確認する。ユーザーが提示していなければ尋ねる
   - チケット番号・URL、または「チケット無し」
 - [ ] slug を決める（英数字とハイフン。例: `billing`, `user-auth`）
-  - `$ARGUMENTS[0]` があればそれを使う
+  - 引数が slug の形の1語なら、それを使う（引数: `$ARGUMENTS`）。文章や URL ならチケットの内容として読み、slug には使わない
   - 無ければチケットの内容から提案し、確認を得る
 - [ ] 一行要約を書く（cycles.md の索引に載る）
 - [ ] サイクル間の依存があれば特定する

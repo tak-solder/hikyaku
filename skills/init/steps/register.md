@@ -21,7 +21,8 @@
   - `docs/` `doc/` `adr/` `architecture/` `AGENTS.md` `CLAUDE.md` `CONTRIBUTING.md`
   - v1 から移行した場合は `{HIKYAKU_ROOT}/architecture/` も対象
   - AGENTS.md / CLAUDE.md にドキュメント規約が書かれていれば最優先で従う
-- [ ] 見つけたものを論理名に割り当て、ユーザーに提示して確認を得る
+- [ ] 見つけたものを論理名に割り当て、ユーザーに提示して確認を得る（初期化の始めに1回の確認で「OK」を得ていて、登録するものが
+  無いままなら、尋ね直さない）
   - 論理名は `overview` / `decisions` / `constraints` / `conventions` / `glossary` の5つ。当てはまらない文書
     （スキーマや API の一覧、落とし穴集、技術選定の一覧）は登録しない。コードが正のものは `overview` から
     ポインタで指せば足り、落とし穴はパス指定の rule（`.claude/rules/`）が受け皿になる

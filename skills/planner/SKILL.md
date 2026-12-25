@@ -2,7 +2,7 @@
 name: planner
 description: "Hikyaku 企画フェーズ: チケットと既存の企画ドキュメントを読み込み、そのサイクルのユーザーストーリーとして構造化する。モデルによる Hikyaku ワークフロー以外からの呼び出しは禁止です。"
 user-invocable: true
-argument-hint: "[{cycle}]"
+argument-hint: "[{cycle} | チケットの内容]"
 ---
 
 # Hikyaku Planner
@@ -63,7 +63,17 @@ HIKYAKU_ROOT の外にある。 所在は `document-guide.md` が宣言する。
 
 ### Step 0: 準備
 
-- [ ] 準備をまとめて行う（作業サイクルの記録・ブランチ・状態の確認・セッション名）。`$ARGUMENTS[0]` のサイクルを渡す（省略してよい）
+- [ ] 起動時の引数を読み分ける。引数の全文は次のとおり
+
+<arguments>
+$ARGUMENTS
+</arguments>
+
+  - 引数の全体が `NNN` か `NNN-slug` の形なら、対象のサイクル。以下の `{cycle}` に使う
+  - それ以外（チケットの本文・URL・依頼の文章など）はサイクルの指定ではなく、企画のインプット。`{cycle}` は省き、
+    `inputs` の手順でユーザーが渡したインプットとして読む。サイクルが未作成なら、create-cycle にチケットの内容として引き継ぐ
+
+- [ ] 準備をまとめて行う（作業サイクルの記録・ブランチ・状態の確認・セッション名）。`{cycle}` は省略してよい
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" start plan {cycle}

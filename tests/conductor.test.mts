@@ -561,16 +561,16 @@ architect = "opus"
   assert.deepEqual(asks.models, { architect: "opus", builder: "sonnet", "close-cycle": "sonnet" });
 });
 
-test("CLI: conductor launch は子のキャッシュの保持時間を --settings の promptCacheTtl で渡し、cache_ttl で変えられる", (t) => {
+test("CLI: conductor launch は子のキャッシュの保持時間を、cache_ttl を書いたときだけ promptCacheTtl で渡す", (t) => {
   const directory = workspace(t, true);
   succeeds(directory, "tasklist", "add", "001", "--title", "export", "--peak", "350k");
   const ttl = () => {
     const { argv } = JSON.parse(succeedsLaunch(directory, "conductor", "launch", "builder", "001", "1", "--expect-digest", digest(directory), "--json"));
     return JSON.parse(argv[argv.indexOf("--settings") + 1]).promptCacheTtl;
   };
+  assert.equal(ttl(), undefined, "書かなければ Claude Code の既定のまま");
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[conductor]\ncache_ttl = "5m"\n');
   assert.equal(ttl(), "5m");
-  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[conductor]\ncache_ttl = "1h"\n');
-  assert.equal(ttl(), "1h");
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[conductor]\ncache_ttl = "10m"\n');
   assert.equal(cli(directory, "conductor", "asks", "001").status, 1);
 });

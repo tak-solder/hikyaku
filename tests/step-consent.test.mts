@@ -21,7 +21,7 @@ import { PATCH_STEPS } from "../scripts/lib/steps/patch.mts";
 import { ARCHITECT_STEPS } from "../scripts/lib/steps/architect.mts";
 import { SKILL_STEPS } from "../scripts/lib/steps/index.mts";
 import { CONSENT_WHEN, DEFAULT_CONDUCTOR, resolveAsk, type AskSettings } from "../scripts/lib/conductor.mts";
-import { cli, cliWith, repository, returnRecord, snapshot, succeeds, temporaryDirectory, write } from "./helpers.mts";
+import { addTables, cli, cliWith, repository, returnRecord, snapshot, succeeds, temporaryDirectory, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const DESIGN = `${CYCLE}/design`;
@@ -411,8 +411,7 @@ test("conductor parse: express の再設計の回の G3 は、delegate に書い
   const asksAfter = JSON.parse(succeeds(directory, "conductor", "asks", "001", "--json"));
   assert.deepEqual([asksAfter.profile, asksAfter.digest], [asksBefore.profile, asksBefore.digest]);
 
-  const path = join(directory, ".hikyaku.config");
-  writeFileSync(path, `${readFileSync(path, "utf8")}\n[conductor]\ndelegate = ["G3"]\n`);
+  addTables(directory, '[conductor]\ndelegate = ["G3"]\n');
   const delegated = parse(directory);
   assert.deepEqual([delegated.ask.handler, delegated.ask.source], ["user", "fixed"]);
 
@@ -460,8 +459,7 @@ test("conductor asks と config: G3 は宣言の上限と申告、G4 は申告�
 
 test("conductor parse: 子の手順の位置を確かめられないとき、回によって同意になるゲートは同意の側に倒す", (t) => {
   const directory = workspaceWith(t, "express");
-  const path = join(directory, ".hikyaku.config");
-  writeFileSync(path, `${readFileSync(path, "utf8")}\n[conductor]\ndelegate = ["G4"]\n`);
+  addTables(directory, '[conductor]\ndelegate = ["G4"]\n');
   write(directory, "r.json", result("G4"));
   const output = parse(directory);
   assert.equal(output.step, null, "子の記録が無い");

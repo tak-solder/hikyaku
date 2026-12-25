@@ -417,6 +417,15 @@ window = 2
 
 `[rules]`・`[areas]`・`[metrics]` は、どれもサイクル設定で上書きできます。
 
+## [agents]
+
+```toml
+[agents]
+cycle_scanner = "sonnet"   # cycle-scanner を動かすモデル。未指定ならエージェントの定義（haiku）に従う
+```
+
+並行サイクルの重複を調べる `cycle-scanner` のモデルです。大きなサイクルが並ぶリポジトリで、軽量モデルでは重複を見落とすときに変えます。
+
 ## [conductor]
 
 ```toml
@@ -428,7 +437,7 @@ budget_per_run = 0   # 子の呼び出し1回ごとの費用の上限（USD）�
 require_approval = false  # true なら、PR を conductor ブランチに取り込む条件に承認（Approve）を加える
 phase_reviewers = []      # conductor ブランチ向けのフェーズの PR にアサインするレビュアー
 review_timeout = 15       # レビューの依頼や CI を待つ上限（分）。0 なら待たずにその場で判定する
-cache_ttl = "5m"          # 子のメインの会話のプロンプトキャッシュの保持時間（"5m" か "1h"）
+# cache_ttl = "5m"         # 子のメインの会話のプロンプトキャッシュの保持時間（"5m" か "1h"）。未指定なら Claude Code の既定
 max_parallel = 1          # 同時に走らせるビルドの子の数（1 以上、上限なし）。環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が優先する
 # worktree_setup = "npm ci"  # 子の worktree を作った直後に、その中で実行するコマンド（依存関係のインストールなど）
 # model = "sonnet"   # 子のモデル（全フェーズの既定）。未指定なら Claude Code の既定
@@ -449,9 +458,9 @@ max_parallel = 1          # 同時に走らせるビルドの子の数（1 以�
 
 `require_approval` を `true` にすると、監督がフェーズの PR を取り込む条件に、1人以上の承認があり、変更の要求が残っていないことが加わります。承認の有無は、レビュアーごとに承認・変更の要求・取り下げのうち最新のもので判定します。コメントだけのレビューは判定を変えません。子の PR はあなたの `gh` の認証で作られるので、承認できるのはあなた以外のレビュアーです。
 
-`model` と `[conductor.models]` の値は、`claude --model` に渡すモデル名（`opus` / `sonnet` のような別名か、正式なモデル名）です。`[conductor.models]` のキーは `architect` / `builder` / `close-cycle` だけで、それ以外はエラーになります。`models = "opus"` のようにテーブル以外で書いた場合もエラーになります。効くのは子のセッション本体だけです。子の中で起動されるサブエージェントは、環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` を設定していればそのモデルで、していなければ子のセッションと同じモデルで動きます。ただし cycle-scanner だけは haiku に固定しています。
+`model` と `[conductor.models]` の値は、`claude --model` に渡すモデル名（`opus` / `sonnet` のような別名か、正式なモデル名）です。`[conductor.models]` のキーは `architect` / `builder` / `close-cycle` だけで、それ以外はエラーになります。`models = "opus"` のようにテーブル以外で書いた場合もエラーになります。効くのは子のセッション本体だけです。子の中で起動されるサブエージェントは、環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` を設定していればそのモデルで、していなければ子のセッションと同じモデルで動きます。ただし cycle-scanner だけは、[`[agents]`](#agents) で変えない限り haiku で動きます。子が起動するコードとセキュリティのレビューは、`[review]` にモデルの指定が無ければ、その子のモデルを継ぎます（Codex で行うレビューは継ぎません）。どのモデルで動くかは `hikyaku conductor asks` と、起動時の確認に出ます。
 
-`cache_ttl` は、子の `claude -p` に Claude Code の設定 `promptCacheTtl` として渡す値です。キャッシュへの書き込みは、1時間保持のほうが5分保持より高い単価になるので、既定では5分にしています。子が5分を超えて待つ場面（長いテストや、サブエージェントの実装とレビュー）では、キャッシュが切れて次のターンでコンテキスト全体を書き直します。待ちの多いリポジトリでは `"1h"` のほうが安くなることがあります。サブエージェントのキャッシュは変えません。Claude Code v2.1.242 以降で効きます（環境変数 `FORCE_PROMPT_CACHING_5M` と `CLAUDE_CODE_PROMPT_CACHE_TTL` を設定していれば、そちらが優先されます）。
+`cache_ttl` は、子の `claude -p` に Claude Code の設定 `promptCacheTtl` として渡す値です。書かなければ何も渡さず、Claude Code の既定に従います（サブスクリプションの範囲内なら1時間、API キーなら5分）。キャッシュへの書き込みは1時間保持のほうが高い単価になるので、`"5m"` にすると書き込みの単価は下がります。ただし、子が監督やユーザーの答え、長いテスト、サブエージェントの作業を5分を超えて待つと、キャッシュが切れてコンテキスト全体を書き直すので、かえって高くつくことがあります。サブエージェントのキャッシュは変えません。Claude Code v2.1.242 以降で効きます（環境変数 `FORCE_PROMPT_CACHING_5M` と `CLAUDE_CODE_PROMPT_CACHE_TTL` を設定していれば、そちらが優先されます）。
 
 `max_parallel` は、監督が同時に走らせるビルドの子の数です。既定の 1 ではビルドを1件ずつ進め、2 以上にすると依存し合わないビルドをその数まで並べます（[ビルドを並列に進める](../workflow/conductor.md#ビルドを並列に進める)）。上限はありませんが、監督は子の結果を1件ずつ読んで判断するので、並べるほど監督のセッションのコンテキスト、取り込みの衝突とテストの再実行、利用上限への当たりやすさが増えます。1 未満や整数でない値はエラーになります。
 

@@ -123,6 +123,11 @@ export const REVIEW_KINDS: ReviewKind[] = ["code", "security", "doc"];
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /** 空なら各プロバイダの既定に任せる */
+/** [agents] サブエージェントのモデル。未指定ならエージェントの定義（agents/*.md）に従う */
+export interface AgentsConfig {
+  cycleScanner: string | undefined;
+}
+
 export interface ReviewModelSettings {
   model?: string;
   effort?: string;
@@ -372,6 +377,7 @@ export interface ResolvedConfig {
   areas: AreasConfig;
   /** [metrics] — 基準を消した PR のマージ前後の指標の比較 */
   metrics: MetricsConfig;
+  agents: AgentsConfig;
   /**
    * ルート設定の ask に並んでいて、まだ答えが記録されていないキー。
    * create-cycle が尋ねる対象。サイクルを重ねた結果ここに残っていれば、
@@ -812,6 +818,7 @@ function buildConfigSchema(): TableSpec {
     rules: tableSpec({ hit_threshold: POSITIVE_INTEGER }),
     areas: tableSpec({ dormant_days: POSITIVE_INTEGER }),
     metrics: tableSpec({ window: POSITIVE_INTEGER }),
+    agents: tableSpec({ cycle_scanner: nonEmptyString("エージェントの定義のモデルを使うなら、キーごと消してください。") }),
   });
 }
 
@@ -967,7 +974,7 @@ function readConductor(table: TomlTable | undefined, env: NodeJS.ProcessEnv = pr
     budgetPerRun: get<number>(table, "budget_per_run") ?? DEFAULT_CONDUCTOR.budgetPerRun,
     requireApproval: get<boolean>(table, "require_approval") ?? DEFAULT_CONDUCTOR.requireApproval,
     phaseReviewers: get<string[]>(table, "phase_reviewers") ?? [],
-    cacheTtl: get<CacheTtl>(table, "cache_ttl") ?? DEFAULT_CONDUCTOR.cacheTtl,
+    cacheTtl: get<CacheTtl>(table, "cache_ttl"),
     reviewTimeoutMinutes: get<number>(table, "review_timeout") ?? DEFAULT_CONDUCTOR.reviewTimeoutMinutes,
     model: get<string>(table, "model"),
     models,
@@ -1796,6 +1803,7 @@ function finalize(
     rules: readRulesConfig(readTable(merged, "rules")),
     areas: readAreasConfig(readTable(merged, "areas")),
     metrics: readMetricsConfig(readTable(merged, "metrics")),
+    agents: { cycleScanner: get<string>(readTable(merged, "agents"), "cycle_scanner")?.trim() },
     askAtCreate,
     sources,
     retired: [],

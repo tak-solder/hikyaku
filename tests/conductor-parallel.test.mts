@@ -366,3 +366,23 @@ test("CLI: 合意したときと環境変数の並列数だけが違えば、設
   assert.equal(changed.status, 1);
   assert.match(changed.stderr, /子が \.hikyaku\.config を/);
 });
+
+test("CLI: conductor worktree add は、消せずに残った取り込み済みのブランチを conductor の先端に進め、途中の成果には触らない", (t) => {
+  const directory = conductorWorkspace(t, "");
+  const add = (unit: string) => JSON.parse(succeeds(directory, "conductor", "worktree", "add", unit, "001", "--expect-digest", digestOf(directory), "--json"));
+  const tip = (ref: string) => git(directory, "rev-parse", ref).trim();
+  git(directory, "branch", "hikyaku/001-test/architect");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "ahead");
+  const merged = add("architect");
+  assert.equal(merged.reused, true);
+  assert.equal(tip("hikyaku/001-test/architect"), tip("hikyaku/001-test/conductor"));
+
+  git(directory, "branch", "hikyaku/001-test/build-01");
+  git(directory, "switch", "-q", "hikyaku/001-test/build-01");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "途中の成果");
+  const before = tip("HEAD");
+  git(directory, "switch", "-q", "hikyaku/001-test/conductor");
+  git(directory, "commit", "-q", "--allow-empty", "-m", "ahead again");
+  assert.equal(add("build-01").reused, false);
+  assert.equal(tip("hikyaku/001-test/build-01"), before);
+});

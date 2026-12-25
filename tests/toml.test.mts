@@ -73,3 +73,9 @@ test("TOML: テーブル配列の要素の下の [a.b] は最後の要素に降�
 test("TOML: エラーに問題がある行番号を含める", () => {
   assert.throws(() => parseToml("# コメント\nx = 1\nx = 2"), { name: "TomlError", line: 3 });
 });
+
+test("TOML: 同じテーブルを2回書いたら止め、親を後から書く形とテーブル配列の中の同名は許す", () => {
+  assert.throws(() => parseToml("[conductor]\nmodel = \"a\"\n[review]\n[conductor]\nmax_parallel = 2\n"), (error: unknown) => error instanceof TomlError && /テーブルが重複しています: \[conductor\]/.test(error.message));
+  assert.deepEqual(parseToml("[a.b]\nx = 1\n[a]\ny = 2\n"), { a: { b: { x: 1 }, y: 2 } });
+  assert.deepEqual(parseToml("[[a]]\n[a.b]\nx = 1\n[[a]]\n[a.b]\nx = 2\n"), { a: [{ b: { x: 1 } }, { b: { x: 2 } }] });
+});

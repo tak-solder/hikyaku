@@ -66,6 +66,7 @@ import {
   type RiskDeclaration,
 } from "../lib/ledger.mts";
 import { effectiveDeclaration, exceedsCeilingFor, type Harm } from "../lib/risk.mts";
+import { inheritModel, planReview } from "../lib/review.mts";
 import { deriveWaiting, waitingLines } from "../lib/waiting.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
 
@@ -121,6 +122,16 @@ register({
       CONDUCTOR_PHASES.map((phase) => [phase, modelFor(config.conductor, phase) ?? null]),
     );
 
+    // 子の中で起動するレビューとサブエージェントのモデル。子のモデルだけを示すと、別のモデルで動くことに気づけない
+    const reviewModels = Object.fromEntries(
+      (["code", "security", "doc"] as const).map((kind) => {
+        const plan = inheritModel(planReview({ kind, settings: config.review[kind], baseRef: undefined }), modelFor(config.conductor, "builder"));
+        return [kind, { provider: plan.provider, model: plan.mode === "agent" ? "サブエージェント" : (plan.model ?? null) }];
+      }),
+    );
+    const subagentModel = process.env["CLAUDE_CODE_SUBAGENT_MODEL"]?.trim() || null;
+    const scannerModel = config.agents.cycleScanner ?? null;
+
     const review = {
       phaseReviewers: config.conductor.phaseReviewers,
       timeoutMinutes: config.conductor.reviewTimeoutMinutes,
@@ -142,7 +153,7 @@ register({
     const settings = readSettingsRules(settingsFiles(config.repoRoot));
     const conflicts = permissionConflicts(allowedTools, config.conductor.allowedTools, settings.rules);
     const permissionLines = [...settings.problems, ...conflicts.map(conflictLine)];
-    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, permissionConflicts: conflicts, permissionProblems: settings.problems, models, review, parallel, worktreeSetup, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
+    emit({ cycle: context.name, profile: config.profile, digest, allowedTools, permissionConflicts: conflicts, permissionProblems: settings.problems, models, reviewModels, subagentModel, scannerModel, review, parallel, worktreeSetup, asks, consentWhen: CONSENT_WHEN, queueing: QUEUEING, deferredConsent: deferred }, () => {
       // profile で出ない問いでも、回によって同意になるゲートは条件を添える（その回は出てユーザーに上がる）
       const ids = (filter: (ask: ResolvedAsk) => boolean): string =>
         asks
@@ -163,6 +174,8 @@ register({
         `子に許可するツール: ${allowedTools.join(" ")}`,
         ...(permissionLines.length === 0 ? [] : ["settings の ask / deny と重なる許可:", ...permissionLines.map((line) => `  ! ${line}`)]),
         `子のモデル: ${CONDUCTOR_PHASES.map((phase) => `${phase}=${models[phase] ?? "既定"}`).join(" / ")}`,
+        `レビューのモデル: ${Object.entries(reviewModels).map(([kind, entry]) => `${kind}=${entry.model ?? `${entry.provider} の既定`}`).join(" / ")}`,
+        `サブエージェントのモデル: ${subagentModel ?? "子と同じ"}（cycle-scanner は ${scannerModel ?? "定義の既定（haiku）"}）`,
         `ビルドの並列数: ${parallel.maxParallel}（${describeParallelSource(config)}）`,
         `子の作業場所: 作業単位ごとの worktree（.claude/worktrees/）。作った直後の準備: ${worktreeSetup ?? "なし"}`,
         `フェーズの PR のレビュアー: ${review.phaseReviewers.length === 0 ? "なし" : review.phaseReviewers.join(", ")}（待つ上限 ${review.timeoutMinutes} 分、承認${review.requireApproval ? "必須" : "不問"}）`,
@@ -402,7 +415,10 @@ register({
           consenting.push(item);
           return false;
         }
-        if (closingIds.has(id)) {
+        // 同じ答えの中でユーザーが決めた、ほかの未決の事項（リスクの受け入れなど）。ここで渡さないと子が決定を記録できず、
+        // 答えたのに未決のまま PR と close に残る。別の単位の待ちの問いは、上の理由で受け付けない
+        const alsoAnswered = item.latest === undefined && item.open.who === "user" && !isWaitingItem(item);
+        if (closingIds.has(id) || alsoAnswered) {
           deciding.push(item);
           return false;
         }
@@ -410,8 +426,8 @@ register({
       });
       if (unclosable.length > 0) {
         throw new HikyakuError(
-          `--closes に、${unit} でユーザーの答えを待つ未決の事項でも、${unit} の同意ゲートの項目${unit === "close" ? "でも、close でユーザーが決める未決の事項" : ""}でもない ID があります: ${unclosable.join(", ")}`,
-          "作業ツリーの記録に、その ID の question（who=user・when=now）が決定なしであるか、同意ゲートの項目（hikyaku ledger consent-list）であることを確かめてください（待ちのビルドのブランチへ conductor ブランチを取り込んでから再開します）。",
+          `--closes に、ユーザーが決める未決の事項ではない ID（記録に無い・決定済み・AI や監督が決める）か、${unit} 以外の作業単位が答えを待つ問いがあります: ${unclosable.join(", ")}`,
+          "作業ツリーの記録（hikyaku ledger list --cwd <worktree>）で確かめてください（待ちのビルドのブランチへ conductor ブランチを取り込んでから再開します）。",
         );
       }
       message = closesMessage(unit, context.name, waiting, message as string, consenting, deciding);
@@ -463,7 +479,7 @@ register({
       // Bash(claude -p:*) に当たらなくなる。子ではバックグラウンドの実行を無効にする（非対話の子はターンを終えると
       // 完了の通知を待てず、サブエージェント（doc-reviewer・implementer）やレビューの結果を受け取れずに止まるため）
       "--settings",
-      JSON.stringify({ promptCacheTtl: config.conductor.cacheTtl, env: Object.fromEntries([["HIKYAKU_CONDUCTOR_CHILD", "1"], ...CHILD_ENV, ...answerEnv]) }),
+      JSON.stringify({ ...(config.conductor.cacheTtl === undefined ? {} : { promptCacheTtl: config.conductor.cacheTtl }), env: Object.fromEntries([["HIKYAKU_CONDUCTOR_CHILD", "1"], ...CHILD_ENV, ...answerEnv]) }),
       "--output-format",
       "json",
     ];
@@ -1033,6 +1049,9 @@ register({
     "origin に無いブランチは読みません。読めない断面は unavailable に入れ、判定は続けます。",
     "監督は着手できるビルドが無くなったとき、これで待っている問いをまとめてユーザーに尋ねます。",
     "next --json の waiting も同じ導出です。",
+    "",
+    "JSON の pending は、ユーザーが決める未決の事項のうち、答えを待って止まっていないもの（受け入れたリスクなど）です。",
+    "問いと一緒に示し、ユーザーが同じ返事で決めたら、その ID も conductor launch の --closes に足します。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const { config, context } = openCycle(args, operands[0]);
@@ -1040,6 +1059,9 @@ register({
     emit({ cycle: context.name, ...waiting }, () => {
       const lines = waitingLines(waiting, context.builds);
       const body = lines.length === 0 ? [`サイクル ${context.name} に、ユーザーの答えを待っている問いはありません。`] : lines;
+      if (waiting.items.length > 0 && waiting.pending.length > 0) {
+        body.push("一緒に決めてもらえる未決の事項（答えがあれば --closes に足す）:", ...waiting.pending.map((item) => `  ${item.id}  ${item.type}・${item.when}  ${item.summary}`));
+      }
       return [...body, ...waiting.unavailable.map((reason) => `! 読めない断面: ${reason}`)].join("\n");
     });
   },

@@ -13,10 +13,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 
 - **`implementer` エージェント**: builder が `plan.md` の「実装の単位」（モジュールとそのテスト）ごとに実装を任せる。メインのセッションは計画・統合・検証を受け持つ
-- **`tasklist add --from <JSON>`**: 複数のビルドを1回で追加する。新しいビルド同士の依存を含む一覧とグラフを、書き込む前に `--dry-run` で確かめられる
+- **`tasklist add --from <JSON>`**: 複数のビルドを1回で追加する。新しいビルド同士の依存や、既存のビルドの更新（`id` を書いた件）を含む一覧とグラフを、書き込む前に `--dry-run` で確かめられる
 - **直列だけの鎖**: `tasklist add` / `update` が、分けても並行して進められるビルドが増えない並びを示す（JSON の `serialChains`）
-- **`[conductor] cache_ttl`**（`"5m"` / `"1h"`）: 子のメインの会話のプロンプトキャッシュの保持時間。`claude -p` に `promptCacheTtl` として渡す
+- **`[conductor] cache_ttl`**（`"5m"` / `"1h"`）: 子のメインの会話のプロンプトキャッシュの保持時間。`claude -p` に `promptCacheTtl` として渡す。書かなければ渡さず、これまでと同じ挙動
 - **`plan.md` の節**: 「このビルドで備えない障害・場面」と「実装の単位」
+- **`[agents] cycle_scanner`**: cycle-scanner を動かすモデル
+- **`conductor waiting` の `pending`**: 答えを待って止まってはいないが、ユーザーが決める未決の事項（受け入れたリスクなど）
+- **`conductor asks`**: 子の中で起動するレビュー・サブエージェント・cycle-scanner のモデルも示す（JSON の `reviewModels`・`subagentModel`・`scannerModel`）
 
 ### Changed
 
@@ -29,12 +32,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **conductor の監督**: plan・test-spec・差分の全文を読まず、`gate brief` と `diff facts` の事実で判断する。ユーザーへの報告は節目だけにする
 - **見積もりのガイド（標準）**: 版を 3 に上げ、実装とテストはサブエージェントに任せる分を除いて数えるようにした
 
+- **`review run`**: conductor の子が起動するコードとセキュリティのレビューは、`[review]` にモデルの指定が無ければ、その子のモデルを継ぐ（以前は環境の既定のモデルで動いた）
+- **G1**: プロファイルのままでよいかを尋ね直さない（サイクルを作るときに選んでいる）
+- **init**: 登録する設計ドキュメントが無いリポジトリでは、確認を1回にまとめる
+
+### Fixed
+
+- **`conductor launch --closes`**: ユーザーが同じ答えの中で決めた、ほかの未決の事項（リスクの受け入れなど）の ID を受け付ける。以前は拒まれ、答えたのに未決のまま PR と CLOSE に残っていた。`ledger decide` は ID をカンマで並べて1回で記録できる
+- **設定ファイル**: 同じテーブル（`[conductor]` など）を2回書いたらエラーにする
+- **conductor**: リモートのブランチを削除できない環境でも、フェーズごとに止まって尋ねない。扱いは起動時の確認で1回だけ合意する。`conductor worktree add` は、取り込み済みのまま残ったブランチを conductor ブランチの先端に進めて使う（JSON の `reused`）
+- **Stop フック**: 最後のメッセージがユーザーへの問いで終わっていれば引き止めない（conductor の子を除く）。引き止めるときは、前のメッセージを参照せずに問いの全文を書くよう案内する
+- **planner・create-cycle**: 引数にチケットの本文を渡しても、サイクルの指定や slug として読まない
+
 ### Migration
 
+- **設定ファイルに同じテーブルが2回あると、エラーで止まります。** `hikyaku config validate` が行を示すので、1つにまとめてください
 - **`test_spec_review` を設定から削除してください。** 残っているとエラーで止まります。レビューを外すなら `plan_review = false` を書きます
 - **進行中のビルドは、更新する前に PR まで終えることを勧めます。** 以前の形式の `test-spec.md` は `gate brief G8` が読めず、受け入れ基準がすべて「どの行にも無い」と出ます。更新したあとに続けるなら、`test-spec` のステップを報告し直して新しい形で書き直してください
 - **プロジェクトの見積もりのガイド**（`token-guide/guide.md`）を置いているリポジトリでは、実装をメインで行う前提のままなので、予測が大きめに出ます。`/hikyaku:token-guide` で見直してください
-- **conductor の子のキャッシュは、既定で5分保持になります。** 子が5分を超えて待つことが多いリポジトリでは、`[conductor] cache_ttl = "1h"` のほうが安くなることがあります（効くのは Claude Code v2.1.242 以降）
 
 ## [3.3.4]
 

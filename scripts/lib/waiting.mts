@@ -28,6 +28,15 @@ export interface WaitingItem {
   source: string;
 }
 
+/** ユーザーが決める未決の事項のうち、答えを待って止まっていないもの（受け入れたリスクなど）。待っている問いと一緒に答えられる */
+export interface PendingItem {
+  id: string;
+  unit: string;
+  type: OpenRecord["type"];
+  when: string;
+  summary: string;
+}
+
 export interface WaitingBuild {
   id: string;
   /** 待っている事項の ID */
@@ -37,6 +46,8 @@ export interface WaitingBuild {
 export interface Waiting {
   items: WaitingItem[];
   builds: WaitingBuild[];
+  /** 待っている問いを尋ねるときに、一緒に決めてもらえる未決の事項 */
+  pending: PendingItem[];
   /** 読めなかった断面と理由（判定は止めない。その断面の待ちが見えないだけ） */
   unavailable: string[];
 }
@@ -122,6 +133,10 @@ export async function deriveWaiting(config: ResolvedConfig, cycle: CycleContext,
     .filter(({ open }) => isWaitingRecord(open) && !decided.has(open.id))
     .map(({ open, source }) => ({ id: open.id, unit: open.unit, summary: open.summary, ask: open.ask ?? null, source }));
 
+  const pending: PendingItem[] = [...opens.values()]
+    .filter(({ open }) => open.who === "user" && !isWaitingRecord(open) && !decided.has(open.id))
+    .map(({ open }) => ({ id: open.id, unit: open.unit, type: open.type, when: open.when, summary: open.summary }));
+
   const waitingFor = new Map<string, string[]>();
   for (const item of items) {
     for (const id of waitingBuildsOf(item.unit, builds)) waitingFor.set(id, [...(waitingFor.get(id) ?? []), item.id]);
@@ -129,7 +144,7 @@ export async function deriveWaiting(config: ResolvedConfig, cycle: CycleContext,
   const waitingBuilds = builds
     .filter((build) => waitingFor.has(build.id))
     .map((build) => ({ id: build.id, waitingFor: waitingFor.get(build.id) as string[] }));
-  return { items, builds: waitingBuilds, unavailable };
+  return { items, builds: waitingBuilds, pending, unavailable };
 }
 
 /** テキストの節（next・conductor waiting）。待ちが無ければ空 */

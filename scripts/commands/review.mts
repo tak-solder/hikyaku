@@ -14,7 +14,7 @@ import {
   type ReviewKind,
   type ReviewProviderSource,
 } from "../lib/config.mts";
-import { shellQuote } from "../lib/conductor.mts";
+import { isConductorChild, modelFor, shellQuote } from "../lib/conductor.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { gitPath, originHeadRef } from "../lib/git.mts";
 import { emit, table } from "../lib/output.mts";
@@ -35,6 +35,7 @@ import {
   stripFrontmatter,
   type ReviewInvocation,
   type ReviewOutcome,
+  inheritModel,
   type ReviewPlan,
 } from "../lib/review.mts";
 import { requirePhase, resolvePrBase, scopeFor, type Scope } from "../lib/stack.mts";
@@ -98,12 +99,14 @@ async function resolve(args: ParsedArgs, operands: string[]): Promise<Resolved &
     }
   }
 
-  const plan = planReview({
+  const planned = planReview({
     kind,
     settings: config.review[kind],
     baseRef: base?.ref,
     nativeSecurity: security?.native,
   });
+  const childPhase = phase.startsWith("build-") ? "builder" : phase === "close" ? "close-cycle" : phase === "architect" ? "architect" : undefined;
+  const plan = isConductorChild() && childPhase !== undefined ? inheritModel(planned, modelFor(config.conductor, childPhase)) : planned;
   return {
     kind,
     scope,
@@ -127,7 +130,7 @@ function describe(resolved: Resolved & { kind: ReviewKind }): string[] {
   const lines = [
     `${plan.kind}: ${plan.provider}（${plan.mode === "agent" ? "サブエージェント" : "別プロセス"}・${styleLabel(plan)}）`,
     `  出所    ${sourceLabel(plan)}`,
-    `  model   ${plan.model ?? "(プロバイダの既定)"}`,
+    `  model   ${plan.model ?? "(プロバイダの既定)"}${plan.modelSource === "conductor" ? "（[conductor] のモデルを継ぐ）" : ""}`,
     `  effort  ${plan.effort ?? "(プロバイダの既定)"}`,
   ];
   if (plan.kind !== "doc") {
@@ -181,6 +184,9 @@ register({
     "デフォルトブランチと一致するときだけです（security.native）。スタックしていると先行ビルドの",
     "差分が混ざり、origin/HEAD が無いと /security-review は黙って空を返すためです。使えないときは",
     "観点の指示文を渡す形に切り替えます。",
+    "",
+    "conductor の子が起動する code / security のレビューは、[review] にモデルの指定が無ければ、その子のモデル（[conductor] の",
+    "models / model）を継ぎます。",
     "",
     "maxRounds が 0 なら回数は無制限です。enabled は code_review / security_review の値です。",
   ].join("\n"),

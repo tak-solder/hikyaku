@@ -116,7 +116,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 
 | コマンド | いつ使うか |
 |---|---|
-| `tasklist add` | ビルドを追加するとき（通常は `build-manager` が呼ぶ）。`--from <JSON>` なら、新しいビルド同士の依存を含む一覧を書き込む前に `--dry-run` で確かめられる。直列だけの鎖（まとめる候補）も示す |
+| `tasklist add` | ビルドを追加するとき（通常は `build-manager` が呼ぶ）。`--from <JSON>` なら、新しいビルド同士の依存と既存のビルドの更新（分割）を含む一覧を書き込む前に `--dry-run` で確かめられる。直列だけの鎖（まとめる候補）も示す |
 | `tasklist update` | 既存ビルドのタイトル・予測ピーク・依存を変えるとき |
 | `tasklist done --id <n>` | builder が pr の `done` で完了を記録したあと、依存グラフを描き直すとき。当該ビルドの PR に同梱する。`PR` 列は `cycle close` が履歴から PR を導いてまとめて埋める |
 
@@ -152,14 +152,14 @@ build-manager や retrospective のような内部スキルは、`--skill` を�
 
 `step where` は、作業ツリーにある `progress.jsonl` を読み、記録のある作業単位ごとに `step next` と同じ1手を返します。フェーズを指定しなくてよいので、どこから再開すればよいかが分からないときの手がかりになります。並ぶのは指定したサイクルの作業単位だけで、init と token-guide の記録は混ざりません。`cycle close` で終えたサイクルも読みます。内部スキル（build-manager / retrospective）を呼んでいる最中の作業単位は、呼ばれたスキルの1手を返します。記録は各フェーズのブランチにコミットされるため、別のブランチで進めた作業単位は見えません。v2 で作成したサイクルでは作業単位を読まず、v2 のまま終える案内を返します。
 
-`step hook stop` は、プラグインが Claude Code の Stop フックとして登録しているコマンドです。スキルの転送ループの途中でセッションが止まろうとしたときに、1回だけ続きを促します。止めるのは、そのセッションが手順を進めていて（`progress.jsonl` にそのセッションの ID がある）、次の1手が `run` か `call` のときだけです。ゲートで承認を待つとき、手順を終えたとき、`stop` が返ったときは止めません。同じターンの2回目も止めないので、ステップの途中でユーザーに尋ねたり、ユーザーが中断を指示したりしたときは、そのまま終えられます。Hikyaku を使っていないリポジトリや、記録を読めないときも何もしません。
+`step hook stop` は、プラグインが Claude Code の Stop フックとして登録しているコマンドです。スキルの転送ループの途中でセッションが止まろうとしたときに、1回だけ続きを促します。止めるのは、そのセッションが手順を進めていて（`progress.jsonl` にそのセッションの ID がある）、次の1手が `run` か `call` のときだけです。ゲートで承認を待つとき、手順を終えたとき、`stop` が返ったとき、最後のメッセージがユーザーへの問いで終わっているとき（conductor の子を除く）は止めません。同じターンの2回目も止めないので、ステップの途中でユーザーに尋ねたり、ユーザーが中断を指示したりしたときは、そのまま終えられます。Hikyaku を使っていないリポジトリや、記録を読めないときも何もしません。
 
 ## 未決事項
 
 | コマンド | いつ使うか |
 |---|---|
 | `ledger open <phase> [<cycle>] --type --when --who --summary` | 決めずに先へ進めること・暫定で決めたこと・異議・受け入れたリスクを、いつ・誰が決めるかとともに残すとき（各スキルの手順が呼ぶ） |
-| `ledger decide <phase> <id> [<cycle>] --decision --by` | 未決事項への決定を残すとき。`<phase>` は決めた作業単位 |
+| `ledger decide <phase> <id>[,<id>...] [<cycle>] --decision --by` | 未決事項への決定を残すとき。1つの答えで同じ決定になる事項は、ID をカンマで並べて1回で記録できる。`<phase>` は決めた作業単位 |
 | `ledger conductor-answer <phase> [<cycle>] --input` | 監督の答えで再開された conductor の子が、その答えを暫定の決定と監督の決定の2行で残すとき。`conductor launch --from supervisor` が回答の先頭にこのコマンドを置くので、子は実行するだけ。同じ起動の答えは二重に書かない。事後同意に回る答えは `--loses` が要り、受け入れたリスクの事項も同時に書く |
 | `ledger object <phase> [<cycle>] --summary --basis --loses --harm --decision --input` | ゲートで、ユーザーの選択がその人自身の宣言・記録と食い違うと異を唱えたとき、異議とユーザーの決定を対で残す（ゲートの指示に呼び方が載る）。上限を超える異議は、害が中でも高と同じく受け入れの言葉を残す |
 | `ledger object <phase> [<cycle>] --defer` | 事後同意が有効なサイクルで、上限を超える異議の同意を、ユーザーの選択でマージの前の同意ゲートへ回すとき |
@@ -272,7 +272,7 @@ conductor（`pr title conductor`・`session title conductor`）は `--build-titl
 | `conductor parse <result.json> [<cycle>]` | 子の結果から gate / done / blocked を取り出すとき |
 | `conductor slots [<cycle>]` | conductor ブランチの上で、今起動するビルドと走っているビルド（このサイクルのビルドのブランチを持つ worktree）を確かめるとき。答えを受け取ったビルドは `--answered` に並べると先に選ばれる（通常は `/hikyaku:conductor` が呼ぶ） |
 | `conductor worktree <add\|setup\|remove> <architect\|build-NN\|close> [<cycle>]` | conductor の子を動かす作業単位の worktree（`.claude/worktrees/hikyaku-<cycle>-<作業単位>`）を用意する・外すとき。add は作った直後に `[conductor] worktree_setup` を実行し、setup はそれをやり直す。外してもブランチは消さない |
-| `conductor waiting [<cycle>]` | ユーザーの答えを待っている問いと、それを待っているビルドを確かめるとき（監督が、着手できるビルドが無くなったときに呼ぶ） |
+| `conductor waiting [<cycle>]` | ユーザーの答えを待っている問いと、それを待っているビルド、一緒に決めてもらえる未決の事項を確かめるとき（監督が、着手できるビルドが無くなったときに呼ぶ） |
 | `conductor check-pr <pr> [<cycle>]` | フェーズの PR を conductor ブランチに取り込む前に、マージ先・Draft・conductor ブランチとの衝突・レビューの依頼・未解決の指摘・CI（と、設定すれば承認）を確かめるとき。`--wait` で待てる問題が解消するまで確かめ直す（通常は `/hikyaku:conductor` が呼ぶ）（GraphQL が使えない環境では REST に切り替える。[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
 | `conductor lint` | プラグイン本体の開発用。スキルに付けた問いの ID と、CLI の ID の表の食い違いを検出する |
 

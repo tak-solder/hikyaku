@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { cli, recordBuildPr, returnRecord, succeeds, workspace, write } from "./helpers.mts";
+import { addTables, cli, recordBuildPr, returnRecord, succeeds, workspace, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const DESIGN = `${CYCLE}/design`;
@@ -251,8 +251,7 @@ test("architect: 振り返りと PR まで進むと done", (t) => {
 
 test("build-manager: [external] target が github でも、書き込みのあとに投影の手順は無い", (t) => {
   const directory = workspace(t, true);
-  const path = join(directory, ".hikyaku.config");
-  writeFileSync(path, `${readFileSync(path, "utf8")}\n[external]\ntarget = "github"\n`);
+  addTables(directory, '[external]\ntarget = "github"\n');
   upToG4(directory);
   report(directory, "G4", "--result", "approved", "--input", "OK");
   assert.equal(runManager(directory).kind, "done");

@@ -805,15 +805,15 @@ test("CLI: launch は事後同意が無効・close-cycle の子・pr を終え�
   assert.equal(launch(directory, "close-cycle", undefined, "--resume", "s-cl", "--message", "answer.txt", "--from", "supervisor", "--ask", "questions", "--harm", "高", "--premises", "app.exposure").status, 1);
 });
 
-test("CLI: launch --from user --closes は、最後のビルドの子ならサイクル全体の同意の項目を閉じられ、最後以外の子はほかの単位の項目を閉じられない", (t) => {
+test("CLI: launch --from user --closes は、ユーザーが答えた同意の項目を、ほかの単位で記録したものも閉じられる", (t) => {
   const directory = cycleWorkspace(t);
   write(directory, "answer.txt", "aaaa は同意、bbbb は退ける\n");
   record(directory, "architect", open("architect.1-aaaa", "architect"));
   record(directory, "build-01", open("build-01.1-bbbb", "build-01"));
   const closes = (build: string, session: string) =>
     launch(directory, "builder", build, "--resume", session, "--message", "answer.txt", "--from", "user", "--ask", "deferred-consent", "--closes", "architect.1-aaaa,build-01.1-bbbb");
-  // 最後以外（build-02 の PR 列が空）
-  assert.equal(closes("2", "s-02").status, 1);
+  // 最後以外のビルドの子でも、ユーザーが同じ答えで決めた項目なら受け付ける（答えたのに未決のまま残さない）
+  assert.equal(closes("2", "s-02").status, 0);
 
   prDone(directory, 1, 2);
   const result = closes("3", "s-03");

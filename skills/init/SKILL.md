@@ -72,8 +72,27 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step restart init --round migra
 
 ### Step 1: HIKYAKU_ROOT の決定
 
-- [ ] `$ARGUMENTS[0]` が指定されていればそれを使う
-- [ ] 未指定ならユーザーに尋ねる（デフォルト: `docs/hikyaku`）
+- [ ] 先に、既存の設計ドキュメントを探す（`docs/` `doc/` `adr/` `architecture/` `CONTRIBUTING.md` と、AGENTS.md / CLAUDE.md の
+  ドキュメント規約）。v1 のワークスペースと、`doctor` が報告した要対応の項目も見る
+- [ ] **登録する文書も、v1 も、要対応の項目も無ければ、確認を1回にまとめる。** 次を示して、このまま進めてよいかを1回だけ尋ねる
+
+```
+既存の設計ドキュメントは見つかりませんでした。既定のまま初期化してよいですか？
+
+- HIKYAKU_ROOT: {引数で指定されたパス。無ければ docs/hikyaku}
+- 永続ドキュメント: どれも「未作成」で登録し、必要になったときに作ります
+- {AGENTS.md。無くて CLAUDE.md があれば CLAUDE.md}: Hikyaku の索引を、マーカーで囲んで{追記します / 新しく作ります}
+- （依存関係のインストールが要るとき）conductor の子の準備のコマンド: `{候補}` を設定に入れます
+- `hikyaku/init` ブランチで PR を作ります
+
+変えたいところがあれば教えてください（無ければ「OK」だけで進めます）。
+```
+
+  - 答えが「OK」なら、以降の cleanup の準備のコマンドの確認・register の確認・link-approval・ブランチの確認では尋ね直さず、この答えを使う。
+    link-approval は、`docs link --dry-run` の差分がマーカーの中だけであることを確かめて、この答えを `--input` に添えて `approved` を報告する
+  - 途中で示した内容と違うことが分かったら（登録すべき文書が見つかった、索引の外が変わる、別の作業ブランチに居るなど）、
+    そこだけを尋ねる
+- [ ] 1つでもあれば、`$ARGUMENTS[0]` のパスを使い、未指定ならユーザーに尋ねる（デフォルト: `docs/hikyaku`）。以降の手順でそれぞれ確認する
 
 HIKYAKU_ROOT にはサイクルの成果物だけを置く。永続ドキュメントはリポジトリ側の
 規約に従った場所（`docs/` など）に置き、guide から参照する。

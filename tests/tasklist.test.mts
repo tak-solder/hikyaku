@@ -235,4 +235,11 @@ test("CLI: tasklist add --from は新しいビルド同士の依存を含む一�
     assert.match(bad.stderr, message);
   }
   assert.match(cli(directory, "tasklist", "add", "001", "--from", "builds.json", "--title", "x").stderr, /一緒に使えません/);
+
+  // 分割: 元のビルドの更新と新しいビルドを1回で示せる。書いていない項目は変えない
+  write(directory, "split.json", JSON.stringify([{ id: "2", peak: "200k" }, { title: "画面の後半", peak: "210k", deps: ["new:1"] }]));
+  const split = JSON.parse(succeeds(directory, "tasklist", "add", "001", "--from", "split.json", "--dry-run", "--json"));
+  assert.deepEqual(split.builds.map((build: BuildRecord) => [build.id, build.title, build.peak, build.dependsOn]), [
+    ["1", "API", 320_000, []], ["2", "画面", 200_000, ["1"]], ["3", "画面の後半", 210_000, ["2"]],
+  ]);
 });

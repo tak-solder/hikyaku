@@ -351,6 +351,7 @@ async function worktreeAdd(args: ParsedArgs, operands: string[]): Promise<void> 
         : ["worktree", "add", "--no-track", "-b", branch, path, start as string];
 
   let excludeAdded = false;
+  let reused = false;
   let setup: SetupResult | undefined;
   if (!dryRun && from !== "existing") {
     if (!ignored) {
@@ -364,6 +365,12 @@ async function worktreeAdd(args: ParsedArgs, operands: string[]): Promise<void> 
       }
     }
     git(mainRoot, argv);
+    // 取り込み済みのブランチを消せずに残っていれば（リモートの削除が拒まれる環境など）、古い先端からではなく
+    // conductor ブランチの先端から始める。取り込んでいないコミットがあれば触らない（前の子の途中の成果）
+    if (unit !== "close" && (from === "local" || from === "origin") && gitOk(path, ["merge-base", "--is-ancestor", "HEAD", conductorBranch])) {
+      git(path, ["merge", "--quiet", "--ff-only", conductorBranch]);
+      reused = true;
+    }
     setup = runSetup(config, path);
     if (setup !== undefined && !setup.ok) throw setupFailure(setup, path, unit, context.name);
   }
@@ -378,6 +385,7 @@ async function worktreeAdd(args: ParsedArgs, operands: string[]): Promise<void> 
       base: from === "base" ? start : from === "origin" ? `origin/${branch}` : branch,
       created: from !== "existing" && !dryRun,
       excludeAdded,
+      reused,
       setup: setup ?? null,
       setupCommand: config.conductor.worktreeSetup ?? null,
       dryRun,
@@ -388,6 +396,7 @@ async function worktreeAdd(args: ParsedArgs, operands: string[]): Promise<void> 
       const origin = from === "base" ? `${start} から ${branch} を作って` : `${branch}（${from === "origin" ? "origin のブランチを追跡" : "ローカル"}）を`;
       return [
         `${dryRun ? "（dry-run）" : ""}${origin} checkout ${dryRun ? "します" : "しました"}: ${path}`,
+        ...(reused ? [`${branch} は取り込み済みだったので、${conductorBranch} の先端に進めました（前の作業の続きではありません）`] : []),
         ...(!ignored ? [`${dryRun ? "除外に足します" : excludeAdded ? "除外に足しました" : "除外に既にあります"}: ${WORKTREE_EXCLUDE_LINE}（.git/info/exclude）`] : []),
         ...(config.conductor.worktreeSetup === undefined ? [] : [`${dryRun ? "準備に実行します" : "準備を実行しました"}: ${config.conductor.worktreeSetup}`]),
       ].join("\n");

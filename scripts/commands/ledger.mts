@@ -283,10 +283,11 @@ register({
   name: "ledger decide",
   summary: "未決事項への決定を、決めた作業単位の記録に追記する",
   usage:
-    "hikyaku ledger decide <phase> <id> [<cycle>] --decision <decision> --by <who> [--input <text>] [--accepts <text>] [--reason <text>] [--dry-run] [--json]",
+    "hikyaku ledger decide <phase> <id>[,<id>...] [<cycle>] --decision <decision> --by <who> [--input <text>] [--accepts <text>] [--reason <text>] [--dry-run] [--json]",
   details: [
     "決定は事項のある作業単位ではなく、<phase>（決めた作業単位）の decisions.jsonl に書きます。",
     "並行するビルドが同じ事項にそれぞれ決定を足しても、マージで衝突しません。決まったかは最新の決定で導きます。",
+    "1つの答えで同じ決定になる事項は、ID をカンマで並べて1回で記録できます（1件でも決められなければ、どれも書きません）。",
     `--decision: ${DECISIONS.join(" / ")}（rejected は「未解決の退け」として、resolved を記録するまで示し続けます）`,
     "",
     "ユーザーが決める事項（who=user）は --by user でしか決められません。--by user には --input（ユーザーの答え）が必須です。",
@@ -310,8 +311,8 @@ register({
   options: ["decision", "by", "input", "accepts", "reason", "loses"],
   maxOperands: 3,
   run: ({ args, operands }) => {
-    const id = operands[1];
-    if (id === undefined) throw new HikyakuError("事項の ID を指定してください", "hikyaku ledger list で確かめられます。");
+    const ids = [...new Set((operands[1] ?? "").split(",").map((id) => id.trim()).filter((id) => id !== ""))];
+    if (ids.length === 0) throw new HikyakuError("事項の ID を指定してください", "hikyaku ledger list で確かめられます。");
     const opened = openUnit(args, operands[0], operands[2]);
     const decision = required(args, "decision") as Decision;
     if (!DECISIONS.includes(decision)) {
@@ -321,18 +322,21 @@ register({
     if (by.startsWith("ai:") && by !== `ai:${opened.phase}`) {
       throw new HikyakuError(`--by ${by} は ${opened.phase} の記録には書けません`, `AI が決めるなら、決めた作業単位と同じ ai:${opened.phase} を指定してください。`);
     }
+    if (ids.length > 1 && by === "supervisor") throw new HikyakuError("監督の答えは、1つの問いにつき1つの事項に記録します", "ID を1つずつ指定してください。");
     const input = flagString(args, "input");
     const accepts = flagString(args, "accepts");
     const reason = flagString(args, "reason");
     // conductor の子では、答えの出どころ（launch が置いた環境変数）で書ける決定を縛る（--dry-run でも同じ検査）
     const answer = childAnswer();
     const ledger = readLedger(opened.cycle.directory);
-    const itemAsk = ledger.items.find((item) => item.open.id === id)?.open.ask;
-    const problem = answerProblem(by, id, answer, itemAsk);
-    if (problem !== undefined) throw new HikyakuError(problem);
+    for (const id of ids) {
+      const itemAsk = ledger.items.find((item) => item.open.id === id)?.open.ask;
+      const problem = answerProblem(by, id, answer, itemAsk);
+      if (problem !== undefined) throw new HikyakuError(problem);
+    }
     const loses = flagString(args, "loses");
     const deferring = checkDeferring(answer, by, ledger, loses);
-    const record: DecideRecord = {
+    const records = ids.map((id): DecideRecord => ({
       record: "decide",
       at: new Date().toISOString(),
       id,
@@ -344,29 +348,28 @@ register({
       ...(reason === undefined ? {} : { reason }),
       ...answerFields(by, answer),
       ...meta(),
-    };
+    }));
+    const first = records[0] as DecideRecord;
     // 事後同意へ回す監督の答え: 受け入れたリスクを、決定と同時にスクリプトが risk の事項として書く（LLM に開かせない）
     const deferred: OpenRecord | undefined = !deferring || answer === undefined
       ? undefined
       : deferredRiskOpen({
-        answer, ledger, unit: opened.phase, step: currentStep(args, opened).step, at: record.at,
-        loses: loses as string, itemSummary: findItem(ledger, id).open.summary,
+        answer, ledger, unit: opened.phase, step: currentStep(args, opened).step, at: first.at,
+        loses: loses as string, itemSummary: findItem(ledger, first.id).open.summary,
       });
     const dryRun = args.flags.get("dry-run") === true;
-    if (dryRun) {
-      // 書き込まずに decideItem と同じ検査を行う
-      assertDecider(findItem(ledger, id).open, record.by, record.input);
-    } else {
+    // 1件でも決められなければ、どれも書かない（--dry-run でも同じ検査）
+    for (const record of records) assertDecider(findItem(ledger, record.id).open, record.by, record.input);
+    if (!dryRun) {
       // risk の事項を先に書く。決定のあとで書き損じると、受け入れの同意を取る項目が無いまま監督の決定だけが残るので、
       // 失敗するなら同意の項目が余る向きに倒す（決定の検査は先に済ませる）
-      assertDecider(findItem(ledger, id).open, record.by, record.input);
       if (deferred !== undefined) openItem(opened.cycle.directory, deferred, ledger);
-      decideItem(opened.cycle.directory, record, ledger);
+      for (const record of records) decideItem(opened.cycle.directory, record, ledger);
     }
     const path = relative(opened.ctx.config.repoRoot, ledgerPath(opened.cycle.directory, opened.phase));
-    emit({ record, deferred: deferred ?? null, path, dryRun }, () =>
+    emit({ record: first, records, deferred: deferred ?? null, path, dryRun }, () =>
       [
-        `${dryRun ? "記録します（--dry-run のため書き込みません）" : "記録しました"}: ${id} ${decision}`,
+        `${dryRun ? "記録します（--dry-run のため書き込みません）" : "記録しました"}: ${ids.join(", ")} ${decision}`,
         `  決めた人  ${whoLabel(by)}`,
         ...(deferred === undefined ? [] : [`  事後同意  ${deferred.id}（受け入れたリスク。最後のビルドの同意ゲートでユーザーが決める）`]),
         `  記録先    ${path}`,

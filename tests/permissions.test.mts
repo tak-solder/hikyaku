@@ -3,11 +3,11 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { bashPattern, conflictLine, overlapOf, parseRule, permissionConflicts, readSettingsRules, type PermissionConflict, type SettingsRule } from "../scripts/lib/permissions.mts";
-import { cliWith, temporaryDirectory, workspace, write } from "./helpers.mts";
+import { addTables, cliWith, temporaryDirectory, workspace, write } from "./helpers.mts";
 
 test("parseRule / bashPattern: ツール名と中身を分け、前方一致・完全一致・判定できない形を読む", () => {
   assert.deepEqual(parseRule("Bash(npm test:*)"), { tool: "Bash", spec: "npm test:*" });
@@ -96,8 +96,7 @@ test("CLI: doctor と conductor asks が、settings の ask と allowed_tools �
   const directory = workspace(t, true);
   const configDir = temporaryDirectory(t);
   const env = { CLAUDE_CONFIG_DIR: configDir };
-  const path = join(directory, ".hikyaku.config");
-  writeFileSync(path, `${readFileSync(path, "utf8")}\n[conductor]\nallowed_tools = ["Bash(mise run backend:migrate:*)"]\n`);
+  addTables(directory, '[conductor]\nallowed_tools = ["Bash(mise run backend:migrate:*)"]\n');
 
   const clean = JSON.parse(cliWith(directory, env, "doctor", "--json").stdout) as { checks: { name: string; status: string; detail: string }[] };
   assert.equal(clean.checks.find((c) => c.name === "settings の ask / deny")?.status, "ok");
