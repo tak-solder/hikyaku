@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
-- **通し実行**: 1つのセッションに収まるサイクルは、`/hikyaku:planner` が企画から設計・ビルド・レビュー・CLOSE までを同じセッションで進め、PR を1本だけ作る。フェーズごとの経路で企画を終えたサイクルは `/hikyaku:conductor` から入る。止まるのは、ユーザーへの問いと同意が要る回（G1・G4・G10）だけ。サイクルに残すのは `user-stories.md`・`questions.md`・`design-delta.md`・`contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけ（[docs](docs/workflow/through.md)）
+- **通し実行**: 1つのセッションに収まるサイクルは、`/hikyaku:planner` が企画から設計・ビルド・レビュー・CLOSE までを同じセッションで進め、PR を1本だけ作る。フェーズごとの経路で企画を終えたサイクルも `/hikyaku:planner <cycle>` で設計から入れる。止まるのは、ユーザーへの問いと同意が要る回（G1・G4・G10）だけ。サイクルに残すのは `user-stories.md`・`questions.md`・`design-delta.md`・`contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけ（[docs](docs/workflow/through.md)）
 - **Workflow `hikyaku:build`**: 通し実行のビルド（実装 → 検証 → レビュー → 直し → 必要なら2回目のレビュー）を、Claude Code の Dynamic Workflow で進める。複数のビルドも、依存と触るファイルの重なりから段を決めて進める。Workflow を使えない環境では、同じ順序を Agent ツールで進める。入力は `hikyaku through input` が作る
 - **`diff facts through --since` / `--format security`**: ビルドの段ごとの差分と、セキュリティ専任のレビューが要るかの判定を出す
 - **`start through`・フェーズ `through`**: 通し実行にできるかをスクリプトが判定し、できなければ理由を返す。`step`・`gate brief G1` / `G4`・`diff facts`・`pr body`・`pr create`・`ledger` なども `through` を受け付ける。`[pr] reviewers_skip` にも書ける
@@ -34,8 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Changed
 
 - **planner**: 先に通し実行にできるかを判定する。企画だけを行う手順は変えず、`references/phased.md` に移した
-- **conductor**: 先に通し実行にできるかを判定する。子セッションで進める手順は変えず、`references/sessions.md` に移した
-- **navigator**: 設計がまだのサイクルには conductor を勧める
+- **conductor（非推奨）**: 監督と子セッションの経路は、conductor で始めたサイクルを終えるためだけに残す。どのスキルからも案内しない。`[conductor]` の設定と `hikyaku conductor …` のコマンドは今後の版で消す
+- **navigator**: 設計がまだのサイクルには planner を勧める
 - **ビルドの分け方**: 分けるのは、予測ピークが見積もりの上限を超えるとき、並行に進められるとき、移行の段階を別々にリリースしないと本番データを守れないときに限る。直列に依存するだけのビルドは1つにまとめる
 - **`test-spec.md`**: Given/When/Then のシナリオをやめ、受け入れ基準ごとに確かめること1行ずつと、例外（テストで確かめないこと、既存テストの削除・スキップ・期待値の変更）だけにした。サブエージェントではなく builder が書く
 - **builder のレビュー**: `plan-review` が `plan.md` と `test-spec.md` を1回で見る。`test-spec-review` のステップと doc-reviewer の `context: test-spec` は無くなり、分割の検討（`split`）と G7 の位置も変わった（plan → G7 → test-spec → plan-review → split → G8）。レビューは永続ドキュメントの全文ではなく、指された節と見出しの一覧から選んだ節を読む
@@ -65,6 +65,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 ### Migration
 
 - **小さなサイクルは、既定で通し実行になります。** これまでどおりフェーズごとに進めたいときは、`/hikyaku:planner` を始めるときにそう伝えてください。確認のゲート（標準のプロファイルの G3・G4・G8 など）では止まらなくなり、確かめることは PR に並びます。すべての確認で止まりたいサイクルは `thorough` を選んでください
+- **conductor を使わないでください。** 新しいサイクルは `/hikyaku:planner` で始めます。通し実行に収まらないサイクルは、`/hikyaku:architect` → `/hikyaku:builder` → `/hikyaku:close-cycle` をフェーズごとに新しいセッションで実行します。conductor で始めたサイクルは、残りを同じスキルで終えるか、`/hikyaku:conductor <cycle>` で監督のまま終えられます
+- **Workflow の許可**: 初めてのビルドで、Claude Code が `hikyaku:build` の起動の許可を求めます。`permissions.allow` に `Workflow(hikyaku:build)` を足すと尋ねられません。使えない環境では自動で Agent ツールに切り替わります
 - **進行中のサイクル**: 設計をもう始めているサイクルは、これまでの経路のまま進みます
 - **進行中の企画**: 出所の無い受け入れ基準は、G1 で「出所を確かめられない」と並びます。行末に出所を足せば消えます。止まることはありません
 - **設定ファイルに同じテーブルが2回あると、エラーで止まります。** `hikyaku config validate` が行を示すので、1つにまとめてください

@@ -43,7 +43,7 @@ export interface CycleState {
   mergePending: string[];
   /** 作業ツリーに差し戻しの記録があれば、その内容。無ければ undefined */
   returned?: ReturnRecord | undefined;
-  /** 通し実行の途中。続きは planner か conductor が拾う */
+  /** 通し実行の途中。続きは planner が拾う */
   through?: true;
 }
 

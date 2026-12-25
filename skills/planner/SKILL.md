@@ -63,7 +63,7 @@ $ARGUMENTS
 | 結果 | すること |
 |---|---|
 | 次が `step next` | 「通し実行で進めます（1セッション・PR 1本。止まるのは問いと同意だけ。分けて進めるなら言ってください）」と注意の行を伝え、`HK step next through C` |
-| 通し実行にできない・ユーザーが分けて進めると言った | 理由を1行で伝え、`${CLAUDE_PLUGIN_ROOT}/skills/planner/references/phased.md` を読んで企画だけを行う。企画が済んでいれば `/hikyaku:conductor C` を案内する |
+| 通し実行にできない・ユーザーが分けて進めると言った | 理由を1行で伝え、`${CLAUDE_PLUGIN_ROOT}/skills/planner/references/phased.md` を読んで企画だけを行う。企画が済んでいれば、新しいセッションの `/hikyaku:architect C` を案内する |
 | ブランチを尋ねる（終了コード 2） | 規則どおりのブランチを作る / いまのブランチで進める（`--keep-branch`）/ 別のブランチへ切り替える、から選んでもらう。別の作業のブランチかもしれず、外からは区別できない |
 | サイクルが無い | 新しいサイクルを作る |
 | 未初期化 | `/hikyaku:init` を代行してからやり直す |

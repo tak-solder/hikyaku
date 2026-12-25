@@ -123,7 +123,7 @@ export const THROUGH_STEPS: SkillSteps = {
       ? [
           `フェーズごとの経路に切り替えました（${latest(ctx, "fit")?.reason ?? "理由なし"}）。`,
           "企画の PR をまだ作っていなければ、コミットしてから start plan と step next plan で企画の残りの手順（PR まで）を行ってください。",
-          "そのあとは新しいセッションの /hikyaku:conductor か /hikyaku:architect で進めます。design/design-delta.md は設計の下書きとして読めます。",
+          "そのあとは、フェーズごとに新しいセッションを開き、/hikyaku:architect → /hikyaku:builder → /hikyaku:close-cycle の順に進めます。design/design-delta.md は設計の下書きとして読めます。",
         ].join("\n")
       : undefined,
   steps: [

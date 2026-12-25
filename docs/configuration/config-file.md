@@ -459,7 +459,7 @@ max_parallel = 1          # 同時に走らせるビルドの子の数（1 以�
 # close-cycle = "sonnet"
 ```
 
-[conductor](../workflow/conductor.md) で子セッションを動かすときの設定です。使わないなら書く必要はありません。
+非推奨の [conductor](../workflow/conductor.md) で子セッションを動かすときの設定です。通し実行と Workflow には効きません。使わないなら書く必要はありません。
 
 `escalate` と `delegate` には問いの ID（`G8`、`review-findings` など）を並べます。使える ID と現在の振り分けは `hikyaku conductor asks <cycle>` で確認できます。表に無い ID や、同じ ID を両方に書いた場合はエラーになります。同意ゲート（`delegation`・`deferred-consent`）とスパイクのサイクルを分けるか（`spike`）、サイクルの中止（`abandon`）、ID の無い問い（`other`）は常にユーザーに上げるので、`delegate` には書けません（同意ゲートを `escalate` に書いても、もとからユーザーに上がるので何も変わりません）。確認のゲートでも、`decisions`・`constraints` の変更か、ユーザーが決める未決の事項がある回の `G10`、差し戻しからの再設計の回や `[app]` の上限を超える回の `G3` / `G4` のように、その回が同意になるときは `delegate` に書いてあってもユーザーに上がります。
 
