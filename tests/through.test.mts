@@ -199,9 +199,12 @@ test("start through: 企画のブランチからは尋ねずに切り、企画�
 test("手順書: 通し実行でメインが読む量が上限に収まり、既存の手順書を指さない", () => {
   const root = new URL("../skills/", import.meta.url);
   const read = (path: string) => readFileSync(new URL(path, root), "utf8");
-  const stages = ["start", "plan", "design", "build", "close"].map((name) => read(`planner/references/through/${name}.md`));
-  const total = [read("planner/SKILL.md"), ...stages].reduce((sum, text) => sum + Buffer.byteLength(text), 0);
+  const skill = read("planner/SKILL.md");
+  const stages = ["plan", "design", "build", "close"].map((name) => read(`planner/references/through/${name}.md`));
+  const total = [skill, ...stages].reduce((sum, text) => sum + Buffer.byteLength(text), 0);
   assert.ok(total <= 30_000, `${total} バイト`);
+  assert.ok(Buffer.byteLength(skill) <= 8_000, "圧縮のあとに付け直されるのは、スキルの先頭の約 5,000 トークンだけ");
+  assert.equal(/^## (.+)$/m.exec(skill)?.[1], "ユーザーの同意で止まる点", "止まる点を先頭に置く");
   for (const text of stages) assert.doesNotMatch(text, /skills\/|steps\//);
 });
 

@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **通し実行**: 1つのセッションに収まるサイクルは、`/hikyaku:planner` が企画から設計・ビルド・レビュー・CLOSE までを同じセッションで進め、PR を1本だけ作る。フェーズごとの経路で企画を終えたサイクルは `/hikyaku:conductor` から入る。止まるのは、ユーザーへの問いと同意が要る回（G1・G4・G10）だけ。サイクルに残すのは `user-stories.md`・`questions.md`・`design-delta.md`・`contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけ（[docs](docs/workflow/through.md)）
 - **`start through`・フェーズ `through`**: 通し実行にできるかをスクリプトが判定し、できなければ理由を返す。`step`・`gate brief G1` / `G4`・`diff facts`・`pr body`・`pr create`・`ledger` なども `through` を受け付ける。`[pr] reviewers_skip` にも書ける
-- **`build-worker`・`change-reviewer`・`security-reviewer` エージェント**: 通し実行で、ビルド1つの実装と、差分のレビュー（合意・正しさ・テストの効き目・セキュリティを1回で）を受け持つ。セキュリティに関わる差分では、専任のレビューを並行に1回起動する。当たるかは `diff facts through` が設計の宣言と差分から判定する
+- **`build-worker`・`change-reviewer`・`security-reviewer` エージェント**: 通し実行で、ビルド1つの実装と、差分のレビュー（合意・正しさ・テストの効き目・セキュリティを1回で）を受け持つ。セキュリティに関わる差分では、専任のレビューを並行に1回起動する。当たるかは `diff facts through` が設計の宣言と差分から判定する。`effort` は定義で指定する（build-worker は medium、レビュアーは high）
 - **`implementer` エージェント**: builder が `plan.md` の「実装の単位」（モジュールとそのテスト）ごとに実装を任せる。メインのセッションは計画・統合・検証を受け持つ
 - **`tasklist add --from <JSON>`**: 複数のビルドを1回で追加する。新しいビルド同士の依存や、既存のビルドの更新（`id` を書いた件）を含む一覧とグラフを、書き込む前に `--dry-run` で確かめられる
 - **直列だけの鎖**: `tasklist add` / `update` が、分けても並行して進められるビルドが増えない並びを示す（JSON の `serialChains`）

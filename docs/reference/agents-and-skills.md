@@ -47,6 +47,8 @@ Hikyaku の手順そのものに穴があると思える場合も、このリポ
 | `security-reviewer` | planner / conductor（通し実行） | セキュリティに関わる差分だけ、`change-reviewer` と並行に1回、セキュリティに絞って見る |
 | `doc-triager` | init（移行の回） | 既存の文書を項目ごとに読み、コードと突き合わせて、重要度と置き場を判定する |
 
+通し実行の3体は、定義の `effort` で思考の量を決めています（`build-worker` は medium、2つのレビュアーは high）。`CLAUDE_CODE_EFFORT_LEVEL` を設定していれば、そちらが優先されます。モデルは指定しないので、`CLAUDE_CODE_SUBAGENT_MODEL` か、無ければメインと同じモデルで動きます。
+
 `doc-reviewer` は plan のレビューで、`issue.md` が指す節に加えて `decisions` / `constraints` / `conventions` の見出しの一覧を見て、効きそうな節だけを読みます。builder は `issue.md` が指す節しか読まないので、architect の選び漏れや、選んだあとに他サイクルが足した記述を拾えるのはここだけです。
 
 `code-explorer` が返す Key Files は本セッション自身が読みます。要約だけで設計を進めると、規約やインターフェースの解像度が落ちるためです。
