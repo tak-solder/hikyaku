@@ -9,6 +9,7 @@ import { writeLocalState } from "../lib/local.mts";
 import { emit } from "../lib/output.mts";
 import { deriveState, phaseLabel, readReturn, suggestFor, type CycleState } from "../lib/phase.mts";
 import { register } from "../lib/registry.mts";
+import { dueRevisits, revisitLine, type Revisit } from "../lib/revisits.mts";
 import { requirePhase, verifyBranch, type BranchCheck } from "../lib/stack.mts";
 import { buildDirName, isComplete, normalizeBuildId, readyBuilds, type BuildRecord } from "../lib/tasklist.mts";
 import { resolveViews } from "../lib/views.mts";
@@ -55,6 +56,8 @@ register({
     "「いまのブランチで作業する」を選んだら --keep-branch を付けて、別のブランチへ切り替えたら",
     "付けずに実行し直してください。実行環境が割り当てたブランチと、別の作業のブランチに紛れ込んだ",
     "状態は外から区別できないので、スクリプトは決めません。",
+    "",
+    "plan では、期日の過ぎた・近い再評価条件（hikyaku revisits と同じ）も示します。",
     "",
     "build-NN では、tasklist.md のタイトルをセッション名に入れます（--build-title で上書き）。",
     "どのビルドを選ぶかは決めません。省略されたら、先に next で着手可能なビルドを選んでください。",
@@ -137,6 +140,16 @@ register({
 
     const sessionTitle = renderSessionTitle(config.session.title, phase, cycle, defaultTitleFor(phase, context.record.summary, flagString(args, "build-title") ?? build?.title));
     const unsafeSplit = phase === "architect" ? resolveUnsafeSplit(config) : undefined;
+    // 期日の過ぎた・近い再評価条件（企画の始めに、このサイクルで扱うかをユーザーに決めてもらう）。読めなくても企画は止めない
+    let revisits: Revisit[] = [];
+    let revisitProblem: string | undefined;
+    if (phase === "plan" && outcome.kind === "continue") {
+      try {
+        revisits = dueRevisits(config);
+      } catch (error) {
+        revisitProblem = error instanceof Error ? error.message : String(error);
+      }
+    }
 
     emit(
       {
@@ -145,12 +158,15 @@ register({
         ...(build === undefined ? {} : { build: { id: build.id, title: build.title } }),
         sessionTitle: sessionTitle ?? null,
         ...(unsafeSplit === undefined ? {} : { unsafeSplit }),
+        ...(phase === "plan" ? { revisits, revisitProblem: revisitProblem ?? null } : {}),
         outcome,
         next: outcome.kind === "continue" ? `step next ${phase} ${cycle}` : null,
       },
       () => {
         const lines = [...header(), `状態: ${phaseLabel(state)}${state.resumeAt === undefined ? "" : `（次に作る成果物: ${state.resumeAt}）`}`];
         if (unsafeSplit?.allowed) lines.push(`安全でない分割: ${unsafeSplit.message}`);
+        if (revisits.length > 0) lines.push("期日の過ぎた・近い再評価条件（このサイクルで扱うかをユーザーに尋ねる）:", ...revisits.map((revisit) => `  - ${revisitLine(revisit)}`));
+        if (revisitProblem !== undefined) lines.push(`! 再評価条件の期日を読めませんでした: ${revisitProblem}`);
         lines.push(
           sessionTitle === undefined ? "セッション名: 変更しない（[session] title が空）" : `セッション名: ${sessionTitle}`,
           "",

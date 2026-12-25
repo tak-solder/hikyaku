@@ -54,6 +54,15 @@ git status --porcelain
 `config` の `cycle` / `cycleSource` が、このチェックアウトで作業中のサイクル（ブランチ名か
 `.hikyaku.local` から決まる）。決められなければ `cycle` は無い。それで構わない。
 
+- [ ] 期日の過ぎた・近い再評価条件を取る
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" revisits --json
+```
+
+`revisits` が空でなければ、状態の表の下に「見直しの期日」として1件1行で示す（何を・いつまでに・どの文書か）。扱うには
+新しいサイクルか、進行中の企画に入れる。どれにするかはユーザーが決める。
+
 - [ ] 各サイクルの詳細を取る
 
 ```bash

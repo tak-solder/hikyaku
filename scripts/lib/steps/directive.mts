@@ -21,7 +21,7 @@ import type { CycleContext } from "../workspace.mts";
 import { CHECKPOINT_LABELS, type CheckpointKey } from "./checkpoints.mts";
 import { forecastFor, overrunsOf, type Forecast } from "../forecast.mts";
 import { ACCEPTANCE_LABELS, acceptedPeakOf, type PeakAcceptance } from "../peak-acceptance.mts";
-import { allowedResults, consentOf, type Evaluation, type SkillSteps, type StepContext } from "./engine.mts";
+import { allowedResults, consentOf, type Evaluation, type SkillSteps, type StepContext, type StepDefinition } from "./engine.mts";
 import { instructionPath, ownerOf, SKILL_STEPS, stepsOf } from "./index.mts";
 
 export const CLI = `node "${join(pluginRoot(), "scripts", "hikyaku.mts")}"`;
@@ -281,6 +281,15 @@ export interface BuildOptions {
   notices?: boolean;
 }
 
+/** ユーザーに尋ねる・示す手（承認のゲートと、問いのステップ） */
+function facesUser(skill: string, definition: StepDefinition): boolean {
+  return definition.kind === "gate" || (skill === "architect" && definition.id === "questions") || (skill === "builder" && definition.id === "plan");
+}
+
+const PLAIN_NOTICE =
+  "ユーザーはエンジニアではないと宣言しています（[user] engineer = false）。画面・業務・お金・手間の言葉で書き、内部の名前は出さない。" +
+  "技術だけの選択（使う人に見える違い・費用・データ・運用の手間が変わらないもの）は尋ねずに推奨で進め、PR の本文に選んだ内容と理由を並べる";
+
 /**
  * 期限が来た・過ぎた未決事項の行。自分の単位の現在のステップは、この評価で上書きする（内部スキルの
  * 評価は呼び出し元の単位の現在地ではないので上書きしない）。記録を読めなくても手順は止めない
@@ -336,6 +345,7 @@ export function buildDirective(opened: Opened, evaluation: Evaluation, options: 
     // planner は G1 で値を提示して合意する場なので出さない（G1 の承認の前は、必ず「記録が無い」で有効でないため）
     const deferred = skill.skill === "planner" ? undefined : deferredConsentNotice(ctx.config, ctx.cycle?.directory);
     if (deferred !== undefined) base.notices.push(deferred);
+    if (!ctx.config.user.engineer && evaluation.current !== undefined && facesUser(skill.skill, evaluation.current.definition)) base.notices.push(PLAIN_NOTICE);
   }
 
   const current = evaluation.current;

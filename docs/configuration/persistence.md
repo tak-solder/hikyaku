@@ -34,7 +34,7 @@
 | 決まった手順を踏む作業 | スキル（`.claude/skills/`）。既存の手順書があればそこ | 説明文は常時、本文は起動したとき | close-cycle |
 | Hikyaku の進め方への、このリポジトリ固有の指示 | `{HIKYAKU_ROOT}/instructions.md` | Hikyaku の各フェーズ | close-cycle |
 | リポジトリのどの領域でも、知らないと一貫性を壊す取り決め | `conventions` | 常時（AGENTS.md に無ければ、各フェーズが読む） | close-cycle |
-| 構造・設計判断・設計を縛る条件 | `overview` / `decisions` / `constraints` | architect が読み、ビルドには必要な節だけが渡る | close-cycle（ADR の追記は architect） |
+| 構造（いまの方式を含む）・設計判断・設計を縛る条件（別の方式に作り替えても守る、破ると害が出る決まり） | `overview` / `decisions` / `constraints` | architect が読み、ビルドには必要な節だけが渡る | close-cycle（ADR の追記は architect） |
 | エージェントの操作そのものを止める必要がある | フック（`.claude/settings.json`） | 読まれない。操作のたびに実行される | close-cycle が別の PR にする |
 
 サイクルに属さない [patch](../workflow/patch.md) は、表で close-cycle が書くとした置き場（フックを除く）も、承認を得てコードと同じ PR で直します。マージした時点でコードと文書が揃うので、走行中の他サイクルが未実装のものを読むことはありません。サイクルに属す patch は書かずに、patch の `handoff.md` に残します。

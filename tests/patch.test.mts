@@ -229,8 +229,11 @@ test("CLI: patch は予測ピークが見積もりの上限を超えると fit �
   assert.match(stopped.message, /通常のサイクルへ引き継ぎました/);
 });
 
-test("CLI: サイクルに属さない patch で永続化するものがあれば、P2 の承認のあとに書き込む", (t) => {
+test("CLI: サイクルに属さない patch で永続化するものがあれば書き込み、decisions・constraints を変えたときだけ P2 で承認を取る", (t) => {
   const directory = committed(t);
+  write(directory, "docs/hikyaku/document-guide.md", "# Document Guide\n\n| 論理名 | 管理 | パス | 概要 |\n|---|---|---|---|\n| overview | hikyaku | docs/overview.md | 構造 |\n| constraints | hikyaku | docs/constraints.md | 制約 |\n");
+  git(directory, "add", "-A");
+  git(directory, "commit", "-q", "-m", "guide");
   git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
   for (const [step, ...extra] of [
     ["start"], ["survey"], ["scope", "--peak", "200k"], ["fit"],
@@ -238,9 +241,15 @@ test("CLI: サイクルに属さない patch で永続化するものがあれ�
   report(t, directory, "P1", "--result", "approved", "--input", "OK");
   report(t, directory, "pr", "--result", "done", "--pr", "1");
   for (const step of ["implement", "verify", "review"]) report(t, directory, step, "--result", "done");
-  assert.equal(report(t, directory, "persist", "--result", "done").step, "P2");
-  assert.equal(report(t, directory, "P2", "--result", "approved", "--input", "overview の置き換え").step, "write");
-  assert.equal(report(t, directory, "write", "--result", "done").step, "publish");
+  assert.equal(report(t, directory, "persist", "--result", "done").step, "write");
+  write(directory, "docs/overview.md", "# overview\n\n直した\n");
+  assert.equal(report(t, directory, "write", "--result", "done").step, "publish", "overview の修正は承認を取らない");
+
+  write(directory, "docs/constraints.md", "# 制約\n\n## 件数\n\n- **制約**: 50 件まで\n");
+  const gate = report(t, directory, "write", "--result", "done");
+  assert.equal(gate.step, "P2");
+  assert.deepEqual(gate.args.consentChanges, ["constraints: docs/constraints.md（追加）"]);
+  assert.equal(report(t, directory, "P2", "--result", "approved", "--input", "50 件でよい").step, "publish");
 });
 
 test("CLI: サイクルに属す patch は handoff.md を書かないと persist を終えられず、close-cycle の候補に入る", (t) => {

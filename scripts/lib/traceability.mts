@@ -118,6 +118,53 @@ export function parseTestSpec(source: string): TestSpec {
   };
 }
 
+/** user-stories.md の受け入れ基準の出所（行末の `（出所: …）`）。形は planner のテンプレートと組 */
+export interface SourcedCriterion {
+  id: string;
+  /** 番号と出所を除いた文 */
+  text: string;
+  /** 出所。書かれていなければ undefined */
+  source: string | undefined;
+}
+
+/** 行末の出所の欄。複数ならカンマ区切り */
+const SOURCE = /[（(]\s*出所\s*[:：]\s*([^）)]*?)\s*[）)]\s*$/;
+/** 出所の値のうち、AI が補ったもの */
+export const SUPPLEMENTED = "補完";
+/** 受け入れ基準の外（概要・スコープ外など）で、AI が補ったことを示す印 */
+const SUPPLEMENT_MARK = /[（(]\s*(推測|解釈|補完)\s*[）)]/;
+
+/** 受け入れ基準と出所（字下げの続きの行も含める）、受け入れ基準の外で補った行。コードブロックの中は読まない */
+export function sourcedStories(source: string): { criteria: SourcedCriterion[]; marked: string[] } {
+  const lines = source.split("\n");
+  const mask = fenceMask(lines);
+  const items: { id: string; text: string }[] = [];
+  const marked: string[] = [];
+  let open = false;
+  lines.forEach((line, index) => {
+    if (mask[index] === true) return;
+    const definition = DEFINITION.exec(line);
+    if (definition) {
+      items.push({ id: definition[1] as string, text: line.slice(definition[0].length).replace(/^\s*[:：]\s*/, "").trim() });
+      open = true;
+      return;
+    }
+    const current = items[items.length - 1];
+    if (open && current !== undefined && /^\s+[^\s*-]/.test(line)) {
+      current.text = `${current.text} ${line.trim()}`;
+      return;
+    }
+    open = false;
+    if (SUPPLEMENT_MARK.test(line)) marked.push(line.replace(/^\s*[-*]\s+/, "").trim());
+  });
+  const criteria = items.map(({ id, text }) => {
+    const mark = SOURCE.exec(text);
+    const value = mark?.[1]?.trim();
+    return { id, text: mark === null ? text : text.slice(0, mark.index).trim(), source: value === "" ? undefined : value };
+  });
+  return { criteria, marked };
+}
+
 /** issue.md の見出しの節（見出しの次の行から、同じかより上の階層の次の見出しの手前まで）。無ければ undefined */
 export function markdownSection(source: string, title: string): string | undefined {
   const lines = source.split("\n");

@@ -53,6 +53,16 @@ function events(directory: string, unit = DESIGN): Record<string, unknown>[] {
 }
 
 /** standard で G4 の手前まで進める（survey → questions → options → G3 → adr → design-delta → review） */
+/** design-delta の手前まで進める（分岐なし） */
+function upToDelta(directory: string): void {
+  write(directory, `${DESIGN}/codebase-survey.md`);
+  report(directory, "survey", "--result", "done");
+  report(directory, "questions", "--result", "done");
+  report(directory, "options", "--result", "done");
+  report(directory, "G3", "--result", "approved", "--input", "Minimal 案で");
+  report(directory, "adr", "--result", "done");
+}
+
 function upToG4(directory: string): void {
   write(directory, `${DESIGN}/codebase-survey.md`);
   report(directory, "survey", "--result", "done");
@@ -395,4 +405,22 @@ test("architect: --round は return / add だけを受け付け、付けずに�
   const plain = parse(succeeds(directory, "step", "restart", "architect", "001", "--reason", "最初から", "--json"));
   assert.equal(plain.step, "survey");
   assert.equal(plain.args?.["round"], "design");
+});
+
+test("architect: 運用する人の行動を変える設計は、architecture_gate を外していても G4 が同意として返る", (t) => {
+  const directory = workspace(t, true);
+  addTables(directory, "[user]\nengineer = false\n");
+  const config = readFileSync(join(directory, ".hikyaku.config"), "utf8");
+  write(directory, ".hikyaku.config", `architecture_gate = false\ndesign_choice_gate = true\n${config}`);
+  upToDelta(directory);
+  write(directory, `${DESIGN}/design-delta.md`, "# 設計差分\n\n## 運用する人の行動を変えること\n\n- なし\n");
+  report(directory, "design-delta", "--result", "done");
+  assert.notEqual(report(directory, "architecture-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "G4", "項目が無ければ設定どおり外れる");
+
+  write(directory, `${DESIGN}/design-delta.md`, "# 設計差分\n\n## 運用する人の行動を変えること\n\n- 証明書を年に1回、手で更新する\n");
+  const gate = report(directory, "design-delta", "--result", "done") as Directive & { approval?: string; approvalReason?: string; notices: string[] };
+  assert.equal(gate.step, "G4");
+  assert.equal(gate.approval, "consent");
+  assert.match(gate.approvalReason ?? "", /運用する人の行動/);
+  assert.ok(gate.notices.some((notice) => /エンジニアではない/.test(notice)));
 });

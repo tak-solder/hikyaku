@@ -12,8 +12,9 @@
  *     以後は手順に入らずに止まる（ブランチは PR にしない）
  *   - pr は合意の直後に置く。依頼と合意した挙動の置き場を PR の本文にするので、セッションが
  *     途中で落ちても合意が失われない。検証結果とドキュメントの更新は publish で本文に足す
- *   - 永続化の扱いは、サイクルに属すかで分かれる。属さなければ P2 の承認を得て、この PR で
- *     永続ドキュメントを直す（コードと一緒にマージされるので as-is が保たれる）。属せば書かずに
+ *   - 永続化の扱いは、サイクルに属すかで分かれる。属さなければこの PR で
+ *     永続ドキュメントを直す（コードと一緒にマージされるので as-is が保たれる）。書いた差分に decisions・constraints の
+ *     変更があるときだけ、P2 で同意を取る。属せば書かずに
  *     handoff.md の「永続化すること」に残し、そのサイクルの close-cycle が昇格させる
  *   - persist を skipped にしたら、永続化するものが無い。P2 と write は手順に入らない
  */
@@ -21,6 +22,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { patchUnitDirectory } from "../patch.mts";
+import { patchConsent, type PromotionConsent } from "../promotions.mts";
 import { formatK } from "../tokens.mts";
 import { publicationStep } from "./publication.mts";
 import { consentProblem, consentStep } from "./consent.mts";
@@ -42,6 +44,23 @@ function handedOver(ctx: StepContext): boolean {
 /** サイクルに属さず、永続化するものがある（persist を done で報告した） */
 function writesDocs(ctx: StepContext): boolean {
   return ctx.cycle === undefined && latestResult(ctx, "persist") === "done";
+}
+
+const docConsentCache = new WeakMap<object, PromotionConsent>();
+
+function docConsent(ctx: StepContext): PromotionConsent {
+  const cached = docConsentCache.get(ctx.events);
+  if (cached !== undefined) return cached;
+  const state = patchConsent(ctx.config, ctx.unitDirectory);
+  docConsentCache.set(ctx.events, state);
+  return state;
+}
+
+/** 書き込みを終えた差分に、同意の要る変更があるか。確かめられなければ同意の側に倒す */
+function needsDocConsent(ctx: StepContext): boolean {
+  if (!writesDocs(ctx) || latestResult(ctx, "write") !== "done") return false;
+  const state = docConsent(ctx);
+  return state.changes.length > 0 || state.problem !== undefined;
 }
 
 /** サイクルに属す patch は、永続化するものを handoff.md に残す */
@@ -105,15 +124,20 @@ export const PATCH_STEPS: SkillSteps = {
       accepts: handoffWritten,
       args: (ctx) => ({ cycle: ctx.cycle?.name ?? null }),
     },
+    { id: "write", kind: "run", title: "永続ドキュメントの書き込みと検証", when: writesDocs },
     {
+      // 書いた差分に decisions・constraints の変更があるときだけ。overview などの as-is の修正は承認を取らず、PR の本文で示す
       id: "P2",
       kind: "gate",
-      title: "永続ドキュメントの更新の承認",
-      when: writesDocs,
-      // decisions・constraints の変更を含みうるので、G10 と同じく同意の側に倒す
-      consent: () => ({ timing: "now", reason: "永続ドキュメントの更新（decisions・constraints の変更を含みうる）" }),
+      title: "decisions・constraints の変更の承認",
+      when: needsDocConsent,
+      consent: () => ({ timing: "now", reason: "decisions・constraints の変更" }),
+      reworks: "write",
+      args: (ctx) => {
+        const state = docConsent(ctx);
+        return { consentChanges: state.changes.map((change) => `${change.doc}: ${change.text}`), consentProblem: state.problem ?? false };
+      },
     },
-    { id: "write", kind: "run", title: "永続ドキュメントの書き込みと検証", when: writesDocs },
     // patch は pr を実装の前に作るので、宣言の変更は実装を終えた publish で見る
     // サイクルに属す patch だけに現れる（consentStep の when がサイクルを要する）
     consentStep("patch"),

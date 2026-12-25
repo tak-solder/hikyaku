@@ -54,6 +54,7 @@ import "./commands/ledger.mts";
 import "./commands/diff.mts";
 import "./commands/gate.mts";
 import "./commands/spike.mts";
+import "./commands/revisits.mts";
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));

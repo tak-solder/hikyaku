@@ -466,11 +466,11 @@ const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
  * 記録を含むコミットで区切ると、文書の変更を先に別のコミットにしたときに、その変更が基準に入って見えなくなる。
  * サイクル直下には create-cycle の記録も入るので、ファイルの追加では区切らない
  */
-function closeBaseline(repoRoot: string, progressPath: string): string | undefined {
+function closeBaseline(repoRoot: string, progressPath: string, skill = "close-cycle"): string | undefined {
   if (gitSync(repoRoot, ["rev-parse", "--verify", "-q", "HEAD"]) === undefined) return undefined;
   let first: string | undefined;
   try {
-    first = readProgress(dirname(progressPath)).find((event) => event.skill === "close-cycle")?.at;
+    first = readProgress(dirname(progressPath)).find((event) => event.skill === skill)?.at;
   } catch {
     return undefined;
   }
@@ -489,7 +489,7 @@ function closeBaseline(repoRoot: string, progressPath: string): string | undefin
  * 閉じたあとは、close-cycle の記録に未コミットの変更があるあいだ（close のセッションの途中）だけ見る。
  * 所在は作業ツリーの document-guide.md から引く（未作成・対象外は見ない）。確かめられなければ理由を返す
  */
-export function docChanges(config: ResolvedConfig, cycleDirectory: string, closed = false): DocChange[] | string {
+export function docChanges(config: ResolvedConfig, cycleDirectory: string, closed = false, skill = "close-cycle"): DocChange[] | string {
   const paths = new Map<string, ConsentTarget>();
   let guide;
   try {
@@ -522,7 +522,7 @@ export function docChanges(config: ResolvedConfig, cycleDirectory: string, close
     if (pending === undefined) return "git の状態を読めず、close-cycle の変更を確かめられません";
     if (pending.trim() === "") return [];
   }
-  const base = closeBaseline(root, progressPath);
+  const base = closeBaseline(root, progressPath, skill);
   if (base === undefined) return "git の履歴を読めず、close-cycle が書く前の状態と比べられません";
   const pathspec = [...paths.keys()];
   const diff = gitSync(root, ["diff", "--name-status", "--no-renames", "-z", base, "--", ...pathspec]);
@@ -575,6 +575,13 @@ export function promotionConsent(config: ResolvedConfig, cycleDirectory: string,
   }
   const names = changes.filter((change) => change.doc === "decisions").map((change) => adrName(change.path));
   return { changes: consentChanges({ candidates, changes, cycleAdrs: cycleAdrNames(cycleDirectory, names) }) };
+}
+
+/** サイクルに属さない patch が書いた、同意の要る変更（decisions・constraints の差分。patch を始める前と比べる） */
+export function patchConsent(config: ResolvedConfig, unitDirectory: string): PromotionConsent {
+  const changes = docChanges(config, unitDirectory, false, "patch");
+  if (typeof changes === "string") return { changes: [], problem: changes };
+  return { changes: consentChanges({ candidates: [], changes, cycleAdrs: new Set() }) };
 }
 
 /** 宛先ごとに候補を並べる（宛先の並びは、最初に現れた順） */

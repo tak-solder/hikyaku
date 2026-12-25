@@ -91,4 +91,4 @@ PLAN を終えたあと、`/hikyaku:conductor` で ARCHITECT から最後のビ�
 
 どこで手が止まるかはプロファイルによって変わります。全体像は [プロファイル](../configuration/profiles.md) に、レビューを担うエージェントの一覧は [内部スキルとエージェント](../reference/agents-and-skills.md) にあります。
 
-どのプロファイルでも省略されない承認は、要件の合意（PLAN）、tasklist と issue の変更（ARCHITECT・BUILD）、plan と test-spec の承認（BUILD）の3つです。永続ドキュメント昇格の承認（CLOSE）も、`decisions`・`constraints` の変更を含む回と、ユーザーが決める未決の事項が残っている回は省略されません（それ以外の回は express で省かれます）。patch にも、対応方針の合意と永続ドキュメントの更新の承認があり、どちらも省略されません。
+どのプロファイルでも省略されない承認は、要件の合意（PLAN）、tasklist と issue の変更（ARCHITECT・BUILD）、plan と test-spec の承認（BUILD）の3つです。永続ドキュメント昇格の承認（CLOSE）も、`decisions`・`constraints` の変更を含む回と、ユーザーが決める未決の事項が残っている回は省略されません（それ以外の回は express で省かれます）。設計が運用する人の行動を変えるときの承認（ARCHITECT）も同じです。patch では、対応方針の合意と、`decisions`・`constraints` を変えたときの承認が省略されません。

@@ -32,7 +32,7 @@ argument-hint: "[--cycle {cycle}] {依頼}"
 
 | patch | PR の向き先 | 永続ドキュメント（overview / decisions / constraints / conventions / glossary）・`instructions.md`・スキル |
 |---|---|---|
-| サイクルに属さない | `base_branch` | P2 で承認を得て、**この PR で直す**。コードと一緒にマージされるので、マージ時点で as-is が保たれる |
+| サイクルに属さない | `base_branch` | **この PR で直す**。decisions・constraints の変更だけ P2 で承認を得て、ほかは PR の本文で示す。コードと一緒にマージされるので、マージ時点で as-is が保たれる |
 | 進行中のサイクルに属す（統合ブランチ宛て、またはマージ後・CLOSE 前） | 統合ブランチ（未マージの conductor ブランチ）か `base_branch` | **書かない。** `handoff.md` の「永続化すること」に残し、そのサイクルの close-cycle が昇格させる |
 
 閉じたサイクルの後の変更は、サイクルに属さない patch として扱う（閉じたサイクルは再開しない）。

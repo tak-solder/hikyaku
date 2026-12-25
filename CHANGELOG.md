@@ -21,6 +21,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **`conductor waiting` の `pending`**: 答えを待って止まってはいないが、ユーザーが決める未決の事項（受け入れたリスクなど）
 - **`conductor asks`**: 子の中で起動するレビュー・サブエージェント・cycle-scanner のモデルも示す（JSON の `reviewModels`・`subagentModel`・`scannerModel`）
 
+- **`gate brief G1`**: チケットにも回答にも無く AI が補った要件を抜き出す。受け入れ基準の行末に出所（`（出所: チケット | Q2 | 補完）`）を書く
+- **`[user] engineer = false`**: 承認する人がエンジニアでないと宣言する。技術だけの確認（G2・G3・G7 と、確認の回の G10）を既定で外し、推奨で進めて PR に並べる。問いと G10 は平易な言葉で示す
+- **`hikyaku revisits` と、再評価条件の期日**（`（期日: YYYY-MM-DD）`・`（期日: YYYY-MM）`）: 過ぎたものと 60 日以内のものを、`start plan` と navigator が示す
+- **`design-delta.md` の「運用する人の行動を変えること」**: 項目があれば G4 は同意になり、どのプロファイルでも承認の前にユーザーへ示す
+
 ### Changed
 
 - **ビルドの分け方**: 分けるのは、予測ピークが見積もりの上限を超えるとき、並行に進められるとき、移行の段階を別々にリリースしないと本番データを守れないときに限る。直列に依存するだけのビルドは1つにまとめる
@@ -34,6 +39,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 - **`review run`**: conductor の子が起動するコードとセキュリティのレビューは、`[review]` にモデルの指定が無ければ、その子のモデルを継ぐ（以前は環境の既定のモデルで動いた）
 - **G1**: プロファイルのままでよいかを尋ね直さない（サイクルを作るときに選んでいる）
+- **conductor の監督**: 文面と違うというだけではユーザーに上げず、害の重さで決める。害の小さい技術的な逸脱は監督が承認し、最後の PR の「監督が承認した逸脱」に並べる
+- **範囲を削る・先送りする提案**: 「今回やり切る」案を、所要と危険つきで並べる（planner・architect・行き詰まりの報告）
+- **設計案と ADR**: 案ごとに「壊れる量・条件」を書き、`constraints` の想定の量と突き合わせる
+- **`constraints`**: 実装の方式そのものは昇格させない（別の方式に作り替えても守る決まりに限る。方式は `overview`）
+- **patch**: 永続ドキュメントの更新は先に書き、`decisions`・`constraints` を変えたときだけ P2 で承認を求める。`overview` などの修正は PR の本文で示す
 - **init**: 登録する設計ドキュメントが無いリポジトリでは、確認を1回にまとめる
 
 ### Fixed
@@ -46,6 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
+- **進行中の企画**: 出所の無い受け入れ基準は、G1 で「出所を確かめられない」と並びます。行末に出所を足せば消えます。止まることはありません
 - **設定ファイルに同じテーブルが2回あると、エラーで止まります。** `hikyaku config validate` が行を示すので、1つにまとめてください
 - **`test_spec_review` を設定から削除してください。** 残っているとエラーで止まります。レビューを外すなら `plan_review = false` を書きます
 - **進行中のビルドは、更新する前に PR まで終えることを勧めます。** 以前の形式の `test-spec.md` は `gate brief G8` が読めず、受け入れ基準がすべて「どの行にも無い」と出ます。更新したあとに続けるなら、`test-spec` のステップを報告し直して新しい形で書き直してください

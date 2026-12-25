@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { g8Brief, NOT_COVERED_HEADING, renderG4Brief, renderG8Brief, type G4Brief, type G8Brief } from "../scripts/lib/gate-brief.mts";
+import { g1Brief, g8Brief, operationChanges, renderG1Brief, NOT_COVERED_HEADING, renderG4Brief, renderG8Brief, type G4Brief, type G8Brief } from "../scripts/lib/gate-brief.mts";
 import { INTERPRETED_MARK, markdownSection, parseTestSpec, TEST_CHANGES_HEADING, TEST_CHECKS_HEADING, UNTESTED_HEADING } from "../scripts/lib/traceability.mts";
 import { cli, succeeds, temporaryDirectory, workspace, write } from "./helpers.mts";
 
@@ -160,6 +160,7 @@ const NO_TEXTS = { contracts: undefined, delta: undefined };
 
 test("renderG4Brief: 要約は外と内の境界を分けて示し、全文を含めない", () => {
   const brief: G4Brief = {
+    operations: [],
     boundaries: {
       ...NO_BOUNDARIES,
       declared: true,
@@ -179,13 +180,14 @@ test("renderG4Brief: 要約は外と内の境界を分けて示し、全文を�
 });
 
 test("renderG4Brief: 宣言が無ければ従来どおりの提示で、境界の節を出さない", () => {
-  const text = renderG4Brief({ boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, NO_TEXTS);
+  const text = renderG4Brief({ operations: [], boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, NO_TEXTS);
   assert.doesNotMatch(text, /外との境界の変更/);
   assert.match(text, /従来どおり/);
 });
 
 test("renderG4Brief: 境界の変更と、重い領域の裏取りを並べて示す", () => {
   const text = renderG4Brief({
+    operations: [],
     boundaries: { ...NO_BOUNDARIES, declared: true, external: [{ boundary: "api/public/**", touched: ["api/public/users.ts"] }] },
     undeclaredAreas: [{ name: "billing", touched: ["src/billing/invoice.ts"] }],
     verified: true,
@@ -196,27 +198,28 @@ test("renderG4Brief: 境界の変更と、重い領域の裏取りを並べて�
 });
 
 test("renderG4Brief: 境界を照合できなかった・unverified・裏取りできない旨を出す", () => {
-  const error = renderG4Brief({ boundaries: { error: "document-guide.md を読めません" }, undeclaredAreas: [], verified: true }, NO_TEXTS);
+  const error = renderG4Brief({ operations: [], boundaries: { error: "document-guide.md を読めません" }, undeclaredAreas: [], verified: true }, NO_TEXTS);
   assert.match(error, /境界を照合できませんでした.*document-guide\.md を読めません/);
   const unverified = renderG4Brief({
+    operations: [],
     boundaries: { ...NO_BOUNDARIES, declared: true, unverified: true, notices: ["基準のブランチの [boundaries] を1つも読めないので、G4 を同意にしています"] },
     undeclaredAreas: [],
     verified: true,
   }, NO_TEXTS);
   assert.match(unverified, /G4 を同意にしています/);
-  const unverifiedAreas = renderG4Brief({ boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: false }, NO_TEXTS);
+  const unverifiedAreas = renderG4Brief({ operations: [], boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: false }, NO_TEXTS);
   assert.match(unverifiedAreas, /裏取りできませんでした/);
 });
 
 test("renderG4Brief: --full では design-delta.md の全文を添える", () => {
   const body = "# 設計差分\n\n- `api/public/users.ts` を変える\n";
-  const text = renderG4Brief({ boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, { contracts: undefined, delta: body });
+  const text = renderG4Brief({ operations: [], boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, { contracts: undefined, delta: body });
   assert.ok(text.includes(body.trimEnd()));
 });
 
 test("renderG4Brief: contracts.md は --full が無くても全文を添え、design-delta.md より前に置く", () => {
   const contracts = "# 外との契約の変更\n\n## API\n\n- `GET /users` に `email` を足す\n";
-  const brief: G4Brief = { boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true };
+  const brief: G4Brief = { operations: [], boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true };
   const summary = renderG4Brief(brief, { contracts, delta: undefined });
   assert.ok(summary.includes(contracts.trimEnd()));
   assert.match(summary, /contracts\.md（外との契約の変更。全文）/);
@@ -300,4 +303,46 @@ test("gate brief G4: 宣言が無く design-delta.md が未作成でも止めず
   const text = succeeds(directory, "gate", "brief", "G4", "architect", "001");
   assert.match(text, /従来どおり/);
   assert.match(text, /design-delta\.md がまだありません/);
+});
+
+// ---------------------------------------------------------------------------
+// G1（AI が補った点）と、G4 の運用の変更
+
+test("g1Brief: 補ったもの・出所の無いもの・回答の無い質問を指すものを抜き出し、確かめられたものは出さない", (t) => {
+  const planning = temporaryDirectory(t);
+  write(planning, "questions.md", "### Q1: 上限は？\n**回答**: 100 件\n\n### Q2: 通知は？\n**回答**: 未回答\n");
+  write(planning, "user-stories.md", [
+    "- 対象は管理画面（推測）",
+    "- [ ] US-1.1: 一覧を出せる（出所: チケット）",
+    "- [ ] US-1.2: 100 件まで（出所: Q1）",
+    "- [ ] US-1.3: 空なら案内を出す",
+    "      続きの行（出所: チケット, 補完）",
+    "- [ ] US-1.4: 通知する（出所: Q2, Q9）",
+    "- [ ] US-1.5: 出所を書き忘れた",
+    "```", "- [ ] US-9.9: 例（出所: 補完）", "```",
+  ].join("\n"));
+  const brief = g1Brief(planning);
+  assert.deepEqual(brief.supplemented.map((item) => [item.id, item.text]), [["US-1.3", "空なら案内を出す 続きの行"]]);
+  assert.deepEqual(brief.unsourced.map((item) => [item.id, item.problem]), [["US-1.4", "Q2, Q9 の回答が questions.md に無い"], ["US-1.5", "出所が書かれていない"]]);
+  assert.deepEqual(brief.marked, ["対象は管理画面（推測）"]);
+  const text = renderG1Brief(brief, undefined);
+  assert.match(text, /- US-1\.3: 空なら案内を出す/);
+  assert.doesNotMatch(text, /US-1\.[12]/);
+});
+
+test("gate brief G1: plan でだけ動き、user-stories.md が無くても止めない", (t) => {
+  const directory = workspace(t, true);
+  assert.match(succeeds(directory, "gate", "brief", "G1", "plan", "001"), /まだありません/);
+  assert.equal(cli(directory, "gate", "brief", "G1", "architect", "001").status, 1);
+});
+
+test("operationChanges: 節の項目を読み、「なし」とテンプレートの例の括弧は数えない", (t) => {
+  const design = temporaryDirectory(t);
+  assert.deepEqual(operationChanges(design), []);
+  write(design, "design-delta.md", "## 運用する人の行動を変えること\n\n- なし\n");
+  assert.deepEqual(operationChanges(design), []);
+  write(design, "design-delta.md", "## 運用する人の行動を変えること\n\n- 証明書を年に1回、手で更新する\n\n## 既存構造への影響\n\n- x\n");
+  assert.deepEqual(operationChanges(design), ["証明書を年に1回、手で更新する"]);
+  const text = renderG4Brief({ operations: ["証明書を年に1回、手で更新する"], boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, NO_TEXTS);
+  assert.match(text, /運用する人の行動を変えること（同意が要る）\n\n- 証明書/);
 });

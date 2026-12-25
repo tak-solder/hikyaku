@@ -163,6 +163,7 @@ export const CLOSE_CYCLE_STEPS: SkillSteps = {
           // ユーザーが決める未決の事項（1事項1行）。事項ごとにユーザーの決定を記録する
           userItems: userItemLines(userItemsState(ctx)),
           userItemsProblem: userItemsState(ctx).problem ?? false,
+          engineer: ctx.config.user.engineer,
         };
       },
     },

@@ -432,3 +432,15 @@ test("config validate: 同じテーブルを2回書いた設定を問題とし�
   assert.notEqual(result.status, 0);
   assert.match(`${result.stdout}${result.stderr}`, /テーブルが重複しています: \[conductor\]/);
 });
+
+test("設定: [user] engineer = false は技術だけの確認ゲートを既定で外し、個別のキーと G4 は残す", (t) => {
+  const directory = workspace(t, true);
+  const gates = (extra: string) => {
+    write(directory, ".hikyaku.config", `hikyaku_root = "docs/hikyaku"\n${extra}`);
+    return JSON.parse(succeeds(directory, "config", "001", "--json")).gates;
+  };
+  assert.deepEqual([gates("").designChoice, gates("").promotion], [true, true]);
+  const plain = gates("[user]\nengineer = false\n");
+  assert.deepEqual([plain.codebaseSurvey, plain.designChoice, plain.plan, plain.promotion, plain.architecture], [false, false, false, false, true]);
+  assert.equal(gates("design_choice_gate = true\n[user]\nengineer = false\n").designChoice, true);
+});

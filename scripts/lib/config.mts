@@ -123,6 +123,15 @@ export const REVIEW_KINDS: ReviewKind[] = ["code", "security", "doc"];
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /** 空なら各プロバイダの既定に任せる */
+/** [user] 承認するユーザーについての宣言 */
+export interface UserConfig {
+  /**
+   * コードや技術の選択を判断できるか（既定 true）。false なら、技術だけの確認ゲート（G2・G3・G7 と、確認の回の G10）を
+   * 既定で外し、推奨で進めて報告に回す。同意の回は外れない。個別のキーで明示した値が優先する
+   */
+  engineer: boolean;
+}
+
 /** [agents] サブエージェントのモデル。未指定ならエージェントの定義（agents/*.md）に従う */
 export interface AgentsConfig {
   cycleScanner: string | undefined;
@@ -378,6 +387,7 @@ export interface ResolvedConfig {
   /** [metrics] — 基準を消した PR のマージ前後の指標の比較 */
   metrics: MetricsConfig;
   agents: AgentsConfig;
+  user: UserConfig;
   /**
    * ルート設定の ask に並んでいて、まだ答えが記録されていないキー。
    * create-cycle が尋ねる対象。サイクルを重ねた結果ここに残っていれば、
@@ -818,6 +828,7 @@ function buildConfigSchema(): TableSpec {
     rules: tableSpec({ hit_threshold: POSITIVE_INTEGER }),
     areas: tableSpec({ dormant_days: POSITIVE_INTEGER }),
     metrics: tableSpec({ window: POSITIVE_INTEGER }),
+    user: tableSpec({ engineer: BOOLEAN }),
     agents: tableSpec({ cycle_scanner: nonEmptyString("エージェントの定義のモデルを使うなら、キーごと消してください。") }),
   });
 }
@@ -1743,12 +1754,13 @@ function finalize(
   const preset = PROFILES[profile];
 
   const flag = (key: string): boolean | undefined => get<boolean>(merged, key);
+  const engineer = get<boolean>(readTable(merged, "user"), "engineer") ?? true;
   const gates: Gates = {
-    codebaseSurvey: flag("codebase_survey_gate") ?? preset.gates.codebaseSurvey,
-    designChoice: flag("design_choice_gate") ?? preset.gates.designChoice,
+    codebaseSurvey: flag("codebase_survey_gate") ?? (engineer && preset.gates.codebaseSurvey),
+    designChoice: flag("design_choice_gate") ?? (engineer && preset.gates.designChoice),
     architecture: flag("architecture_gate") ?? preset.gates.architecture,
-    plan: flag("plan_gate") ?? preset.gates.plan,
-    promotion: flag("promotion_gate") ?? preset.gates.promotion,
+    plan: flag("plan_gate") ?? (engineer && preset.gates.plan),
+    promotion: flag("promotion_gate") ?? (engineer && preset.gates.promotion),
   };
 
   const reviews: Reviews = {
@@ -1803,6 +1815,7 @@ function finalize(
     rules: readRulesConfig(readTable(merged, "rules")),
     areas: readAreasConfig(readTable(merged, "areas")),
     metrics: readMetricsConfig(readTable(merged, "metrics")),
+    user: { engineer },
     agents: { cycleScanner: get<string>(readTable(merged, "agents"), "cycle_scanner")?.trim() },
     askAtCreate,
     sources,

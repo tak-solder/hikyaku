@@ -1,6 +1,8 @@
 /**
- * G4・G8 の提示の中身（US-12。原則12「ユーザーに見せる量は、限られた時間で読める量に合わせる」）。
+ * G1・G4・G8 の提示の中身（US-12。原則12「ユーザーに見せる量は、限られた時間で読める量に合わせる」）。
  *
+ *   G1  user-stories.md の受け入れ基準のうち、出所がチケットにも回答にも無いもの（AI が補ったもの）と、出所の確かめられない
+ *       もの、受け入れ基準の外の「（推測）」「（解釈）」「（補完）」の行を抜き出す（全文の承認に埋もれないように）
  *   G4  design-delta.md・contracts.md とこのサイクルの ADR が触れるパスを [boundaries] と照合し、外との境界の変更
  *       （同意が要る）と内部の境界の変更（確かめる）を分ける。宣言が無ければ従来どおりの提示（design-delta と指摘への対処）。
  *       contracts.md（外との契約の変更）は、ユーザーが判断する中身そのものなので、あれば全文を添える
@@ -21,9 +23,13 @@ import {
   markdownSection,
   referencedCriteria,
   parseTestSpec,
+  sourcedStories,
+  SUPPLEMENTED,
   TEST_CHANGES_HEADING,
   UNTESTED_HEADING,
+  type SourcedCriterion,
 } from "./traceability.mts";
+import { sectionItems } from "./promotions.mts";
 
 /** 境界のパスと、それに当たった設計の文書のパス */
 export interface BoundaryHit {
@@ -130,6 +136,8 @@ export function designTouchedPaths(config: ResolvedConfig, designDirectory: stri
 
 /** G4 の提示。境界の変更と、G3 の申告の裏取り（G4 の args の undeclaredAreas / verified） */
 export interface G4Brief {
+  /** 運用する人の行動を変えること（あれば G4 は同意） */
+  operations: string[];
   boundaries: BoundaryChanges | { error: string };
   undeclaredAreas: { name: string; touched: string[] }[];
   /** 裏取りできなかった（ADR を読めない）とき false */
@@ -142,6 +150,70 @@ export interface G4Texts {
   contracts: string | undefined;
   /** --full のときの design-delta.md の本文 */
   delta: string | undefined;
+}
+
+/** design-delta.md の、運用する人の行動を変えることの節（テンプレートは skills/architect/references/templates.md） */
+export const OPERATIONS_HEADING = "運用する人の行動を変えること";
+
+/** 設計が運用する人の行動を変えること（定期の再起動・更新の手順・戻せなくなる点など）。無ければ空 */
+export function operationChanges(designDirectory: string): string[] {
+  return sectionItems(readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "", OPERATIONS_HEADING)
+    .filter((item) => !/^(なし|無し|該当なし)[。.]?$/.test(item) && !/^（[^（）]*）$/.test(item));
+}
+
+export interface G1Brief {
+  /** user-stories.md があるか */
+  stories: boolean;
+  /** AI が補った受け入れ基準 */
+  supplemented: SourcedCriterion[];
+  /** 出所が書かれていない、または指す質問が questions.md に無い・未回答の受け入れ基準 */
+  unsourced: (SourcedCriterion & { problem: string })[];
+  /** 受け入れ基準の外で、補ったと印を付けた行 */
+  marked: string[];
+}
+
+/** questions.md の回答のある質問の番号（Q1 など） */
+function answeredQuestions(source: string): Set<string> {
+  const answered = new Set<string>();
+  let current: string | undefined;
+  for (const line of source.split("\n")) {
+    const heading = /^#{2,4}\s+(Q\d+)\b/.exec(line);
+    if (heading) current = heading[1];
+    const answer = /^\*\*回答\*\*\s*[:：]\s*(.*)$/.exec(line.trim());
+    if (answer && current !== undefined && (answer[1] as string).trim() !== "" && !/^（?未回答/.test((answer[1] as string).trim())) answered.add(current);
+  }
+  return answered;
+}
+
+export function g1Brief(planningDirectory: string): G1Brief {
+  const source = readIfExists(join(planningDirectory, "user-stories.md"));
+  const answered = answeredQuestions(readIfExists(join(planningDirectory, "questions.md")) ?? "");
+  const { criteria, marked } = sourcedStories(source ?? "");
+  const brief: G1Brief = { stories: source !== undefined, supplemented: [], unsourced: [], marked };
+  for (const criterion of criteria) {
+    if (criterion.source === undefined) {
+      brief.unsourced.push({ ...criterion, problem: "出所が書かれていない" });
+      continue;
+    }
+    if (criterion.source.includes(SUPPLEMENTED)) {
+      brief.supplemented.push(criterion);
+      continue;
+    }
+    const missing = [...new Set(criterion.source.match(/Q\d+/g) ?? [])].filter((id) => !answered.has(id));
+    if (missing.length > 0) brief.unsourced.push({ ...criterion, problem: `${missing.join(", ")} の回答が questions.md に無い` });
+  }
+  return brief;
+}
+
+export function renderG1Brief(brief: G1Brief, full: string | undefined): string {
+  const lines: string[] = ["# G1 の提示", ""];
+  if (!brief.stories) return [...lines, "user-stories.md がまだありません"].join("\n");
+  const list = (title: string, items: string[]) => lines.push(`## ${title}`, "", items.length === 0 ? "なし" : items.map((item) => `- ${item}`).join("\n"), "");
+  list("AI が補った受け入れ基準（チケットにも回答にも無い）", brief.supplemented.map((item) => `${item.id}: ${item.text}`));
+  list("出所を確かめられない受け入れ基準（補ったものとして確かめる）", brief.unsourced.map((item) => `${item.id}: ${item.text}（${item.problem}）`));
+  list("受け入れ基準の外で補ったこと", brief.marked);
+  if (full !== undefined) lines.push("---", "", "# user-stories.md（全文）", "", full);
+  return lines.join("\n").trimEnd();
 }
 
 export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
@@ -169,6 +241,7 @@ export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
     for (const area of brief.undeclaredAreas) lines.push(`- ${area.name}: ${area.touched.join(", ")}`);
     lines.push("");
   }
+  if (brief.operations.length > 0) lines.push(`## ${OPERATIONS_HEADING}（同意が要る）`, "", ...brief.operations.map((item) => `- ${item}`), "");
   if (!brief.verified) lines.push("! G3 の申告を裏取りできませんでした（このサイクルの ADR を読めない）。G4 は同意です", "");
   if (texts.contracts !== undefined) lines.push("---", "", `# ${CONTRACTS}（外との契約の変更。全文）`, "", texts.contracts.trimEnd(), "");
   if (texts.delta !== undefined) lines.push("---", "", `# ${DESIGN_DELTA}（全文）`, "", texts.delta);

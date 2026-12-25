@@ -85,7 +85,7 @@ test("engine: evaluate は同意の回のゲートを off にしない", () => {
 function opened(definition: StepDefinition): Opened {
   const skill: SkillSteps = { skill: "synthetic", steps: [definition] };
   const config = {
-    retired: [], context: { limit: 600_000, estimateRatio: 0.9, mergeRatio: 2 / 3 }, consent: { deferred: undefined },
+    retired: [], context: { limit: 600_000, estimateRatio: 0.9, mergeRatio: 2 / 3 }, consent: { deferred: undefined }, user: { engineer: true },
   } as unknown as ResolvedConfig;
   return { phase: "build-01", skill, ctx: { ...ctx, config } };
 }
@@ -105,7 +105,7 @@ test("directive: deferred の回は確認として示し、now は同意と理�
   assert.equal(buildDirective(run, evaluate(run.skill, run.ctx), { measure: false }).approval, undefined);
 });
 
-test("patch: P1（対応方針の合意）と P2（decisions・constraints を含みうる更新）は同意", () => {
+test("patch: P1（対応方針の合意）と P2（decisions・constraints の変更）は同意", () => {
   for (const id of ["P1", "P2"]) {
     const judged = consentOf(PATCH_STEPS.steps.find((step) => step.id === id) as StepDefinition, ctx);
     assert.ok(judged !== false && judged.timing === "now" && judged.reason !== "", id);
