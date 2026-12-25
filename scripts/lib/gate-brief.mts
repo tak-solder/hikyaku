@@ -148,6 +148,8 @@ export interface G4Brief {
 export interface G4Texts {
   /** contracts.md の本文。無ければ undefined */
   contracts: string | undefined;
+  /** 契約ごとの要点（通し実行。書いた本人が提示するので、全文の代わりに添える） */
+  outline?: { path: string; items: string[] };
   /** --full のときの design-delta.md の本文 */
   delta: string | undefined;
 }
@@ -216,6 +218,18 @@ export function renderG1Brief(brief: G1Brief, full: string | undefined): string 
   return lines.join("\n").trimEnd();
 }
 
+/** contracts.md の、契約（## の見出し）ごとの互換性と移行の段階。形は通し実行の手順書の雛形と組。読めない契約は名前だけを出す */
+export function contractsOutline(contracts: string): string[] {
+  const items: string[] = [];
+  for (const line of contracts.split("\n")) {
+    const heading = /^##\s+(.+?)\s*$/.exec(line);
+    if (heading !== null) items.push(heading[1] as string);
+    const detail = /^\s*[-*]\s+\*\*(互換性|移行の段階)\*\*\s*[:：]\s*(.+)$/.exec(line);
+    if (detail !== null && items.length > 0) items[items.length - 1] += ` / ${detail[1]}: ${(detail[2] as string).trim()}`;
+  }
+  return items;
+}
+
 export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
   const lines: string[] = ["# G4 の提示", ""];
   const boundaries = brief.boundaries;
@@ -243,6 +257,9 @@ export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
   }
   if (brief.operations.length > 0) lines.push(`## ${OPERATIONS_HEADING}（同意が要る）`, "", ...brief.operations.map((item) => `- ${item}`), "");
   if (!brief.verified) lines.push("! G3 の申告を裏取りできませんでした（このサイクルの ADR を読めない）。G4 は同意です", "");
+  if (texts.outline !== undefined) {
+    lines.push(`## 外との契約の変更（全文: ${texts.outline.path}。ユーザーにファイルで渡す）`, "", ...texts.outline.items.map((item) => `- ${item}`), "");
+  }
   if (texts.contracts !== undefined) lines.push("---", "", `# ${CONTRACTS}（外との契約の変更。全文）`, "", texts.contracts.trimEnd(), "");
   if (texts.delta !== undefined) lines.push("---", "", `# ${DESIGN_DELTA}（全文）`, "", texts.delta);
   return lines.join("\n").trimEnd();

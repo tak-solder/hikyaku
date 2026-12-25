@@ -122,6 +122,17 @@ test("through: 異議の案内の全文は、そのセッションの最初の�
   assert.match(show("s2"), /照合に使える/, "別のセッションでは、もう一度全文を出す");
 });
 
+test("gate brief G4 through: 契約は要点とパスだけを出し、--full で全文を出す", (t) => {
+  const directory = planned(t);
+  start(directory);
+  write(directory, DELTA, "# 設計差分\n");
+  write(directory, `${CYCLE}/design/contracts.md`, "# 契約\n\n## 注文の API\n\n| 欄 | 型 |\n|---|---|\n| secretShape | string |\n\n- **互換性**: 旧クライアントはそのまま動く\n\n## 保存形式\n");
+  const brief = succeeds(directory, "gate", "brief", "G4", "through", "001");
+  assert.match(brief, /全文: docs\/.*contracts\.md[\s\S]*- 注文の API \/ 互換性: 旧クライアントはそのまま動く\n- 保存形式/);
+  assert.doesNotMatch(brief, /secretShape/);
+  assert.match(succeeds(directory, "gate", "brief", "G4", "through", "001", "--full"), /secretShape/);
+});
+
 test("through: 外との境界・上限を超える害・申告の欠けも G4 の同意になる", (t) => {
   const directory = planned(t, '\n[app]\nexposure = "public"\ndata = "personal-or-secret"\nimpact = "high"\n\n[boundaries]\nexternal = ["src/api/**"]\n');
   start(directory);

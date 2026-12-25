@@ -1,9 +1,9 @@
 /** gate brief — G4・G8 で示す中身を組み立てる（読み取り専用。US-12） */
 
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { flagBoolean } from "../lib/args.mts";
 import { HikyakuError } from "../lib/errors.mts";
-import { boundaryChanges, CONTRACTS, DESIGN_DELTA, g1Brief, g8Brief, operationChanges, readIfExists, renderG1Brief, renderG4Brief, renderG8Brief, type G4Brief } from "../lib/gate-brief.mts";
+import { boundaryChanges, CONTRACTS, contractsOutline, DESIGN_DELTA, g1Brief, g8Brief, operationChanges, readIfExists, renderG1Brief, renderG4Brief, renderG8Brief, type G4Brief } from "../lib/gate-brief.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { open } from "../lib/steps/directive.mts";
@@ -28,7 +28,8 @@ register({
     "      照合し、外との境界の変更（同意が要る）と内部の境界の変更（確かめる）を分けて示します。境界は、作業ツリーと",
     "      基準のブランチ（merge-base）の宣言の和です。G3 の申告に無い重い領域（G4 の args と同じ）も並べます。",
     "      [boundaries] を宣言していなければ、従来どおりの提示（design-delta と指摘への対処）を案内します。",
-    "      contracts.md（外との契約の変更）があれば、--full が無くても全文を添えます。design-delta.md の",
+    "      contracts.md（外との契約の変更）があれば、--full が無くても全文を添えます（通し実行では、契約ごとの互換性と",
+    "      移行の段階だけを並べ、全文はファイルで渡すよう示します）。design-delta.md の",
     "      「運用する人の行動を変えること」に項目があれば示します（同意が要る）",
     "  G8  test-spec.md の「（解釈）」の印が付いた行・テストで確かめないこと・既存テストの削除や期待値の変更・どの行にも",
     "      無い受け入れ基準と、plan.md の「このビルドで備えない障害・場面」だけを示します。番号で追跡できないときは issue.md の受け入れ基準の節を、test-spec が無いときは plan.md の",
@@ -72,9 +73,12 @@ register({
       const brief: G4Brief = { operations: operationChanges(directory), boundaries: changes instanceof Error ? { error: changes.message } : changes, ...g4Verification(phase === "through" ? designView(opened.ctx) : opened.ctx) };
       const delta = readIfExists(join(directory, DESIGN_DELTA));
       const contracts = readIfExists(join(directory, CONTRACTS));
-      // contracts は --full が無くても添える（外との契約の変更はユーザーが判断する中身そのもの）
-      emit({ ...brief, contracts: contracts ?? null }, () => {
-        const text = renderG4Brief(brief, { contracts, delta: full ? (delta ?? `（${DESIGN_DELTA} がありません）`) : undefined });
+      // contracts は --full が無くても添える（外との契約の変更はユーザーが判断する中身そのもの）。通し実行では、書いたばかりの
+      // 全文をメインの文脈にもう一度載せないよう、要点とパスだけを出し、ユーザーにはファイルで渡す
+      const outlined = phase === "through" && !full && contracts !== undefined;
+      const outline = outlined ? { path: relative(opened.ctx.config.repoRoot, join(directory, CONTRACTS)), items: contractsOutline(contracts) } : undefined;
+      emit({ ...brief, contracts: outlined ? null : (contracts ?? null), ...(outline === undefined ? {} : { contractsOutline: outline }) }, () => {
+        const text = renderG4Brief(brief, { contracts: outlined ? undefined : contracts, ...(outline === undefined ? {} : { outline }), delta: full ? (delta ?? `（${DESIGN_DELTA} がありません）`) : undefined });
         return changes instanceof Error || changes.declared || delta !== undefined ? text : `${text}\n\n! ${DESIGN_DELTA} がまだありません`;
       });
       return;
