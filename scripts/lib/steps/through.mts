@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { declarationArgs } from "../premises.mts";
 import type { ProgressEvent } from "../progress.mts";
 import { docChanges } from "../promotions.mts";
-import { acceptanceProblem, designFit, plannedBefore, storiesProblem, type DesignFit } from "../through.mts";
+import { acceptanceProblem, designFit, extraDocumentsProblem, plannedBefore, storiesProblem, type DesignFit } from "../through.mts";
 import { designConsent } from "./architect.mts";
 import { consentProblem } from "./consent.mts";
 import { currentEvents, type SkillSteps, type StepContext } from "./engine.mts";
@@ -220,7 +220,7 @@ export const THROUGH_STEPS: SkillSteps = {
       accepts: (ctx) => {
         if (ctx.cycle === undefined) return undefined;
         if (ctx.cycle.record.status !== "closed") return "サイクルを閉じていません（cycle close）";
-        return merged(ctx) ?? acceptanceProblem(ctx.config, ctx.cycle);
+        return merged(ctx) ?? extraDocumentsProblem(ctx.cycle) ?? acceptanceProblem(ctx.config, ctx.cycle);
       },
       args: declarationArgs,
     },

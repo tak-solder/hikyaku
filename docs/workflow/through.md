@@ -56,7 +56,7 @@ cycles/{NNN}-{slug}/
 └── progress.jsonl        手順の進捗（中断からの再開に使う）
 ```
 
-残すのは、コード・差分・PR から復元できず、あとで読む人か手順が決まっているものだけです。`tasklist.md`・`issue.md`・`plan.md`・`test-spec.md`・`agreement.md`・`handoff.md`・`retrospective.md`・`design-questions.md`・`codebase-survey.md` は作りません。基準ごとに何で確かめたかと直さなかった指摘は PR の本文に、次に効く知見は永続化の候補に、直接入ります。
+残すのは、コード・差分・PR から復元できず、あとで読む人か手順が決まっているものだけです。ほかの文書がサイクルに残っていると、スクリプトが PR の手前で止めます。同じ判断を複数の文書に書かず、尋ねた答えは `questions.md` の番号で、詳しい比較は ADR で指します。`tasklist.md`・`issue.md`・`plan.md`・`test-spec.md`・`agreement.md`・`handoff.md`・`retrospective.md`・`design-questions.md`・`codebase-survey.md` は作りません。基準ごとに何で確かめたかと直さなかった指摘は PR の本文に、次に効く知見は永続化の候補に、直接入ります。
 
 永続ドキュメントには、`constraints` の外の前提・受け入れたこと・再評価条件と、ADR をこれまでと同じ形で残します。`overview` は、コードから読み取れない境界とその理由だけを書きます。
 

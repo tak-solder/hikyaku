@@ -8,8 +8,8 @@
  *   設計の後  ビルドの予測ピークが見積もりの上限に収まり、並行サイクルの設計と触れるパスが重ならないか
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import { parseBranch } from "./branch.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { cycleDir, cycleDirName, loadCycles } from "./cycles.mts";
@@ -168,6 +168,33 @@ export function storiesProblem(cycle: CycleContext): string | undefined {
   const path = join(cycle.directory, "planning", "user-stories.md");
   if (!existsSync(path) || definedCriteria(readFileSync(path, "utf8")).length > 0) return undefined;
   return "planning/user-stories.md に受け入れ基準の行（`- [ ] US-1.1: …（出所: …）`）がありません";
+}
+
+/** 通し実行がサイクルに残す文書（サイクルのディレクトリからの相対パス）。ほかは PR の本文か、永続化の候補に入れる */
+const KEPT_DOCUMENTS = new Set([
+  ".hikyaku.config",
+  "planning/intake.md",
+  "planning/user-stories.md",
+  "planning/questions.md",
+  "design/design-delta.md",
+  "design/contracts.md",
+  "decisions.jsonl",
+  "progress.jsonl",
+  "progress.local.jsonl",
+]);
+
+/**
+ * 残すと決めたもの以外の文書がサイクルに無いか。読む人の決まっていない文書は、書く費用と、後の手順が読み直す費用だけが残る。
+ * 企画をフェーズごとの経路で終えたサイクルの planning/ と、サイクルに属す patch の記録は、通し実行が書いたものではないので見ない
+ */
+export function extraDocumentsProblem(cycle: CycleContext): string | undefined {
+  const planned = plannedBefore(cycle.directory);
+  const extra = readdirSync(cycle.directory, { recursive: true, withFileTypes: true })
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => relative(cycle.directory, join(entry.parentPath, entry.name)).split("\\").join("/"))
+    .filter((path) => !KEPT_DOCUMENTS.has(path) && !path.startsWith("patches/") && !(planned && path.startsWith("planning/")));
+  if (extra.length === 0) return undefined;
+  return `通し実行で残さない文書がサイクルにあります: ${extra.sort().join(", ")}。要る中身を PR の本文か design-delta.md に移して消してください`;
 }
 
 /** PR の本文の下書き（リポジトリルートからの相対パス） */

@@ -77,6 +77,9 @@ test("through: 設計から PR までを通し、確認だけの回では止ま�
   draft(directory, `| US-1.1 | t |\n| US-1.2 | 未達。${itemId} |`);
   assert.match(cli(directory, "step", "report", "through", "pr", "001", "--result", "done").stderr, /ユーザーの決定がありません/);
   succeeds(directory, "ledger", "decide", "through", itemId, "001", "--decision", "consented", "--by", "user", "--input", "後でよい", "--accepts", "消せないまま出す");
+  write(directory, `${CYCLE}/build-01/plan.md`);
+  assert.match(cli(directory, "step", "report", "through", "pr", "001", "--result", "done").stderr, /残さない文書.*: build-01\/plan\.md。/, "planner で企画した planning/ の記録は挙げない");
+  rmSync(join(directory, CYCLE, "build-01"), { recursive: true });
   commit(directory);
   assert.equal(report(directory, "pr", "done").step, "publish");
   assert.equal(report(directory, "publish", "done").kind, "done");
