@@ -19,7 +19,15 @@ export interface BuildRun {
   answers: Record<string, BuildAnswer>;
 }
 
-const pathOf = (repoRoot: string, unit: string): string => join(repoRoot, ".tmp", `hikyaku-build-${unit}.json`);
+/** 控えのパス（リポジトリルートから）。作業役も、答えの本文をここで読む */
+export const buildRunFile = (unit: string): string => `.tmp/hikyaku-build-${unit}.json`;
+const pathOf = (repoRoot: string, unit: string): string => join(repoRoot, buildRunFile(unit));
+
+/** Workflow の args に載せる答え。動き（fix か accept）と、本文にある同意の在処だけ */
+export function compactAnswers(answers: Record<string, BuildAnswer>): Record<string, string> {
+  return Object.fromEntries(Object.entries(answers).map(([key, { action, text }]) =>
+    [key, [action, ...new Set(text.match(/Q\d+|同意する文面|受け入れたこと/g) ?? [])].join(" ")]));
+}
 
 export function readBuildRun(repoRoot: string, unit: string): BuildRun | undefined {
   const path = pathOf(repoRoot, unit);

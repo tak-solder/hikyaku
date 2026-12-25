@@ -42,7 +42,7 @@ async function workflow(args: unknown, reply: Reply): Promise<{ result: Result; 
 
 const build = (id: string, extra: object = {}) => ({ id, goal: `g${id}`, criteria: ["US-1.1"], dependsOn: [], scope: [`src/${id}/**`], ...extra });
 const input = (extra: Partial<BuildInput> = {}): BuildInput => ({
-  unit: "001-test", commands: { criteria: "HK build criteria through 001-test", facts: "HK diff facts through 001-test" }, base: "c0c0c0c", tests: "npm test", docs: { stories: "s.md", design: ["d.md"], rules: [] }, builds: [build("B1")], waves: [["B1"]], ...extra,
+  unit: "001-test", answersFile: ".tmp/answers.json", commands: { criteria: "HK build criteria through 001-test", facts: "HK diff facts through 001-test" }, base: "c0c0c0c", tests: "npm test", docs: { stories: "s.md", design: ["d.md"], rules: [] }, builds: [build("B1")], waves: [["B1"]], ...extra,
 });
 const labels = (calls: Call[]) => calls.map((call) => call.label);
 
@@ -73,10 +73,10 @@ test("build workflow: 高があれば直しの差分だけを2回目に見せ、
   assert.equal(first.result.finished, false);
   assert.equal(first.result.stops[0]?.answerKey, "B1:レビュー");
 
-  const accepted = await workflow({ ...input(), answers: { "B1:レビュー": { action: "accept", text: "受け入れる" } } }, reply);
+  const accepted = await workflow({ ...input(), answers: { "B1:レビュー": "accept" } }, reply);
   assert.equal(accepted.result.finished, true);
   assert.deepEqual(accepted.calls, first.calls, "再開しても、終わったエージェントの指示は変わらない");
-  const fixed = await workflow({ ...input(), answers: { "B1:レビュー": { action: "fix", text: "こう直す" } } }, reply);
+  const fixed = await workflow({ ...input(), answers: { "B1:レビュー": "fix" } }, reply);
   assert.deepEqual(labels(fixed.calls).slice(6), ["直し B1", "検証 B1"]);
   assert.deepEqual(fixed.calls.slice(0, 6), first.calls);
 });
@@ -87,10 +87,10 @@ test("build workflow: 実装が判断を求めたら段の終わりで止まり�
   const first = await workflow(two, reply);
   assert.deepEqual(labels(first.calls), ["実装 B1", "実装 B2"], "並行のビルドは終わりまで進め、後の段は始めない");
   assert.deepEqual(first.result.stops.map((stop) => stop.answerKey), ["B1:実装:1"]);
-  const resumed = await workflow({ ...two, answers: { "B1:実装:1": { action: "fix", text: "案 b" } } }, reply);
+  const resumed = await workflow({ ...two, answers: { "B1:実装:1": "fix" } }, reply);
   assert.deepEqual(resumed.calls.slice(0, 2), first.calls);
   assert.deepEqual(labels(resumed.calls).slice(2), ["実装の続き B1", "検証 B1, B2", "レビュー B1", "レビュー B2", "実装 B3", "検証 B3", "レビュー B3"]);
-  assert.match(resumed.calls[2]?.prompt ?? "", /案 b/);
+  assert.match(resumed.calls[2]?.prompt ?? "", /\.tmp\/answers\.json の answers の「B1:実装:1」/);
   assert.match(resumed.calls.at(-2)?.prompt ?? "", /--since c1c1c1c/, "後の段は、前の段のコミットからの差分を見る");
   assert.equal(resumed.result.finished, true);
 });
@@ -118,7 +118,7 @@ test("build workflow: 残すと害が残る指摘を直さなかったら、重�
     call.label.startsWith("検証") ? passed({ securityRequired: true }) : call.label.startsWith("セキュリティ") ? risky : call.label.startsWith("直し") ? work({ unfixed }) : standard(call);
   const stopped = await workflow(input(), reply(["F1", "F2"]));
   assert.match(stopped.calls.find((call) => call.label === "直し B1")?.prompt ?? "", /F1 （残すならユーザーの同意が要る）.*外から届く/);
-  assert.deepEqual([stopped.result.finished, stopped.result.stops.map((stop) => stop.answerKey)], [false, ["B1:受け入れ"]]);
+  assert.deepEqual([stopped.result.finished, stopped.result.stops.map((stop) => stop.answerKey)], [false, ["B1:直し"]]);
   assert.match(JSON.stringify(stopped.result.stops), /設計や README の記述は同意ではない.*外から届く/);
   assert.doesNotMatch(JSON.stringify(stopped.result.stops), /指摘中/);
   for (const unfixed of [[], ["F2"]]) assert.equal((await workflow(input(), reply(unfixed))).result.finished, true);
@@ -132,19 +132,69 @@ test("build workflow: 残すと害が残る指摘を直さなかったら、重�
   }
   for (const consent of ["", "design-delta.md の「残る危険」", "README に注意がある"]) assert.equal((await cited(consent)).finished, false, consent);
 
-  const accepted = await workflow({ ...input(), answers: { "B1:受け入れ": { action: "accept", text: "Q8" } } }, reply(["F1"]));
+  const accepted = await workflow({ ...input(), answers: { "B1:直し": "accept Q8" } }, reply(["F1"]));
   assert.equal(accepted.result.finished, true);
   assert.match(accepted.result.remarks.join(), /constraints の「受け入れたこと」に書く/);
-  const fixed = await workflow({ ...input(), answers: { "B1:受け入れ": { action: "fix", text: "Q8 のとおり" } } }, reply(["F1"]));
+  const fixed = await workflow({ ...input(), answers: { "B1:直し": "fix Q8" } }, reply(["F1"]));
   assert.deepEqual(fixed.calls.slice(0, stopped.calls.length).map((call) => call.label), labels(stopped.calls));
   assert.deepEqual(labels(fixed.calls).slice(-2), ["直し B1", "検証 B1"], "答えに沿った直しも検証を通す");
+});
+
+const risk = (extra: object = {}) => ({ ...review("低").findings[0], what: "外から届く", userRisk: true, ...extra });
+const stories = { stories: "c/planning/user-stories.md", design: [], rules: [] };
+
+test("build workflow: 同じ指摘の判断と危険は1回で止まり、危険を残す答えには同意の番号が要る", async () => {
+  const reply: Reply = (call) => (call.label.startsWith("レビュー") ? { findings: [risk()], unmet: [] } : call.label.startsWith("直し") ? work({ unfixed: ["F1"], decisions: [{ ...decision, finding: "F1" }] }) : standard(call));
+  const start = input({ docs: stories });
+  const first = await workflow(start, reply);
+  assert.deepEqual(first.result.stops.map((stop) => stop.answerKey), ["B1:直し"]);
+  assert.match(JSON.stringify(first.result.stops), /直していない危険.*F1（残すならユーザーの同意が要る。上の判断のとおり）/);
+  assert.match(first.result.next, /同じ危険とは.*途中経過・時間・見込みは書かない/);
+
+  const accepted = await workflow({ ...start, answers: { "B1:直し": "accept Q9" } }, reply);
+  assert.equal(accepted.result.finished, true, "2回目の停止は無い");
+  assert.match(accepted.result.remarks.join(), /F1 は、答え B1:直し（Q9）でユーザーが受け入れた/);
+  const unsupported = await workflow({ ...start, answers: { "B1:直し": "accept" } }, reply);
+  assert.match(JSON.stringify(unsupported.result.stops), /B1:直し".*同意の在処（questions\.md の番号）が無い/);
+
+  // 番号の無い「直す」でも、直らなければ残せない。直れば終わる
+  const left = await workflow({ ...start, answers: { "B1:直し": "fix" } }, reply);
+  assert.deepEqual(left.result.stops.map((stop) => stop.answerKey), ["B1:直し:2"]);
+  assert.deepEqual(left.calls.slice(0, first.calls.length), first.calls);
+  let fixes = 0;
+  const cured = await workflow({ ...start, answers: { "B1:直し": "fix" } }, (call) => (call.label.startsWith("直し") && (fixes += 1) > 1 ? work() : reply(call)));
+  assert.equal(cured.result.finished, true);
+});
+
+test("build workflow: 同意済みの危険は、作業役が判断を求めても止まらない。別の判断は止まる", async () => {
+  const reply = (finding: string): Reply => (call) => (call.label.startsWith("レビュー") ? { findings: [risk({ consent: "questions.md の Q9" }), review("低").findings[0]], unmet: [] } : call.label.startsWith("直し") ? work({ decisions: [{ ...decision, finding }] }) : standard(call));
+  const same = await workflow(input({ docs: stories }), reply("F1"));
+  assert.equal(same.result.finished, true);
+  assert.match(same.result.remarks.join(), /同意済みとして残した危険.*Q9/);
+  assert.match(same.calls.find((call) => call.label === "直し B1")?.prompt ?? "", /同意済み: questions\.md の Q9.*判断は求めない/);
+  for (const finding of ["F2", ""]) assert.equal((await workflow(input({ docs: stories }), reply(finding))).result.finished, false);
+});
+
+test("build workflow: 後の段で直る指摘はその段へ回し、そこで直らなければ止まる", async () => {
+  const staged = input({ docs: stories, builds: [build("B1"), build("B2", { dependsOn: ["B1"], criteria: ["US-2.1"] })], waves: [["B1"], ["B2"]] });
+  const reply = (target: string, unfixed: string[]): Reply => (call) =>
+    call.label === "レビュー B1" ? { findings: [risk()], unmet: [] } : call.label === "直し B1" ? work({ unfixed: ["F1"], later: [{ finding: "F1", build: target }] })
+      : call.label === "実装 B2" || call.label === "直し B2" ? work({ unfixed }) : standard(call);
+  const done = await workflow(staged, reply("B2", []));
+  assert.equal(done.result.finished, true);
+  const prompt = (label: string) => done.calls.find((call) => call.label === label)?.prompt ?? "";
+  assert.match(prompt("直し B1"), /後の段: B2 gB2/);
+  assert.match(prompt("実装 B2"), /前の段から回ってきた指摘[\s\S]*F1 .*外から届く/);
+  assert.match(prompt("レビュー B2"), /直ったかも見る[\s\S]*F1 /);
+  assert.deepEqual((await workflow(staged, reply("B2", ["F1"]))).result.stops.map((stop) => stop.answerKey), ["B2:直し"]);
+  assert.deepEqual((await workflow(staged, reply("B9", []))).result.stops.map((stop) => stop.answerKey), ["B1:直し"], "無いビルドには回せない");
 });
 
 test("build workflow: 検証が落ちたら1回直し、まだ落ちれば止まる", async () => {
   const failing = await workflow(input(), (call) => (call.label.startsWith("検証") ? passed({ passed: false, failure: "x 失敗" }) : standard(call)));
   assert.deepEqual(labels(failing.calls), ["実装 B1", "検証 B1", "直し B1", "検証 B1"]);
   assert.equal(failing.result.stops[0]?.answerKey, "B1:検証:1");
-  const answered = await workflow({ ...input(), answers: { "B1:検証:1": { action: "fix", text: "こう直す" } } }, (call) => (call.label.startsWith("検証") ? passed({ passed: false, failure: "x 失敗" }) : standard(call)));
+  const answered = await workflow({ ...input(), answers: { "B1:検証:1": "fix" } }, (call) => (call.label.startsWith("検証") ? passed({ passed: false, failure: "x 失敗" }) : standard(call)));
   assert.deepEqual([labels(answered.calls).slice(4), answered.result.stops[0]?.answerKey], [["直し B1", "検証 B1"], "B1:検証:2"], "答えで直しても、通るまで先へ進めない");
 });
 
@@ -221,16 +271,16 @@ test("build workflow: 返り値は、段を重ねても前の実行で返した�
   assert.equal(first.result.remarks.length, 20, "件数は減らさない");
   assert.ok(Buffer.byteLength(JSON.stringify(first.result)) < 12_000);
   assert.ok(first.logs.some((line) => /縮めました/.test(line)));
-  const answers = { "B2:実装:1": { action: "accept" as const, text: "Q3 のとおり" } };
+  const answers = { "B2:実装:1": "accept Q3" };
   const second = await workflow({ ...staged, answers }, reply);
   assert.deepEqual(second.calls.slice(0, first.calls.length), first.calls);
-  assert.deepEqual(second.result.remarks, ["B2 ユーザーが受け入れた: Q3 のとおり"]);
+  assert.deepEqual(second.result.remarks, ["B2 ユーザーが受け入れた: 答え B2:実装:1（Q3）"]);
   assert.deepEqual(second.result.status, { B1: "終えた", B2: "終えた" });
 });
 
 test("build workflow: 答えを番号で指せば、questions.md の在処を作業役に渡す", async () => {
-  const answered = await workflow({ ...input(), docs: { stories: "c/planning/user-stories.md", design: [], rules: [] }, answers: { "B1:実装:1": { action: "fix", text: "Q13 のとおり直す" } } }, (call) => (call.label === "実装 B1" ? work({ decisions: [decision] }) : standard(call)));
-  assert.match(answered.calls[1]?.prompt ?? "", /Q13 のとおり直す（Q の問いと答えは c\/planning\/questions\.md）/);
+  const answered = await workflow({ ...input(), docs: { stories: "c/planning/user-stories.md", design: [], rules: [] }, answers: { "B1:実装:1": "fix Q13" } }, (call) => (call.label === "実装 B1" ? work({ decisions: [decision] }) : standard(call)));
+  assert.match(answered.calls[1]?.prompt ?? "", /「B1:実装:1」（Q の問いと答えは c\/planning\/questions\.md）/);
 });
 
 test("build workflow: next が、答えのキーと再開のしかたを示す", async () => {
@@ -355,14 +405,16 @@ test("build input: 文脈が圧縮されても、起動した入力・答え・R
   write(home, "projects/-x/s1/workflows/wf_run-1.json", JSON.stringify({ runId: "wf_run-1", timestamp: "2026-01-02T00:00:00Z", args: JSON.stringify(started.args) }));
 
   assert.match(make("--answer", "B1:レビュー").stderr, /答えを読めません/);
+  assert.match(make("--answer", "B1:レビュー=fix:Q13 のとおり直す").stderr, /questions\.md に答えがありません: Q13/);
+  write(directory, `${cycle}/planning/questions.md`, "### Q13: 並び\n**回答**: a\n");
   const text = cliWith(directory, env, "build", "input", "through", "001", "--answer", "B1:レビュー=fix:Q13 のとおり直す").stdout;
-  assert.match(text, /resumeFromRunId: wf_run-1\nanswers: \{"B1:レビュー":\{"action":"fix","text":"Q13 のとおり直す"\}\}/);
+  assert.match(text, /resumeFromRunId: wf_run-1\nanswers: \{"B1:レビュー":"fix Q13"\}/);
   assert.doesNotMatch(text, /"waves"/, "起動の入力をもう一度出さない");
   write(directory, "src/a.ts", "export const a = 1;\n");
   commit();
   assert.match(make("--tests", "npm test").stderr, /始めています（wf_run-1）/);
   const resumed = JSON.parse(make("--resume").stdout) as { resumeFromRunId: string; args: BuildInput & { answers: object } };
-  assert.deepEqual(resumed.args, { ...started.args, answers: { "B1:レビュー": { action: "fix", text: "Q13 のとおり直す" } } }, "コミットが進んでも、起動のときの基準のまま");
+  assert.deepEqual(resumed.args, { ...started.args, answers: { "B1:レビュー": "fix Q13" } }, "コミットが進んでも、起動のときの基準のまま");
   assert.equal(resumed.resumeFromRunId, "wf_run-1");
   assert.doesNotMatch(make("--tests", "npm test", "--continuing", "--no-fetch").stderr, /始めています/, "分け方を変えて続きから始める道は残す");
 });

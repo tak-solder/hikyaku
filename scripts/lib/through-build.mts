@@ -8,6 +8,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { buildRunFile } from "./build-run.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { HikyakuError } from "./errors.mts";
 import { agreedItems, agreementProblem, draftPath, readDraft } from "./patch-agreement.mts";
@@ -32,6 +33,8 @@ export interface BuildInput {
   commands: { criteria: string; facts: string };
   base: string;
   tests: string;
+  /** 止まった理由への答えの本文を控えるファイル。args の answers には動きと番号だけを載せる */
+  answersFile: string;
   docs: { stories: string; design: string[]; rules: string[] };
   builds: PlannedBuild[];
   /** 順に進める段。段の中は並行 */
@@ -121,9 +124,10 @@ export function plannedCriteria(repoRoot: string, phase: string, cycle: CycleCon
 
 export interface BuildOptions { cli: string; base: string; tests: string; rules: string[]; security: boolean; continuing: boolean }
 
-function common(options: BuildOptions, unit: string, operand: string): Pick<BuildInput, "unit" | "commands" | "base" | "tests" | "security" | "continuing"> {
+function common(options: BuildOptions, unit: string, operand: string): Pick<BuildInput, "unit" | "answersFile" | "commands" | "base" | "tests" | "security" | "continuing"> {
   return {
     unit,
+    answersFile: buildRunFile(unit),
     commands: { criteria: `${options.cli} build criteria ${operand}`, facts: `${options.cli} diff facts ${operand}` },
     base: options.base,
     tests: options.tests,

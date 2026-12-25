@@ -3,12 +3,12 @@
 import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
 import { isPatchPhase, type Phase } from "../lib/branch.mts";
 import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseRecordLines, readCriteria, readNotes, recordCriteria, unreported } from "../lib/criteria-record.mts";
-import { BUILD_RUN_EXCLUDE_LINE, findRunId, parseAnswers, readBuildRun, writeBuildRun, type BuildRun } from "../lib/build-run.mts";
+import { BUILD_RUN_EXCLUDE_LINE, compactAnswers, findRunId, parseAnswers, readBuildRun, writeBuildRun, type BuildRun } from "../lib/build-run.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { gitSync } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
 import { addGitExclude } from "../lib/progress.mts";
-import { syncAnswers } from "../lib/question-answers.mts";
+import { answeredNumbers, syncAnswers } from "../lib/question-answers.mts";
 import { register } from "../lib/registry.mts";
 import { CURRENT_SESSION_VARIABLE } from "../lib/session.mts";
 import { pluginVersion } from "../lib/paths.mts";
@@ -51,7 +51,7 @@ register({
     "  --security    差分の判定に関わらず、セキュリティ専任のレビューを起動する",
     "  --continuing  前の実行を再開できないとき（別のセッションなど）。作業ツリーにある変更の続きから始める",
     "",
-    "  --answer      止まった理由への答えを控えに足し、再開で渡す answers と Run ID だけを出す（\"B1:レビュー=fix:Q13 の答えに沿う\"）",
+    "  --answer      止まった理由への答えを控えに足し、再開で渡す answers（動きと番号だけ。本文は控えを作業役が読む）と Run ID を出す（\"B1:レビュー=fix:Q13 の答えに沿う\"）",
     "  --resume      起動したときの args と、ここまでの答えと、Run ID を出す（文脈の圧縮や中断のあとに、同じ入力で再開するため）",
     "",
     "起動の入力は .tmp/ に控えます。始めた実行が見つかるときに同じ形で作り直そうとすると、最初からやり直しになるので止めます。",
@@ -69,17 +69,22 @@ register({
     if (flagBoolean(args, "resume") || answer !== undefined) {
       if (saved === undefined) throw new HikyakuError("起動したビルドの入力の控えがありません", "build input --tests … --continuing で、作業ツリーの続きから始めてください。");
       const run: BuildRun = { args: saved.args, answers: { ...saved.answers, ...(answer === undefined ? {} : parseAnswers(answer)) } };
+      if (answer !== undefined && phase === "through" && scope.context !== undefined) {
+        const known = answeredNumbers(scope.context.directory);
+        const missing = [...new Set(Object.values(parseAnswers(answer)).flatMap(({ text }) => text.match(/Q\d+/g) ?? []))].filter((number) => !known.includes(number));
+        if (missing.length > 0) throw new HikyakuError(`questions.md に答えがありません: ${missing.join(", ")}`, "ユーザーの答えを questions.md に書いてから、その番号で指してください。");
+      }
       if (answer !== undefined && !dryRun) {
         writeBuildRun(repoRoot, unit, run);
         if (phase === "through" && scope.context !== undefined) syncAnswers(scope.context.directory, { step: "build", session: process.env[CURRENT_SESSION_VARIABLE], hikyaku: pluginVersion() });
       }
       const runId = findRunId(run);
-      const input = { ...run.args, ...(Object.keys(run.answers).length === 0 ? {} : { answers: run.answers }) };
+      const input = { ...run.args, ...(Object.keys(run.answers).length === 0 ? {} : { answers: compactAnswers(run.answers) }) };
       emit({ workflow: "hikyaku:build", resumeFromRunId: runId ?? null, args: input, dryRun }, () => [
         `resumeFromRunId: ${runId ?? "（見つかりません。起動の結果か完了の通知にある Run ID を使う）"}`,
         ...(answer === undefined
           ? ['Workflow の name: "hikyaku:build"。args:', JSON.stringify(input)]
-          : [`answers: ${JSON.stringify(run.answers)}`, "args のほかの値は、起動のときと同じ（手元に無ければ --resume で全体を出す）"]),
+          : [`answers: ${JSON.stringify(input.answers)}`, "args のほかの値は、起動のときと同じ（手元に無ければ --resume で全体を出す）"]),
       ].join("\n"));
       return;
     }
@@ -113,7 +118,7 @@ register({
         `エージェント: 指摘が無ければ ${agents.usual} 体、多くて ${agents.most} 体ほど`,
         confirm
           ? `[agents] build_limit（${limit} 体）を超えうるので、始める前にユーザーに尋ねる`
-          : "起動するときに、段とこの見込みをユーザーに1行で示す（確認なので、答えを待たない）",
+          : "起動するときに、段とこの見込みをユーザーに1行で示す（確認なので、答えを待たない）。起動の結果のあとは「ビルドを進めています」とだけ書いて待ち、次に書くのは問いか完了（途中経過・時間・見込みは書かない）",
         ...notices.map((notice) => `注意: ${notice}`),
         "",
         'Workflow の name: "hikyaku:build"。args:',

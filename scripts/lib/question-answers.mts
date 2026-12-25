@@ -58,6 +58,12 @@ export function parseQuestions(source: string): AnsweredQuestion[] {
   return found;
 }
 
+/** 答えのある問いの番号 */
+export function answeredNumbers(cycleDirectory: string): string[] {
+  const path = join(cycleDirectory, "planning", "questions.md");
+  return existsSync(path) ? parseQuestions(readFileSync(path, "utf8")).map((question) => question.id) : [];
+}
+
 export interface RecordMeta {
   step: string;
   session?: string | undefined;

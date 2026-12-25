@@ -159,6 +159,7 @@ export const THROUGH_STEPS: SkillSteps = {
       args: (ctx) => ({
         app: ctx.config.app === undefined ? "なし" : { ...ctx.config.app.axes, areas: ctx.config.app.areas },
         boundaries: ctx.config.boundaries.external.length + ctx.config.boundaries.internal.length === 0 ? "なし" : ctx.config.boundaries,
+        code: "いまのコードについて足りないことは、企画の code-explorer に SendMessage で尋ねる（調べたことが残っている）。ソースと差分の全文をここで読むと、PR まで毎回読み直される（実測では、ビルド前の文脈の伸びの3分の1がこれだった）",
       }),
       peak: "required",
       declaresRisk: true,

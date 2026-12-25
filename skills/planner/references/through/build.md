@@ -21,9 +21,8 @@ HK build input U --tests "<全体のテスト && 型検査 && lint>" [--rules <�
 
 返り値の `next` に沿って進める。`stops` は止まった理由、`remarks` はまだ返していない残りの指摘だけ。前の段の報告は繰り返されないので、実行の記録を読み直さない。
 
-止まったら、チケット・questions.md・設計・`constraints` から答えが決まるものは、それで答える（決めた根拠を PR に書く）。決まらないものを、問いの形で
-尋ねる。同意を得た設計を変える直しは、レビューが動かして確かめた結果と、変えないと起きることを添える。`:受け入れ` のキーは残る危険で、同じ危険への
-ユーザーの同意が questions.md か `constraints` に無ければ尋ねる。受け入れたら `constraints` の「受け入れたこと」に書く。答えは questions.md に書き、次で控える。
+止まったら `next` に沿って答える。答えが決まっているものは尋ねず、決めた根拠を PR に書く。同意を得た設計を変える直しは、レビューが動かして確かめた結果と、
+変えないと起きることを添えて尋ねる。残す危険への同意は「失うもの」を付けて questions.md に書き、`constraints` の「受け入れたこと」に入れる。
 
 ```bash
 HK build input U --answer "<answerKey>=fix|accept:<結論の1文（Q13）>" && git add -A && git commit -qm "<何の答えか>"
@@ -32,7 +31,8 @@ HK build input U --answer "<answerKey>=fix|accept:<結論の1文（Q13）>" && g
 再開は、同じ `name: "hikyaku:build"` に、出力の `resumeFromRunId` と、起動したときの `args` に `answers` だけを足したものを渡す。終わったエージェントは
 結果が使い回され、`args` のほかの値を変えるとやり直しになる。
 
-- `fix` は答えに沿って直す・続ける、`accept` はこのまま受け入れる。答えは `Q13` のように番号で指し、全文を書き写さない（作業役が questions.md を読む）
+- `fix` は答えに沿って直す・続ける、`accept` はこのまま受け入れる。答えは `Q13` のように番号で指し、全文を書き写さない（作業役が questions.md を読む）。
+  危険を残す答えは、番号が無ければもう一度止まる
 - 満たせない基準を受け入れるなら questions.md の答えに「失うもの」を書き、その番号を PR の表に入れる
   （`echo "US-1.2: 未達。Q14: 受け入れた理由" | HK build criteria U --record`）。patch には未達のまま出す受け入れは無い
 - 答えが設計や基準を変えるなら、先に design-delta.md を直して `design` を `done` で報告し直し（patch は下書きを直して `scope` から）、コミットしてから、

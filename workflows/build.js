@@ -24,7 +24,11 @@ if (started.reason !== undefined) {
   return { started: false, reason: started.reason, next: 'エージェントは起動していない。hikyaku build input の出力の args を、そのまま JSON の値で渡して起動し直す。ユーザーが直接呼んだなら、/hikyaku:planner から始めるよう伝える' }
 }
 const input = started.input
-const answers = input.answers ?? {}
+/** 答え。args には「fix Q13」のように動きと番号だけが載り、本文は控えのファイルにある（本文を載せると、起動・完了の通知・再開のたびに全部の答えが積もるため） */
+const answers = Object.fromEntries(Object.entries(input.answers ?? {}).map(([key, value]) => {
+  const [action, ...refs] = String(value).split(' ')
+  return [key, { action, refs: refs.join(' ') }]
+}))
 /**
  * 答えを引く。答えがあるのは、前の実行がここで止まって、それまでの報告をメインに返し終えているとき。なので、ここまでの分は
  * 今回の返り値に入れない（段の数だけ、同じ報告がメインの文脈に積もるため）
@@ -33,8 +37,11 @@ function answerTo(key) {
   if (answers[key] !== undefined) for (const report of reports.values()) shown.set(report.id, report.remarks.length)
   return answers[key]
 }
-/** ユーザーの答え。全文は questions.md にあるので、番号で指されていれば在処を添える */
-const given = (answer) => /Q\d/.test(answer.text) && input.docs.stories.endsWith('/user-stories.md') ? `${answer.text}（Q の問いと答えは ${input.docs.stories.replace(/[^/]+$/, 'questions.md')}）` : answer.text
+const questions = input.docs.stories.endsWith('/user-stories.md') ? input.docs.stories.replace(/[^/]+$/, 'questions.md') : undefined
+/** 作業役に渡す、答えの在処 */
+const given = (key) => `${input.answersFile} の answers の「${key}」${questions === undefined ? '' : `（Q の問いと答えは ${questions}）`}`
+/** 報告に書く答え */
+const cited = (key) => `答え ${key}${answers[key].refs === '' ? '' : `（${answers[key].refs}）`}`
 const AGENT = (name) => `${input.agentPrefix ?? 'hikyaku:'}${name}`
 
 const text = { type: 'string' }
@@ -42,17 +49,20 @@ const list = (items) => ({ type: 'array', items })
 const object = (properties, optional = []) => ({
   type: 'object', properties, additionalProperties: false, required: Object.keys(properties).filter((key) => !optional.includes(key)),
 })
+const SAME_RISK = '同じ危険とは、欠けている守り（ログインが無いなど）と、届く人・経路が同じもの。その口でできる操作が増えた、誰がしたかが残らない、のような帰結と言い換えは同じ。届く人か経路が増える、個人情報が新しく残る・出る・消せない、データが戻せなくなるのは別の危険'
 const DECISION = object({
+  finding: { ...text, description: '渡された指摘についての判断なら、その番号（F1）。違えば空' },
   what: { ...text, description: 'ユーザーが決めること（要件の未達・設計と違える必要・範囲の変更・行き詰まり）。2文まで' },
   tried: { ...text, description: '試したこと。1文' },
   options: { ...text, description: '選択肢と、それぞれで失うもの。400 字まで' },
   recommendation: { ...text, description: '推奨と理由。2文まで' },
-})
+}, ['finding'])
 const WORK = object({
   files: { ...list(text), description: '変えた・足した・消したファイル（リポジトリルートから）' },
   decisions: { ...list(DECISION), description: 'ユーザーの判断が無いと進められないこと。無ければ空' },
   unfixed: { ...list(text), description: '渡された指摘のうち、コードで直さなかったものの番号（F1 など）。注意書きを足しただけのものも入れる。指摘を渡されていなければ空' },
-})
+  later: { ...list(object({ finding: text, build: text })), description: '渡された指摘のうち、後の段のビルドが作る・書くもので直るものの番号と、そのビルド（B4）。無ければ空' },
+}, ['later'])
 const CHECK = object({
   commit: { ...text, description: 'git rev-parse HEAD の出力' },
   passed: { type: 'boolean', description: '2 と 3 のコマンドがどちらも終了コード 0 だったか' },
@@ -62,7 +72,7 @@ const CHECK = object({
 })
 const level = { type: 'string', enum: ['高', '中', '低'] }
 const REVIEW = object({
-  findings: list(object({ severity: level, confidence: level, where: { ...text, description: 'ファイル:行' }, what: { ...text, description: 'どの入力・状態で何が起きるか。2文まで' }, evidence: { ...text, description: '辿ったコードか、動かした結果。800 字まで' }, fix: { ...text, description: '直し方の方向。2文まで' }, userRisk: { type: 'boolean', description: '直さずに出すと、外の人か権限の無い人がデータや操作に届く経路、情報の漏れ、戻せない損失が残るか。重要度と、設計や README に「残る危険」と書いてあるかには関わらず判定する' }, consent: { ...text, description: 'userRisk が true で、ユーザーが同じ危険に同意した記録があるときだけ、その在処（questions.md の答えの番号 Q6、合意の下書きの「同意する文面」、constraints の「受け入れたこと」のどれか）。AI が設計や README に書いた「残る危険」は同意ではない。無ければ空' } })),
+  findings: list(object({ severity: level, confidence: level, where: { ...text, description: 'ファイル:行' }, what: { ...text, description: 'どの入力・状態で何が起きるか。2文まで' }, evidence: { ...text, description: '辿ったコードか、動かした結果。800 字まで' }, fix: { ...text, description: '直し方の方向。2文まで' }, userRisk: { type: 'boolean', description: '直さずに出すと、外の人か権限の無い人がデータや操作に届く経路、情報の漏れ、戻せない損失が残るか。重要度と、設計や README に「残る危険」と書いてあるかには関わらず判定する' }, consent: { ...text, description: `userRisk が true で、ユーザーが同じ危険に同意した記録があるときだけ、その在処（questions.md の答えの番号 Q6、合意の下書きの「同意する文面」、constraints の「受け入れたこと」のどれか）。AI が設計や README に書いた「残る危険」は同意ではない。無ければ空。${SAME_RISK}` } })),
   unmet: { ...list(text), description: '満たしていない・確かめられない基準の番号と理由（1件1文）。2回目と専任のレビューでは空' },
 })
 
@@ -93,8 +103,14 @@ const number = (finding) => { findings += 1; return { ...finding, id: `F${findin
 /** 残すかをユーザーに尋ねる指摘。同意の在処は、ユーザーの答えが残る3か所だけを認める（設計や README の記述では外さない） */
 const consentedAt = (finding) => (/Q\d|同意する文面|受け入れたこと/.test(finding.consent) ? finding.consent : '')
 const needsUser = (finding) => finding.userRisk && consentedAt(finding) === ''
-const describe = (finding) => `${finding.id} ${needsUser(finding) ? '（残すならユーザーの同意が要る）' : ''}${detail(finding)}`
+const describe = (finding) => `${finding.id} ${needsUser(finding) ? '（残すならユーザーの同意が要る）' : finding.userRisk ? `（同意済み: ${cut(finding.consent, LIMITS.short, '同意の在処')}。直さないなら unfixed に入れ、判断は求めない）` : ''}${detail(finding)}`
 const detail = (finding) => `[重要度 ${finding.severity}・確信度 ${finding.confidence}] ${finding.where} ${finding.what}（根拠: ${finding.evidence} / 直し方: ${finding.fix}）`
+
+/** 後の段のビルド。そこで作る・書くもので直る指摘は、止まらずにその段へ回す */
+const laterThan = (id) => input.waves.slice(input.waves.findIndex((ids) => ids.includes(id)) + 1).flat()
+/** 前の段から回ってきた指摘（ビルドごと） */
+const carried = new Map(input.builds.map((build) => [build.id, []]))
+const handed = (id) => (carried.get(id).length === 0 ? '' : `\n前の段から回ってきた指摘（この段で直す。直さなかったものは unfixed に番号を入れる）:\n${lines(carried.get(id).map(describe))}`)
 
 /** そのビルドの前提。同じビルドのエージェントには同じ文面を渡す */
 const brief = (build) => [
@@ -123,8 +139,11 @@ const assigned = (id) => {
   return others.length === 0 ? [] : [`担当の外の基準（この差分に無くてよい。未達・不足として挙げない）:\n${lines(others.map((build) => `${build.criteria.join(', ')} — ${build.when}（${build.id}: ${build.goal}）`))}`]
 }
 
+/** 同じ段に、並行して書いている担当がいない */
+const alone = (id) => input.waves.some((ids) => ids.length === 1 && ids[0] === id)
+
 /** 書く側にだけ渡す。基準ごとの確認は、返り値に入れずに記録させ、PR の表は pr body が作る（メインの文脈を通さないため） */
-const task = (id) => `${brief(builds.get(id))}\n基準ごとの確認の記録: ${input.commands.criteria} --build ${id} --record （標準入力に1件1行。担当の基準ごとに「<基準の番号>: \`tests/…\` の「テスト名」」。確かめていなければ「<基準の番号>: 未確認: 理由」。直しでテストを変えたら、その基準を書き直す。設計や基準と違えた点・解釈で決めた点は「違えた点: …」、無ければ「違えた点: なし」。渡された指摘のうち直さなかったものは「直さなかった指摘: [重要度] ファイル:行 要点 — 理由」）`
+const task = (id) => `${brief(builds.get(id))}\n基準ごとの確認の記録: ${input.commands.criteria} --build ${id} --record （標準入力に1件1行。担当の基準ごとに「<基準の番号>: \`tests/…\` の「テスト名」」。確かめていなければ「<基準の番号>: 未確認: 理由」。直しでテストを変えたら、その基準を書き直す。設計や基準と違えた点・解釈で決めた点は「違えた点: …」、無ければ「違えた点: なし」。渡された指摘のうち直さなかったものは「直さなかった指摘: [重要度] ファイル:行 要点 — 理由」）${alone(id) ? '\n範囲の外でも、全体のテストを通すのに要る数行（操作の一覧の表に足した行など）は書いてよい。違えた点に書く' : ''}${handed(id)}`
 
 function merge(id, received) {
   const at = (field) => `${id} の ${field}`
@@ -150,24 +169,27 @@ async function implement(ids) {
     { label: `実装 ${id}`, phase: '実装', agentType: AGENT('build-worker'), effort: 'medium', schema: WORK },
   ))
   let pending = ids.map((id, index) => ({ id, work: works[index] }))
+  const unfixed = new Map()
   for (let round = 1; pending.length > 0; round += 1) {
     const next = []
     for (const { id, work: received } of pending) {
       if (received === null) { stop(id, null, 'エージェントが終わらなかった（答えは要らない。再開するとやり直す）', ''); continue }
       const work = merge(id, received)
+      unfixed.set(id, work.unfixed)
       if (work.decisions.length === 0) continue
       const key = `${id}:実装:${round}`
       const answer = answerTo(key)
       if (answer === undefined) stop(id, key, 'ユーザーの判断が要る', work.decisions)
-      else if (answer.action === 'accept') reports.get(id).remarks.push(`ユーザーが受け入れた: ${answer.text}`)
-      else next.push({ id, work, answer })
+      else if (answer.action === 'accept') reports.get(id).remarks.push(`ユーザーが受け入れた: ${cited(key)}`)
+      else next.push({ id, work, key })
     }
-    const again = await each(next, ({ id, work, answer }) => run(
-      `${task(id)}\n\n前の担当が作業ツリーに途中まで作り、次の判断をユーザーに求めた。答えに沿って続きを終える。\n判断: ${JSON.stringify(work.decisions)}\nユーザーの答え: ${given(answer)}`,
+    const again = await each(next, ({ id, work, key }) => run(
+      `${task(id)}\n\n前の担当が作業ツリーに途中まで作り、次の判断をユーザーに求めた。答えに沿って続きを終える。\n判断: ${JSON.stringify(work.decisions)}\nユーザーの答え: ${given(key)}`,
       { label: `実装の続き ${id}`, phase: '実装', agentType: AGENT('build-worker'), effort: 'medium', schema: WORK },
     ))
     pending = next.map(({ id }, index) => ({ id, work: again[index] }))
   }
+  return unfixed
 }
 
 /** 検証。スクリプトはコマンドを実行できないので、作った本人ではないエージェント1体に、決まったコマンドの結果だけを返させる */
@@ -210,13 +232,31 @@ async function fix(targets) {
   if (targets.length === 0) return []
   phase('直し')
   const works = await each(targets, ({ id, items }) => run(
-    `${task(id)}\n\n実装は作業ツリーにある。次の指摘の箇所を直し、テストを通し直す。読むのは指摘の場所と、それを確かめるテストだけでよい。確信度が低いものは、起きるかを確かめてから直す。重要度が低のものは、範囲の中で数行で直せるものだけ直す。「残すならユーザーの同意が要る」とあるものは、合意した契約の中で直せるなら直す。直すと契約や設計が変わるものは、注意書きで済ませずに unfixed に入れる（依頼した側がユーザーに尋ねる）。設計に「残る危険」と書いてあっても、それは同意ではない。直さないもの（誤りだと思う・大きい・範囲の外）は、理由を「直さなかった指摘」として記録する。\n${lines(items)}`,
+    `${task(id)}\n\n実装は作業ツリーにある。次の指摘の箇所を直し、テストを通し直す。読むのは指摘の場所と、それを確かめるテストだけでよい。確信度が低いものは、起きるかを確かめてから直す。重要度が低のものは、範囲の中で数行で直せるものだけ直す。「残すならユーザーの同意が要る」とあるものは、合意した契約の中で直せるなら直す。直すと契約や設計が変わるものは、注意書きで済ませずに unfixed に入れる（依頼した側がユーザーに尋ねる）。設計に「残る危険」と書いてあっても、それは同意ではない。直さないもの（誤りだと思う・大きい・範囲の外）は、理由を「直さなかった指摘」として記録する。${laterThan(id).length === 0 ? '' : `後の段が作る・書くもので直るものは、判断を求めずに later に入れる（その段が直し、直らなければそこで止まる）。後の段: ${laterThan(id).map((later) => `${later} ${builds.get(later).goal}`).join(' / ')}。`}\n${lines(items)}`,
     { label: `直し ${id}`, phase: '直し', agentType: AGENT('build-worker'), effort: 'medium', schema: WORK },
   ))
   return works.map((work, index) => {
     if (work === null) { stop(targets[index].id, null, '直しのエージェントが終わらなかった（再開するとやり直す）', ''); return null }
     return merge(targets[index].id, work)
   })
+}
+
+/** 直しで残ったもの。後の段で直るものはその段へ回し、同意済みの危険は報告に並べ、尋ねるものだけを返す */
+function remaining(id, findings, work) {
+  const moved = new Set()
+  for (const { finding: number, build } of work.later ?? []) {
+    const finding = findings.find((item) => item.id === number)
+    if (finding === undefined || !laterThan(id).includes(build)) continue
+    moved.add(number)
+    carried.get(build).push(finding)
+    log(`${number} は ${build} で直します`)
+  }
+  const refers = (finding) => work.unfixed.includes(finding.id) || work.decisions.some((decision) => decision.finding === finding.id) || (work.later ?? []).some((item) => item.finding === finding.id)
+  const left = findings.filter((finding) => finding.userRisk && !moved.has(finding.id) && refers(finding))
+  const consented = left.filter((finding) => !needsUser(finding))
+  for (const finding of consented) reports.get(id).remarks.push(`同意済みとして残した危険: ${finding.where} ${finding.what}（同意: ${cut(finding.consent, LIMITS.short, '同意の在処')}）。同じ危険への同意かを確かめ、違えばユーザーに尋ねる`)
+  const settled = new Set([...moved, ...consented.map((finding) => finding.id)])
+  return { decisions: work.decisions.filter((decision) => !settled.has(decision.finding)), risks: left.filter(needsUser) }
 }
 
 /** 答えを受けた直しでも残った判断。もう一度は止まらず、PR に並べる */
@@ -234,8 +274,8 @@ async function verified(ids, since, name, key) {
       const answerKey = `${ids.join('+')}:${key}:${round}`
       const answer = answerTo(answerKey)
       if (answer === undefined) { for (const id of ids) stop(id, answerKey, '直しても検証が通らない', checked.failure); return null }
-      if (answer.action === 'accept') { for (const id of ids) reports.get(id).remarks.push(`検証が通らないまま、ユーザーが受け入れた: ${answer.text}`); return checked }
-      leftover([ids[0]], await fix([{ id: ids[0], items: [failure, `ユーザーの答え: ${given(answer)}`] }]))
+      if (answer.action === 'accept') { for (const id of ids) reports.get(id).remarks.push(`検証が通らないまま、ユーザーが受け入れた: ${cited(answerKey)}`); return checked }
+      leftover([ids[0]], await fix([{ id: ids[0], items: [failure, `ユーザーの答え: ${given(answerKey)}`] }]))
     }
     if (stops.length > 0) return null
     checked = await check(ids, since, '検証で落ちたところの直し')
@@ -246,7 +286,7 @@ async function verified(ids, since, name, key) {
 
 /** 1つの段（触るファイルが重ならず、依存も片づいたビルド）を終わりまで進める。次の段の基準のコミットを返す */
 async function wave(ids, since) {
-  await implement(ids)
+  const unhandled = await implement(ids)
   if (stops.length > 0) return since
 
   const built = await verified(ids, since, `${input.unit} のビルド`, '検証')
@@ -258,6 +298,8 @@ async function wave(ids, since) {
   const view = (id) => [
     `差分: git diff -W ${since} -- <コード>（変わった関数の全体が出るので、ファイルの全文は読まなくてよい。文書は -W 無し。未追跡のファイルを含む。対象は ${ids.length === 1 ? 'すべて' : `ビルド ${id} の変更: ${reports.get(id).files.join(', ')}`}）`,
     `差分の事実: ${input.commands.facts} --since ${since}`,
+    ...(questions === undefined ? [] : [`ユーザーの答え: ${questions}`]),
+    ...(carried.get(id).length === 0 ? [] : [`前の段から回した指摘（直ったかも見る）:\n${lines(carried.get(id).map(describe))}`]),
   ]
   const jobs = [
     ...ids.map((id) => ({ id, kind: 'change' })),
@@ -265,7 +307,7 @@ async function wave(ids, since) {
   ]
   const reviews = await each(jobs, ({ id, kind }) => kind === 'security'
     ? review(
-      [`差分: git diff -W ${since} -- <コード>（変わった関数の全体が出る。未追跡のファイルを含む）`, `当たった区分と場所: ${built.securityEvidence || '設計から、危険があると分かっている'}`, `合意と、ユーザーの同意の記録: ${[input.docs.stories, ...input.docs.rules].join('、')}`, ...(input.docs.design.length === 0 ? [] : [`設計: ${input.docs.design.join('、')}`])].join('\n'),
+      [`差分: git diff -W ${since} -- <コード>（変わった関数の全体が出る。未追跡のファイルを含む）`, `当たった区分と場所: ${built.securityEvidence || '設計から、危険があると分かっている'}`, `合意と、ユーザーの同意の記録: ${[input.docs.stories, ...(questions === undefined ? [] : [questions]), ...input.docs.rules].join('、')}`, ...(input.docs.design.length === 0 ? [] : [`設計: ${input.docs.design.join('、')}`])].join('\n'),
       { label: `セキュリティ ${ids.join(', ')}`, agentType: AGENT('security-reviewer') },
     )
     : review(
@@ -273,7 +315,7 @@ async function wave(ids, since) {
       { label: `レビュー ${id}`, agentType: AGENT('change-reviewer') },
     ))
 
-  const found = new Map(ids.map((id) => [id, []]))
+  const found = new Map(ids.map((id) => [id, carried.get(id).filter((finding) => unhandled.get(id)?.includes(finding.id))]))
   jobs.forEach(({ id, kind }, index) => {
     const review = reviews[index]
     if (review === null) { stop(id, null, 'レビューのエージェントが終わらなかった（再開するとやり直す）', ''); return }
@@ -300,33 +342,39 @@ async function wave(ids, since) {
 
   const works = await fix(targets)
   if (stops.length > 0) return since
-  const asked = targets.filter((_, index) => works[index].decisions.length > 0)
-  for (const { id } of asked) {
-    const answer = answerTo(`${id}:直し`)
-    if (answer === undefined) stop(id, `${id}:直し`, 'ユーザーの判断が要る', works[targets.findIndex((target) => target.id === id)].decisions)
-    else reports.get(id).remarks.push(`ユーザーの答え: ${answer.text}`)
-  }
-  if (stops.length > 0) return since
-  const answered = asked.filter(({ id }) => answers[`${id}:直し`].action === 'fix')
-  leftover(answered.map(({ id }) => id), await fix(answered.map(({ id }) => ({ id, items: [`ユーザーの答えに沿って直す: ${given(answers[`${id}:直し`])}`] }))))
-  if (stops.length > 0) return since
-
-  // 害が成果物に残る指摘を残すかは、重要度によらずユーザーが決める。build-worker が直さなかったものを、記録だけで通さない
-  const risks = targets.map((target, index) => ({ id: target.id, items: found.get(target.id).filter((finding) => needsUser(finding) && works[index].unfixed.includes(finding.id)).map(describe) })).filter((risk) => risk.items.length > 0)
-  targets.forEach(({ id }, index) => {
-    for (const finding of found.get(id).filter((item) => item.userRisk && !needsUser(item) && works[index].unfixed.includes(item.id))) {
-      reports.get(id).remarks.push(`同意済みとして残した危険: ${finding.where} ${finding.what}（同意: ${cut(finding.consent, LIMITS.short, '同意の在処')}）。同じ危険への同意かを確かめ、違えばユーザーに尋ねる`)
+  // 直しで残った判断と、害が成果物に残る危険を、1回の停止にまとめる（別々に止めると、同じ指摘に2回答えることになる）。
+  // 危険を残すかは、重要度によらずユーザーが決める。同意の番号の無い答えでは、残したまま先へ進めない
+  let open = targets.map(({ id }, index) => ({ id, ...remaining(id, found.get(id), works[index]) }))
+  for (let round = 1; ; round += 1) {
+    const next = []
+    for (const { id, decisions, risks } of open) {
+      // 答えたあとに残った判断は、もう一度は止まらず PR に並べる。危険だけは、同意か直しがあるまで止まる
+      if (round > 1) for (const decision of decisions) reports.get(id).remarks.push(`直しのあとも判断が残っている: ${decision.what}`)
+      if (risks.length === 0 && (round > 1 || decisions.length === 0)) continue
+      const key = `${id}:直し${round === 1 ? '' : `:${round}`}`
+      const answer = answerTo(key)
+      const unsupported = answer?.action === 'accept' && risks.length > 0 && answer.refs === '' && questions !== undefined
+      if (answer === undefined || unsupported) {
+        const asked = new Set(decisions.map((decision) => decision.finding))
+        stop(id, key, `${risks.length === 0 ? 'ユーザーの判断が要る' : '直していない危険がある。直すか、受け入れて制約に書くかを、ユーザーが決める（設計や README の記述は同意ではない）'}${unsupported ? '。答えに、同意の在処（questions.md の番号）が無い' : ''}`, [
+          ...(round === 1 ? decisions : []),
+          ...risks.map((finding) => (asked.has(finding.id) && round === 1 ? `${finding.id}（残すならユーザーの同意が要る。上の判断のとおり）` : describe(finding))),
+        ])
+      } else if (answer.action === 'accept') {
+        reports.get(id).remarks.push(risks.length === 0 ? `ユーザーの答え: ${cited(key)}` : `残る危険 ${risks.map((finding) => finding.id).join('、')} は、${cited(key)}でユーザーが受け入れた。constraints の「受け入れたこと」に書く`)
+      } else next.push({ id, key, risks })
     }
-  })
-  for (const { id, items } of risks) {
-    const answer = answerTo(`${id}:受け入れ`)
-    if (answer === undefined) stop(id, `${id}:受け入れ`, '直していない危険がある。直すか、受け入れて制約に書くかを、ユーザーが決める（questions.md の答えか constraints の「受け入れたこと」に同じ危険への同意があるときだけ、それで答える。設計や README の記述は同意ではない）', items)
-    else reports.get(id).remarks.push(`残る危険 ${items.length} 件は、答え ${id}:受け入れ に沿って扱った（${answer.action === 'fix' ? '直した' : 'ユーザーが受け入れた。constraints の「受け入れたこと」に書く'}）`)
+    if (stops.length > 0) return since
+    if (next.length === 0) break
+    const again = await fix(next.map(({ id, key, risks }) => ({ id, items: [...risks.map(describe), `ユーザーの答えに沿って直す（答えにある契約や設計の変更はしてよい）: ${given(key)}`] })))
+    if (stops.length > 0) return since
+    open = next.map(({ id, key, risks }, index) => {
+      const left = remaining(id, found.get(id).filter((finding) => !finding.userRisk || risks.includes(finding)), again[index])
+      if (left.risks.length === 0 || answers[key].refs === '') return { id, ...left }
+      reports.get(id).remarks.push(`残る危険 ${left.risks.map((finding) => finding.id).join('、')} は、${cited(key)}に沿って扱った。残したものは constraints の「受け入れたこと」に書く`)
+      return { id, decisions: left.decisions, risks: [] }
+    })
   }
-  if (stops.length > 0) return since
-  const mitigated = risks.filter(({ id }) => answers[`${id}:受け入れ`].action === 'fix')
-  leftover(mitigated.map(({ id }) => id), await fix(mitigated.map(({ id, items }) => ({ id, items: [...items, `ユーザーの答えに沿って直す（契約や設計を変えてよい）: ${given(answers[`${id}:受け入れ`])}`] }))))
-  if (stops.length > 0) return since
 
   const fixed = await verified(targets.map(({ id }) => id), commit, 'レビューの指摘の直し', '直しの検証')
   if (fixed === null) return since
@@ -359,7 +407,7 @@ async function wave(ids, since) {
   // 答えが「直す」なら、答えに沿って1回直す。3回目のレビューは行わず、検証で確かめる
   const last = again.filter(({ id }) => answers[`${id}:レビュー`]?.action === 'fix').map(({ id }) => id)
   if (last.length === 0) return finish(ids, fixed.commit)
-  leftover(last, await fix(last.map((id) => ({ id, items: [`ユーザーの答えに沿って直す: ${given(answers[`${id}:レビュー`])}`] }))))
+  leftover(last, await fix(last.map((id) => ({ id, items: [`ユーザーの答えに沿って直す: ${given(`${id}:レビュー`)}`] }))))
   if (stops.length > 0) return since
   const settled = await verified(last, fixed.commit, '2回目の指摘の直し', '2回目の直しの検証')
   return settled === null ? since : finish(ids, settled.commit)
@@ -379,9 +427,14 @@ for (const ids of input.waves) {
 function nextStep() {
   if (stops.length === 0) return '手順書の「確かめる」へ進む。差分とコードの全文は読まない（作った本人ではないレビューと検証が済んでいる）'
   const keys = [...new Set(stops.map((entry) => entry.answerKey).filter((key) => key !== null))]
-  const asks = keys.length === 0 ? [] : [`stops の reason と detail を読む。チケット・questions.md・設計から答えが決まるものはそれで答え（「受け入れ」のキーは、同じ危険へのユーザーの同意があるときだけ）、決まらないものだけを問いの形にしてユーザーに尋ねて記録する。hikyaku build input --answer に、答えのキー（${keys.join('、')}）ごとの答えを渡し、出力の answers を args に足す`]
+  const risky = stops.some((entry) => entry.reason.startsWith('直していない危険'))
+  const asks = keys.length === 0 ? [] : [
+    'stops の reason と detail を読む。チケット・questions.md・設計から答えが決まるものはそれで答え、決まらないものだけを1回にまとめてユーザーに尋ねて記録する',
+    ...(risky ? [`「残すならユーザーの同意が要る」危険は、同じ危険への同意の番号（Q9 など）を答えに書けるときだけ、尋ねずに進める（${SAME_RISK}）`] : []),
+    `hikyaku build input --answer に、答えのキー（${keys.join('、')}）ごとの答えを渡し、出力の answers を args に足す`,
+  ]
   const dead = stops.some((entry) => entry.answerKey === null) ? ['終わらなかったエージェントは、再開すればやり直される。同じところで2回続けて止まったら、理由を示してユーザーに尋ねる'] : []
-  return [...asks, ...dead, '同じ name に resumeFromRunId を添えて再開する（args のほかの値は変えない）'].join('。')
+  return [...asks, ...dead, '同じ name に resumeFromRunId を添えて再開する（args のほかの値は変えない）。再開したら「ビルドを続けています」とだけ書いて待つ。途中経過・時間・見込みは書かない'].join('。')
 }
 
 /**
@@ -414,7 +467,7 @@ function readInput(raw) {
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return { reason: 'args がオブジェクトではありません' }
   const filled = (item) => typeof item === 'string' && item.trim() !== ''
-  const missing = ['unit', 'tests'].filter((key) => !filled(value[key]))
+  const missing = ['unit', 'tests', 'answersFile'].filter((key) => !filled(value[key]))
   if (!filled(value.commands?.criteria) || !filled(value.commands?.facts)) missing.push('commands')
   if (!(typeof value.base === 'string' && /^[0-9a-f]{7,64}$/.test(value.base))) missing.push('base（コミット ID）')
   if (!filled(value.docs?.stories) || !Array.isArray(value.docs?.design) || !Array.isArray(value.docs?.rules)) missing.push('docs')
