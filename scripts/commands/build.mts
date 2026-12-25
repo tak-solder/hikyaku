@@ -12,7 +12,7 @@ import { splitList } from "../lib/rules.mts";
 import { requirePhase, resolvePrBase, scopeFor, type Scope } from "../lib/stack.mts";
 import { readStdin } from "../lib/stdin.mts";
 import { CLI } from "../lib/steps/directive.mts";
-import { AGENT_GUIDELINE, buildInput, criteriaUnit, estimateAgents, patchBuildInput, plannedCriteria } from "../lib/through-build.mts";
+import { buildInput, criteriaUnit, estimateAgents, patchBuildInput, plannedCriteria } from "../lib/through-build.mts";
 import type { CycleContext } from "../lib/workspace.mts";
 
 /** 対象の作業単位。通し実行か patch */
@@ -45,7 +45,8 @@ register({
     "  --security    差分の判定に関わらず、セキュリティ専任のレビューを起動する",
     "  --continuing  前の実行を再開できないとき（別のセッションなど）。作業ツリーにある変更の続きから始める",
     "",
-    `エージェントの数の見込みが Workflow の既定の目安（${AGENT_GUIDELINE} 体未満）を超えうるときは、始める前にユーザーに示します。`,
+    "エージェントの数の見込みは、ユーザーに示すだけで止まりません。多いほうの見込みが [agents] build_limit を超えるときだけ、",
+    "confirm: true を返し、始める前に尋ねます（既定では上限なし）。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const { phase, scope } = target(args, operands);
@@ -65,11 +66,15 @@ register({
       : patchBuildInput(scope.config, phase, scope.context, "合意した変更を作る", options);
     if (scope.config.review.code.provider.provider === "codex") notices.push("コードレビューは [review] の codex ではなく、サブエージェントが行います");
     const agents = estimateAgents(input.waves, security);
-    const confirm = agents.most >= AGENT_GUIDELINE;
+    const limit = scope.config.agents.buildLimit;
+    const confirm = limit !== undefined && agents.most > limit;
     emit({ workflow: "hikyaku:build", args: input, agents, confirm, notices }, () =>
       [
         `段: ${input.waves.map((wave) => wave.join(" + ")).join(" → ")}`,
-        `エージェント: 指摘が無ければ ${agents.usual} 体、多くて ${agents.most} 体ほど${confirm ? `（目安の ${AGENT_GUIDELINE} 体未満を超えうる。始める前にユーザーに示す）` : ""}`,
+        `エージェント: 指摘が無ければ ${agents.usual} 体、多くて ${agents.most} 体ほど`,
+        confirm
+          ? `[agents] build_limit（${limit} 体）を超えうるので、始める前にユーザーに尋ねる`
+          : "起動するときに、段とこの見込みをユーザーに1行で示す（確認なので、答えを待たない）",
         ...notices.map((notice) => `注意: ${notice}`),
         "",
         'Workflow の name: "hikyaku:build"。args:',

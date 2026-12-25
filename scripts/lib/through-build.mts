@@ -42,9 +42,6 @@ export interface BuildInput {
   continuing?: true;
 }
 
-/** Claude Code の Workflow の既定の目安（medium。10体未満） */
-export const AGENT_GUIDELINE = 10;
-
 const LINE = /^[-*]\s+(B\d+)\s*[:：]\s*(.+?)（(.+)）\s*$/;
 const FIELD = /^(基準|依存|触る)\s*[:：]\s*(.*)$/;
 const none = (value: string): boolean => /^(なし|無し|-|—)?$/.test(value.trim());

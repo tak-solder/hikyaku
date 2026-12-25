@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -236,6 +236,15 @@ test("build input: 設計から Workflow の入力を作り、割り当ての漏
   assert.deepEqual(one.args.builds[0]?.criteria, ["US-1.1", "US-1.2"]);
   assert.match(one.args.base, /^[0-9a-f]{40}$/);
   assert.equal(one.confirm, false);
+  const config = join(directory, ".hikyaku.config");
+  const original = readFileSync(config, "utf8");
+  writeFileSync(config, `${original}\n[agents]\nbuild_limit = 6\n`);
+  assert.equal(make().confirm, true, "多いほうの見込み（7体）が上限を超えるときだけ尋ねる");
+  assert.match(succeeds(directory, "build", "input", "through", "001", "--tests", "t"), /build_limit（6 体）を超えうる/);
+  writeFileSync(config, `${original}\n[agents]\nbuild_limit = 7\n`);
+  assert.equal(make().confirm, false);
+  writeFileSync(config, original);
+  assert.match(succeeds(directory, "build", "input", "through", "001", "--tests", "t"), /答えを待たない/);
   assert.match(cli(directory, "build", "input", "through", "001").stderr, /--tests/);
   write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n\n## ビルド\n\n- B1: a（基準: US-1.1 / 依存: なし / 触る: src/a.ts）\n");
   assert.match(cli(directory, "build", "input", "through", "001", "--tests", "t").stderr, /割り当てられていない.*US-1\.2/);

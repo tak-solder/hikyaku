@@ -126,6 +126,8 @@ export interface UserConfig {
 /** [agents] サブエージェントのモデル。未指定ならエージェントの定義（agents/*.md）に従う */
 export interface AgentsConfig {
   cycleScanner: string | undefined;
+  /** 通し実行と patch のビルドで、使いうるエージェントがこの数を超えるなら始める前に尋ねる。undefined は上限なし */
+  buildLimit: number | undefined;
 }
 
 export interface ReviewModelSettings {
@@ -798,7 +800,10 @@ function buildConfigSchema(): TableSpec {
     areas: tableSpec({ dormant_days: POSITIVE_INTEGER }),
     metrics: tableSpec({ window: POSITIVE_INTEGER }),
     user: tableSpec({ engineer: BOOLEAN }),
-    agents: tableSpec({ cycle_scanner: nonEmptyString("エージェントの定義のモデルを使うなら、キーごと消してください。") }),
+    agents: tableSpec({
+      cycle_scanner: nonEmptyString("エージェントの定義のモデルを使うなら、キーごと消してください。"),
+      build_limit: integerAtLeast(1, "は 1 以上で指定してください。上限を設けないなら、キーごと消してください"),
+    }),
   });
 }
 
@@ -1716,7 +1721,7 @@ function finalize(
     areas: readAreasConfig(readTable(merged, "areas")),
     metrics: readMetricsConfig(readTable(merged, "metrics")),
     user: { engineer },
-    agents: { cycleScanner: get<string>(readTable(merged, "agents"), "cycle_scanner")?.trim() },
+    agents: { cycleScanner: get<string>(readTable(merged, "agents"), "cycle_scanner")?.trim(), buildLimit: get<number>(readTable(merged, "agents"), "build_limit") },
     askAtCreate,
     sources,
     retired: [],
