@@ -1,6 +1,7 @@
-/** through — 通し実行のビルドを進める Workflow（workflows/build.js）に渡す入力と、基準ごとに何で確かめたかの記録 */
+/** build — 通し実行と patch のビルドを進める Workflow（workflows/build.js）に渡す入力と、基準ごとに何で確かめたかの記録 */
 
-import { flagBoolean, flagString } from "../lib/args.mts";
+import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
+import { isPatchPhase, type Phase } from "../lib/branch.mts";
 import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseCriteriaLines, readCriteria, recordCriteria } from "../lib/criteria-record.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { gitSync } from "../lib/git.mts";
@@ -8,23 +9,35 @@ import { emit } from "../lib/output.mts";
 import { addGitExclude } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
 import { splitList } from "../lib/rules.mts";
-import { resolvePrBase, scopeFor } from "../lib/stack.mts";
+import { requirePhase, resolvePrBase, scopeFor, type Scope } from "../lib/stack.mts";
 import { readStdin } from "../lib/stdin.mts";
 import { CLI } from "../lib/steps/directive.mts";
-import { AGENT_GUIDELINE, buildCriteria, buildInput, estimateAgents } from "../lib/through-build.mts";
+import { AGENT_GUIDELINE, buildInput, criteriaUnit, estimateAgents, patchBuildInput, plannedCriteria } from "../lib/through-build.mts";
+import type { CycleContext } from "../lib/workspace.mts";
+
+/** 対象の作業単位。通し実行か patch */
+function target(args: ParsedArgs, operands: string[]): { phase: Phase; scope: Scope } {
+  const phase = requirePhase(operands[0]);
+  if (phase !== "through" && !isPatchPhase(phase)) throw new HikyakuError(`through か patch-YYYYMM-slug を指定してください: ${phase}`, "フェーズごとの経路のビルドは builder が進めます。");
+  const scope = scopeFor(args, phase, operands[1]);
+  if (phase === "through" && scope.context === undefined) throw new HikyakuError("対象のサイクルを決められません");
+  return { phase, scope };
+}
 
 register({
-  name: "through input",
-  summary: "通し実行のビルドを進める Workflow（hikyaku:build）の入力と、起動するエージェントの数の見込みを出す",
-  usage: "hikyaku through input [<cycle>] --tests <コマンド> [--rules <パス,...>] [--security] [--continuing] [--no-fetch] [--root <path>] [--json]",
+  name: "build input",
+  summary: "通し実行と patch のビルドを進める Workflow（hikyaku:build）の入力と、起動するエージェントの数の見込みを出す",
+  usage: "hikyaku build input <through|patch-YYYYMM-slug> [<cycle>] --tests <コマンド> [--rules <パス,...>] [--security] [--continuing] [--no-fetch] [--root <path>] [--json]",
   options: ["tests", "rules", "security", "continuing", "no-fetch"],
-  maxOperands: 1,
+  maxOperands: 2,
   details: [
     "design-delta.md の「ビルド」の節（無ければ全基準を1つのビルドにする）から、ビルドと段を決めます。",
     "",
     "  - B1: 目的（基準: US-1.1, US-1.2 / 依存: なし / 触る: src/a/**, tests/a/**）",
     "",
     "並行にするのは、依存が無く、触るファイルも重ならないビルドだけです。重なりうる組は書いた順に直列にし、注意に出します。",
+    "patch では、合意の下書き（.tmp/hikyaku-pr-<phase>.md）の `- [ ] P-1.1: …` の行を受け入れ基準として、1つのビルドにします。",
+    "",
     "どのビルドにも割り当てられていない基準、無い依存、循環はエラーになります。",
     "",
     "  --tests       全体のテスト・型検査・lint のコマンド（&& でつなぐ）。実装と検証のエージェントが実行する",
@@ -35,19 +48,22 @@ register({
     `エージェントの数の見込みが Workflow の既定の目安（${AGENT_GUIDELINE} 体未満）を超えうるときは、始める前にユーザーに示します。`,
   ].join("\n"),
   run: async ({ args, operands }) => {
-    const scope = scopeFor(args, "through", operands[0]);
-    if (scope.context === undefined) throw new HikyakuError("対象のサイクルを決められません");
+    const { phase, scope } = target(args, operands);
     const tests = flagString(args, "tests")?.trim();
     if (tests === undefined || tests === "") throw new HikyakuError("--tests に、全体のテスト・型検査・lint のコマンドを指定してください", '例: --tests "npm test && npx tsc --noEmit"');
     const continuing = flagBoolean(args, "continuing");
     // 始めの基準は今のコミット（企画と設計の文書を、レビューする差分に入れない）。続きからなら、前の実行のコミットも見る
     const head = gitSync(scope.config.repoRoot, ["rev-parse", "HEAD"])?.trim();
-    const target = continuing ? (await resolvePrBase(scope, "through", { fetch: !flagBoolean(args, "no-fetch") })).ref : undefined;
-    const base = target === undefined ? head : gitSync(scope.config.repoRoot, ["merge-base", "HEAD", target])?.trim();
+    const prBase = continuing ? (await resolvePrBase(scope, phase, { fetch: !flagBoolean(args, "no-fetch") })).ref : undefined;
+    const base = prBase === undefined ? head : gitSync(scope.config.repoRoot, ["merge-base", "HEAD", prBase])?.trim();
     if (base === undefined || base === "") throw new HikyakuError("差分の基準のコミットを決められません", "企画と設計をコミットしてから実行してください。");
     const security = flagBoolean(args, "security") || scope.config.reviews.security === "on";
     if (flagBoolean(args, "security") && scope.config.reviews.security === "off") throw new HikyakuError("security_review = off のサイクルでは --security を使えません", "ユーザーの設定なので、専任のレビューが要ると思えばユーザーに尋ねてください。");
-    const { input, notices } = buildInput(scope.config, scope.context, { cli: CLI, base, tests, rules: splitList(flagString(args, "rules") ?? ""), security, continuing });
+    const options = { cli: CLI, base, tests, rules: splitList(flagString(args, "rules") ?? ""), security, continuing };
+    const { input, notices } = phase === "through"
+      ? buildInput(scope.config, scope.context as CycleContext, options)
+      : patchBuildInput(scope.config, phase, scope.context, "合意した変更を作る", options);
+    if (scope.config.review.code.provider.provider === "codex") notices.push("コードレビューは [review] の codex ではなく、サブエージェントが行います");
     const agents = estimateAgents(input.waves, security);
     const confirm = agents.most >= AGENT_GUIDELINE;
     emit({ workflow: "hikyaku:build", args: input, agents, confirm, notices }, () =>
@@ -64,11 +80,11 @@ register({
 });
 
 register({
-  name: "through criteria",
-  summary: "通し実行で、受け入れ基準ごとに何で確かめたかを記録し、漏れを確かめる（PR の表は pr body が作る）",
-  usage: "hikyaku through criteria [<cycle>] [--build <B1,...>] [--record | --check] [--dry-run] [--root <path>] [--json]",
+  name: "build criteria",
+  summary: "通し実行と patch で、受け入れ基準ごとに何で確かめたかを記録し、漏れを確かめる（PR の表は pr body が作る）",
+  usage: "hikyaku build criteria <through|patch-YYYYMM-slug> [<cycle>] [--build <B1,...>] [--record | --check] [--dry-run] [--root <path>] [--json]",
   options: ["build", "record", "check"],
-  maxOperands: 1,
+  maxOperands: 2,
   writes: true,
   details: [
     "  --record   標準入力の `US-1.1: 何で確かめたか` の行を記録する（1基準1行。同じ基準は書き換え）。テストはパスをバッククォートで囲み、",
@@ -80,11 +96,10 @@ register({
     "記録は .tmp/ に置き、git の除外に足します。PR の本文になる途中のもので、サイクルには残しません。",
   ].join("\n"),
   run: async ({ args, operands }) => {
-    const scope = scopeFor(args, "through", operands[0]);
-    const cycle = scope.context;
-    if (cycle === undefined) throw new HikyakuError("対象のサイクルを決められません");
+    const { phase, scope } = target(args, operands);
     const { repoRoot } = scope.config;
-    const planned = buildCriteria(cycle);
+    const unit = criteriaUnit(phase, scope.context);
+    const planned = plannedCriteria(repoRoot, phase, scope.context);
     const ids = splitList(flagString(args, "build") ?? "").map((id) => id.trim()).filter((id) => id !== "");
     const unknown = ids.filter((id) => !planned.has(id));
     if (unknown.length > 0) throw new HikyakuError(`設計に無いビルドです: ${unknown.join(", ")}`, `使用できる値: ${[...planned.keys()].join(" | ")}`);
@@ -96,12 +111,12 @@ register({
       const dryRun = flagBoolean(args, "dry-run");
       if (!dryRun) {
         addGitExclude(repoRoot, CRITERIA_EXCLUDE_LINE);
-        recordCriteria(repoRoot, cycle.name, ids[0] ?? MAIN_OWNER, entries);
+        recordCriteria(repoRoot, unit, ids[0] ?? MAIN_OWNER, entries);
       }
       emit({ recorded: Object.keys(entries), dryRun }, () => `${dryRun ? "記録します（--dry-run）" : "記録しました"}: ${Object.keys(entries).join(", ")}`);
       return;
     }
-    const records = readCriteria(repoRoot, cycle.name, ids.length === 0 ? undefined : ids);
+    const records = readCriteria(repoRoot, unit, ids.length === 0 ? undefined : ids);
     const expected = ids.length === 0 ? defined : defined.filter((id) => ids.some((build) => planned.get(build)?.includes(id)));
     if (!flagBoolean(args, "check")) {
       emit(Object.fromEntries(records), () => (records.size === 0 ? "記録はありません" : [...records].map(([id, text]) => `${id}: ${text}`).join("\n")));

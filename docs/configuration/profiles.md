@@ -2,7 +2,7 @@
 
 プロファイルはサイクルの属性です。`create-cycle` で必ず明示的に選択し、`cycles.md` に記録されます。作成後は変わりません（変える場合は `cycles.md` を直接編集します）。
 
-サイクルに属さない [patch](../workflow/patch.md) は、ルートの `.hikyaku.config` の `profile`（無ければ standard）でレビューの回数などを決めます。サイクルに属す patch は、そのサイクルの profile に従います。
+サイクルに属さない [patch](../workflow/patch.md) は、ルートの `.hikyaku.config` の `profile`（無ければ standard）でセキュリティのレビューの扱いなどを決めます。サイクルに属す patch は、そのサイクルの profile に従います。コードレビューの回数は [通し実行](../workflow/through.md) と同じで、profile では変わりません。
 
 |  | ユーザーの承認回数 | AIレビュー |
 |---|---|---|
@@ -32,7 +32,7 @@ thorough は判定基準が厳しくなるわけではありません。standard
 | G8 | builder | plan + test-spec 承認 | 確認 | ✓ | ✓ | ✓ | ✓ |
 | G10 | close-cycle | 永続ドキュメント昇格の承認 | 確認（decisions・constraints の変更か、ユーザーが決める未決の事項がある回は同意） | ✗ | ✓ | ✓ | ✓ |
 | P1 | patch | 対応方針の合意 | 同意 | ✓ | ✓ | ✓ | ✓ |
-| P2 | patch | `decisions`・`constraints` の変更の承認（サイクルに属さない patch で、変えたときだけ） | 同意 | ✓ | ✓ | ✓ | ✓ |
+| P2 | patch | `decisions`・`constraints` の変更の承認（サイクルに属さない patch で、P1 で同意を得た文面の外に出たときだけ） | 同意 | ✓ | ✓ | ✓ | ✓ |
 
 [通し実行](../workflow/through.md) では、この表のうち同意の回だけで止まり、確認の回は PR に並べます。`thorough` のサイクルは通し実行にしません。
 

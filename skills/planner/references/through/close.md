@@ -53,7 +53,7 @@ PR の本文:
 ビルドの実行: Workflow（エージェント 4 体） | Agent ツール（Workflow を使えなかった理由）
 ```
 
-「見てほしいところ」には、`pr body` が出した「確かめていない基準」も入れる。表の行を直すなら、`HK through criteria C --record` に `US-1.1: …` の行を渡して
+「見てほしいところ」には、`pr body` が出した「確かめていない基準」も入れる。表の行を直すなら、`HK build criteria through C --record` に `US-1.1: …` の行を渡して
 `--draft` をやり直す。`done` の報告で、どの基準にも行があること、`未達` の行に決定の ID があること、「ビルドの実行:」の行が検査される。
 
 ## publish

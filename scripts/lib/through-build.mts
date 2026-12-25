@@ -1,5 +1,5 @@
 /**
- * 通し実行のビルドの段取り。design-delta.md の「ビルド」の節と user-stories.md から、Workflow（workflows/build.js）に渡す入力を作る。
+ * 通し実行と patch のビルドの段取り。通し実行では、design-delta.md の「ビルド」の節と user-stories.md から、Workflow（workflows/build.js）に渡す入力を作る。
  *
  * 並行にするのは、依存が無く、触るファイルも重ならないビルドだけ。Workflow の worktree の分離は使わない（既定で
  * リモートのデフォルトブランチから切られ、このサイクルの企画と設計が入らず、終わったあとの取り込みも要るため）。
@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { ResolvedConfig } from "./config.mts";
 import { HikyakuError } from "./errors.mts";
+import { agreedItems, agreementProblem, draftPath, readDraft } from "./patch-agreement.mts";
 import { overlaps, repositoryFiles } from "./risk.mts";
 import { splitList } from "./rules.mts";
 import { definedCriteria, markdownSection } from "./traceability.mts";
@@ -25,8 +26,10 @@ export interface PlannedBuild {
 
 /** Workflow の入力。workflows/build.js が読む */
 export interface BuildInput {
-  cycle: string;
-  cli: string;
+  /** 作業単位の名前（コミットの要約に使う） */
+  unit: string;
+  /** 基準ごとの確認の記録（build criteria）と、差分の事実（diff facts）のコマンド。後ろにオプションだけを足して使う */
+  commands: { criteria: string; facts: string };
   base: string;
   tests: string;
   docs: { stories: string; design: string[]; rules: string[] };
@@ -108,10 +111,48 @@ export function buildCriteria(cycle: CycleContext): Map<string, string[]> {
   return new Map([["B1", [...new Set(definedCriteria(read("planning/user-stories.md")))]]]);
 }
 
+/** 記録のファイルに使う作業単位の名前 */
+export const criteriaUnit = (phase: string, cycle: CycleContext | undefined): string => (phase === "through" ? (cycle?.name ?? phase) : phase);
+
+/** 作業単位のビルドごとの基準。通し実行はサイクルの文書から、patch は合意の下書きから読む */
+export function plannedCriteria(repoRoot: string, phase: string, cycle: CycleContext | undefined): Map<string, string[]> {
+  if (phase === "through") return cycle === undefined ? new Map() : buildCriteria(cycle);
+  return new Map([["B1", agreedItems(readDraft(repoRoot, phase) ?? "")]]);
+}
+
+export interface BuildOptions { cli: string; base: string; tests: string; rules: string[]; security: boolean; continuing: boolean }
+
+function common(options: BuildOptions, unit: string, operand: string): Pick<BuildInput, "unit" | "commands" | "base" | "tests" | "security" | "continuing"> {
+  return {
+    unit,
+    commands: { criteria: `${options.cli} build criteria ${operand}`, facts: `${options.cli} diff facts ${operand}` },
+    base: options.base,
+    tests: options.tests,
+    ...(options.security ? { security: true as const } : {}),
+    ...(options.continuing ? { continuing: true as const } : {}),
+  };
+}
+
+/** patch の入力。合意（PR の本文の下書き）を受け入れ基準として、いつも1つのビルドで作る */
+export function patchBuildInput(config: ResolvedConfig, phase: string, cycle: CycleContext | undefined, goal: string, options: BuildOptions): { input: BuildInput; notices: string[] } {
+  const problem = agreementProblem(config.repoRoot, phase);
+  if (problem !== undefined) throw new HikyakuError(problem);
+  const criteria = agreedItems(readDraft(config.repoRoot, phase) ?? "");
+  return {
+    input: {
+      ...common(options, phase, `${phase}${cycle === undefined ? "" : ` ${cycle.name}`}`),
+      docs: { stories: draftPath(phase), design: [], rules: options.rules },
+      builds: [{ id: "B1", goal, criteria, dependsOn: [], scope: [] }],
+      waves: [["B1"]],
+    },
+    notices: [],
+  };
+}
+
 export function buildInput(
   config: ResolvedConfig,
   cycle: CycleContext,
-  options: { cli: string; base: string; tests: string; rules: string[]; security: boolean; continuing: boolean },
+  options: BuildOptions,
 ): { input: BuildInput; notices: string[] } {
   const path = (name: string): string => relative(config.repoRoot, join(cycle.directory, name)).split("\\").join("/");
   const read = (name: string): string => {
@@ -131,10 +172,7 @@ export function buildInput(
   const { waves, notices } = planWaves(builds, builds.length > 1 ? repositoryFiles(config) : []);
   return {
     input: {
-      cycle: cycle.name,
-      cli: options.cli,
-      base: options.base,
-      tests: options.tests,
+      ...common(options, cycle.name, `through ${cycle.name}`),
       docs: {
         stories: path("planning/user-stories.md"),
         design: ["design/design-delta.md", "design/contracts.md"].filter((name) => existsSync(join(cycle.directory, name))).map(path),
@@ -142,8 +180,6 @@ export function buildInput(
       },
       builds,
       waves,
-      ...(options.security ? { security: true as const } : {}),
-      ...(options.continuing ? { continuing: true as const } : {}),
     },
     notices,
   };

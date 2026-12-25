@@ -38,23 +38,23 @@ Hikyaku の手順そのものに穴があると思える場合も、このリポ
 | エージェント | 呼ぶ側 | 役割 |
 |---|---|---|
 | `cycle-scanner` | architect | 走行中の他サイクルの設計差分を読み、重複を報告する（既定は軽量モデル。`[agents] cycle_scanner` で変えられる） |
-| `code-explorer` | planner（通し実行）/ architect / patch | 既存コード調査。通し実行には結論と、チケットと食い違うこと・尋ねるべきことだけを返す。`overview` が渡されると差分調査に切り替わる。patch では項目ごとの現状を調べる |
+| `code-explorer` | planner（通し実行）/ patch / architect | 既存コード調査。通し実行と patch には結論と、依頼と食い違うこと・尋ねるべきことだけを返す。`overview` が渡されると差分調査に切り替わる。 |
 | `code-architect` | architect | 指定観点（Minimal / Clean / Pragmatic など）の単一設計案を返す |
 | `doc-reviewer` | planner / architect / build-manager / builder | 中間成果物の整合性・網羅性・曖昧さを証拠ベースで報告する |
 | `implementer` | builder | plan.md の「実装の単位」1つ分のコードとテストを書き、変えたファイルと計画との違いだけを返す |
-| `build-worker` | Workflow（通し実行） | ビルド1つ分のコードとテストを書き、変えたファイル・違えた点・確かめていない点だけを返す |
-| `build-checker` | Workflow（通し実行） | コミット・全体のテスト・差分の判定のコマンドを実行し、結果だけを返す。CLAUDE.md は読み込まない |
-| `change-reviewer` | Workflow（通し実行） | 作った本人ではない立場から、合意との突き合わせ・正しさ・テストの効き目・セキュリティを1回で見る |
-| `security-reviewer` | Workflow（通し実行） | セキュリティに関わる差分だけ、`change-reviewer` と並行に1回、セキュリティに絞って見る |
+| `build-worker` | Workflow（通し実行・patch） | ビルド1つ分のコードとテストを書き、変えたファイル・違えた点・確かめていない点だけを返す |
+| `build-checker` | Workflow（通し実行・patch） | コミット・全体のテスト・差分の判定のコマンドを実行し、結果だけを返す。CLAUDE.md は読み込まない |
+| `change-reviewer` | Workflow（通し実行・patch） | 作った本人ではない立場から、合意との突き合わせ・正しさ・テストの効き目・セキュリティを1回で見る |
+| `security-reviewer` | Workflow（通し実行・patch） | セキュリティに関わる差分だけ、`change-reviewer` と並行に1回、セキュリティに絞って見る |
 | `doc-triager` | init（移行の回） | 既存の文書を項目ごとに読み、コードと突き合わせて、重要度と置き場を判定する |
 
-通し実行の4体は、定義の `effort` で思考の量を決めています（`build-worker` は medium、`build-checker` は low、2つのレビュアーは high）。`CLAUDE_CODE_EFFORT_LEVEL` を設定していれば、そちらが優先されます。モデルは指定しないので、`CLAUDE_CODE_SUBAGENT_MODEL` か、無ければメインと同じモデルで動きます。
+この4体は、定義の `effort` で思考の量を決めています（`build-worker` は medium、`build-checker` は low、2つのレビュアーは high）。`CLAUDE_CODE_EFFORT_LEVEL` を設定していれば、そちらが優先されます。モデルは指定しないので、`CLAUDE_CODE_SUBAGENT_MODEL` か、無ければメインと同じモデルで動きます。
 
 これらを起動する順序は `workflows/build.js`（Workflow `hikyaku:build`）が決めます。`effort` は起動のときにも同じ値を渡します。
 
 `doc-reviewer` は plan のレビューで、`issue.md` が指す節に加えて `decisions` / `constraints` / `conventions` の見出しの一覧を見て、効きそうな節だけを読みます。builder は `issue.md` が指す節しか読まないので、architect の選び漏れや、選んだあとに他サイクルが足した記述を拾えるのはここだけです。
 
-フェーズごとの経路では、`code-explorer` が返す Key Files は本セッション自身が読みます。要約だけで設計を進めると、規約やインターフェースの解像度が落ちるためです。通し実行では結論だけを受け取ります。メインのセッションが PR まで続き、読んだコードを往復のたびに読み直すことになるためで、規約やインターフェースは、実装する `build-worker` が自分でコードを読んで合わせます。
+フェーズごとの経路では、`code-explorer` が返す Key Files は本セッション自身が読みます。要約だけで設計を進めると、規約やインターフェースの解像度が落ちるためです。通し実行と patch では結論だけを受け取ります。メインのセッションが PR まで続き、読んだコードを往復のたびに読み直すことになるためで、規約やインターフェースは、実装する `build-worker` が自分でコードを読んで合わせます。
 
 `doc-reviewer` は渡された context（`user-stories` / `architecture` / `tasklist` / `plan` / `agreement`）に応じて観点を切り替えます。architecture と plan ではセキュリティ設計の考慮漏れも見ます。tasklist は予測ピークの見積もりの妥当性と分割の網羅性が対象で、tasklist.md・issue.md がまだファイルに書き込まれていない段階でレビューするため、build-manager が内容をプロンプトへ直接渡します。plan は、plan.md と test-spec.md がそろったところで2つをまとめて1回見ます。受け入れ基準の網羅とスコープ逸脱に加えて、plan.md に書かれた予測ピークの成分の妥当性も見ます（tasklist は issue.md のスコープ記述から、plan は実装計画から、それぞれ内訳表の成分と根拠が記述と合っているかを見ます。合計と判定はコマンドが行うので対象外です）。test-spec.md については、受け入れ基準ごとに確かめることの漏れと、解釈の印の漏れを見ます。
 
@@ -64,7 +64,7 @@ Hikyaku の手順そのものに穴があると思える場合も、このリポ
 
 ## コードとセキュリティのレビュー
 
-builder と patch のコードレビューとセキュリティレビューは、Hikyaku のエージェントではなく、Claude Code か Codex に組み込みのレビュー機能が行います。どちらで行うかは `[review]` の `provider` で決まります。起動は `hikyaku review run` が受け持ち、2つのレビューは並列に動いて、指摘は呼び出したスキル（builder か patch）が統合します。同じ箇所への重複は1件に束ねられ、セキュリティの指摘が優先されます。
+builder のコードレビューとセキュリティレビューは、Hikyaku のエージェントではなく、Claude Code か Codex に組み込みのレビュー機能が行います。どちらで行うかは `[review]` の `provider` で決まります。起動は `hikyaku review run` が受け持ち、2つのレビューは並列に動いて、指摘はbuilder が統合します。同じ箇所への重複は1件に束ねられ、セキュリティの指摘が優先されます。
 
 | レビュー | Claude | Codex |
 |---|---|---|

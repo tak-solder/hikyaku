@@ -415,9 +415,9 @@ test("step report: escalates のステップの failed は、行き詰まりの�
   assert.equal(failed("implement", ESCALATION_BODY).status, 0);
 });
 
-test("step: patch の implement・verify も escalates（builder と同じ retry-policy に従う）", () => {
+test("step: patch の build は escalates", () => {
   const escalating = (stepsOf("patch")?.steps ?? []).filter((step) => step.escalates === true).map((step) => step.id);
-  assert.deepEqual(escalating, ["implement", "verify"]);
+  assert.deepEqual(escalating, ["build"]);
 });
 
 test("step lint: gate に escalates を付けた定義を問題として返す", () => {

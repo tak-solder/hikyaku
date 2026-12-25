@@ -135,6 +135,10 @@ export interface StepDefinition {
   reason?: (ctx: StepContext) => string;
   /** 理由を添えればスキップできるか。省略を記録に残すため、既定ではできない */
   skippable?: boolean;
+  /** 完了したあとでも skipped を報告し直せるか（patch の scope。合意を尋ねた答えで、通常のサイクルへ引き継ぐと決まる） */
+  abandons?: boolean;
+  /** 承認の記録に、スクリプトが読み取って添える値（gate だけ。LLM の引数では受け取らない） */
+  records?: (ctx: StepContext) => Partial<ProgressEvent>;
   /**
    * 行き詰まりでユーザーに上げるステップ（リトライの上限で止まる implement / verify）。failed の --reason が
    * 行き詰まりの報告の形式（escalation.mts）を満たさなければ受け付けない。gate は持てない

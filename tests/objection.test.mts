@@ -338,16 +338,13 @@ test("directive: 節を指して登録した constraints は、アンカーを�
 test("directive: サイクルに属さない patch の P1 には異議の指示が載らない（解釈）", (t) => {
   const directory = workspace(t);
   const resolved = JSON.parse(succeeds(directory, "patch", "resolve", "fix-typo", "--json")) as { phase: string; unitDirectory: string };
-  write(directory, join(resolved.unitDirectory, ".keep"), "");
+  write(directory, `.tmp/hikyaku-pr-${resolved.phase}.md`, "- [ ] P-1.1: x\n");
   const step = (id: string, ...extra: string[]) => {
     const result = cli(directory, "step", "report", resolved.phase, id, "--result", "done", ...extra, "--json");
     assert.equal(result.status, 0, result.stderr);
     return (JSON.parse(result.stdout) as { directive: Directive }).directive;
   };
-  step("start");
-  step("survey");
-  step("scope", "--peak", "100k");
-  const p1 = step("fit");
+  const p1 = step("scope", "--peak", "100k");
   assert.equal(p1.step, "P1");
   assert.equal(p1.objection, undefined);
 });
@@ -529,7 +526,7 @@ test("記録する側: 各スキルの指示ファイルが ledger open（close-
     "skills/build-manager/steps/G6.md",
     "skills/builder/steps/handoff.md",
     "skills/builder/references/return.md",
-    "skills/patch/steps/persist.md",
+    "skills/patch/references/close.md",
   ]) {
     assert.match(read(path), /ledger open/, path);
   }

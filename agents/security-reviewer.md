@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Hikyaku の通し実行で、認証・外から呼べる口・個人情報・外から来た値を使う処理・依存や CI の変更に当たる差分だけを、セキュリティの観点に絞って1回で見るレビュアー。見つけたものを重要度と確信度つきで全件返す。
+description: Hikyaku の通し実行と patch で、認証・外から呼べる口・個人情報・外から来た値を使う処理・依存や CI の変更に当たる差分だけを、セキュリティの観点に絞って1回で見るレビュアー。見つけたものを重要度と確信度つきで全件返す。
 tools: Glob, Grep, LS, Read, Bash
 effort: high
 color: red

@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
-import { branchName, defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
+import { branchName, isPatchPhase, defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { currentBranch, gitSync } from "../lib/git.mts";
 import { ghRest, prRef } from "../lib/github.mts";
@@ -84,7 +84,8 @@ register({
     "",
     "--body-file がリポジトリの .tmp/hikyaku-pr-<phase>.md（各フェーズの手順が書かせる下書き）なら、PR を作ったあと",
     "（開いている PR を返したときも）そのファイルを消します（draftRemoved: true）。コミットしない下書きが残ると、",
-    "次のビルドの diff facts に並ぶためです。PR を作れなかったときは残します。",
+    "次のビルドの diff facts に並ぶためです。PR を作れなかったときは残します。patch の下書きは、実装とレビューが合意として読み、",
+    "公開の前に仕上げるので消しません。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
@@ -122,14 +123,14 @@ register({
     }
     const existing = (Array.isArray(open) ? open : []).find((pull) => pull?.head?.ref === head);
     if (existing !== undefined) {
-      const draftRemoved = dryRun ? false : removeDraft(bodyFile, cwd);
+      const draftRemoved = dryRun ? false : removeDraft(isPatchPhase(phase) ? undefined : bodyFile, cwd);
       const found = { pr: existing.number, url: existing.html_url, base, head, title: existing.title, draft: existing.draft === true, created: false, dryRun, draftRemoved };
       emit(found, () => `同じ向きの PR が開いています（作りません）: ${found.url}`);
       return;
     }
     const merged = await mergedPull(cwd, base, head);
     if (merged !== undefined) {
-      const draftRemoved = dryRun ? false : removeDraft(bodyFile, cwd);
+      const draftRemoved = dryRun ? false : removeDraft(isPatchPhase(phase) ? undefined : bodyFile, cwd);
       const note = "この PR はマージ済みです。公開とレビュアーの依頼は飛ばし、この URL を --pr に添えて publish の done を報告してください";
       const found = { pr: merged.number, url: merged.html_url, base, head, title: merged.title, draft: false, created: false, merged: true, note, dryRun, draftRemoved };
       emit(found, () => `マージ済みの PR があります（作りません）: ${found.url}\n${note}`);
@@ -163,7 +164,7 @@ register({
     if (!Number.isInteger(created?.number) || typeof created?.html_url !== "string") {
       throw new HikyakuError("PR の作成の応答を読めません", "GitHub の PR の一覧で、作られたかを確かめてください。");
     }
-    const draftRemoved = removeDraft(bodyFile, cwd);
+    const draftRemoved = removeDraft(isPatchPhase(phase) ? undefined : bodyFile, cwd);
     const result = { pr: created.number, url: created.html_url, base, head, title, draft, created: true, dryRun, draftRemoved };
     emit(result, () =>
       [`PR を作りました: ${result.url}`, ...(draft ? [] : ["このリポジトリは Draft に対応していないので、通常の PR で作りました"])].join("\n"),

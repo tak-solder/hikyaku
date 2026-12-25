@@ -71,4 +71,6 @@ conductor で始めたサイクルは、更新したあと、残りのビルド�
 
 サイクルに属す patch は、いつもサイクルの `base_branch` から切るようになりました。
 
+patch のステップは作り直しました。進行中の patch は、更新する前に PR を公開するところまで終えてください。更新したあとに続けると、対応方針の合意からやり直しになります。patch のコードレビューは通し実行と同じサブエージェントが行うので、`[review]` の実行先と回数の設定は、フェーズごとの builder にだけ効きます。
+
 CLI を自分のスクリプトから呼んでいる場合は、次のものが無くなったことに注意してください。`ledger conductor-answer`・`ledger answers`、`ledger pr-section` の `--all`、`pr ready` の `--for-merge`、`next` の JSON の `waiting` と `waitingUnavailable`、グローバルオプションの `--cwd` です。`--cwd` の代わりに、対象のディレクトリに移ってから実行してください。

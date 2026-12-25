@@ -10,6 +10,7 @@
  * 昇格の機会を失う。
  */
 
+import { outsideAgreement } from "./patch-agreement.mts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import type { ResolvedConfig } from "./config.mts";
@@ -577,11 +578,11 @@ export function promotionConsent(config: ResolvedConfig, cycleDirectory: string,
   return { changes: consentChanges({ candidates, changes, cycleAdrs: cycleAdrNames(cycleDirectory, names) }) };
 }
 
-/** サイクルに属さない patch が書いた、同意の要る変更（decisions・constraints の差分。patch を始める前と比べる） */
-export function patchConsent(config: ResolvedConfig, unitDirectory: string): PromotionConsent {
+/** サイクルに属さない patch が書いた、同意の要る変更（decisions・constraints の差分。patch を始める前と比べ、P1 で同意を得た文面に収まるものは除く） */
+export function patchConsent(config: ResolvedConfig, unitDirectory: string, agreed: string): PromotionConsent {
   const changes = docChanges(config, unitDirectory, false, "patch");
   if (typeof changes === "string") return { changes: [], problem: changes };
-  return { changes: consentChanges({ candidates: [], changes, cycleAdrs: new Set() }) };
+  return { changes: consentChanges({ candidates: [], changes: outsideAgreement(changes, agreed), cycleAdrs: new Set() }) };
 }
 
 /** 宛先ごとに候補を並べる（宛先の並びは、最初に現れた順） */

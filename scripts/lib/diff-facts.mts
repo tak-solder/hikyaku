@@ -16,7 +16,11 @@
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { isPatchPhase } from "./branch.mts";
 import type { ResolvedConfig } from "./config.mts";
+import { HikyakuError } from "./errors.mts";
+import { patchUnitDirectory } from "./patch.mts";
+import { buildDirName, normalizeBuildId } from "./tasklist.mts";
 import { classifyPath, findMarker, type DiffPatterns, type FileKind } from "./diff-stats.mts";
 import {
   commitIntroducing,
@@ -526,6 +530,15 @@ function withoutCheckMarks(text: string): string {
   return text.replace(/^(\s*[-*+]\s+)\[[ xX]\]/gm, "$1[ ]");
 }
 
+/** 差分の事実を調べる作業単位と、その記録のディレクトリ（通し実行はサイクルの直下、patch は patches/ の下） */
+export function factsUnit(scope: { config: ResolvedConfig; context: { directory: string } | undefined }, phase: string): { unit: string; directory: string } {
+  if (isPatchPhase(phase)) return { unit: phase, directory: join(scope.context?.directory ?? scope.config.hikyakuRoot, patchUnitDirectory(phase) as string) };
+  if (scope.context === undefined) throw new HikyakuError("対象のサイクルを決められません");
+  // build-001 と build-01 は同じビルド。ディレクトリ名はほかのコマンドと同じく正規化して引く
+  const unit = phase === "through" ? phase : buildDirName(normalizeBuildId(phase));
+  return { unit, directory: phase === "through" ? scope.context.directory : join(scope.context.directory, unit) };
+}
+
 /**
  * 承認の記録を含んだコミットの時点から、作業ツリーの内容がチェックボックスの印しか変わっていないか。
  * 読めなければ false（書き換えとして並べる側に倒す）
@@ -563,7 +576,8 @@ export async function collectDiffFacts(input: DiffFactsInput): Promise<DiffFacts
   }
 
   const buildRelative = relative(repoRoot, input.buildDirectory);
-  const excluded = input.phase === "through" ? [relative(repoRoot, input.cycleDirectory)] : BUILD_ARTIFACTS.map((name) => `${buildRelative}/${name}`);
+  // 通し実行と patch は、記録のディレクトリをまるごと除く（通し実行ではサイクルの直下）
+  const excluded = input.phase === "through" || isPatchPhase(input.phase) ? [buildRelative] : BUILD_ARTIFACTS.map((name) => `${buildRelative}/${name}`);
   const patterns = config.diff;
 
   const [entries, listedUntracked] = await Promise.all([nameStatus(repoRoot, mergeBase, excluded), untrackedFiles(repoRoot, excluded)]);

@@ -1,7 +1,7 @@
 export const meta = {
   name: 'build',
-  description: 'Hikyaku の通し実行のビルド: 実装 → 検証 → レビュー → 直し を、サブエージェントの受け渡しで進める',
-  whenToUse: '通し実行の build の段階で、hikyaku through input の出力を args に渡して起動する。ユーザーが引数なしで呼んだら起動せず、/hikyaku:planner から始めるよう伝える',
+  description: 'Hikyaku の通し実行と patch のビルド: 実装 → 検証 → レビュー → 直し を、サブエージェントの受け渡しで進める',
+  whenToUse: '通し実行と patch の build の段階で、hikyaku build input の出力を args に渡して起動する。ユーザーが引数なしで呼んだら起動せず、/hikyaku:planner から始めるよう伝える',
   phases: [
     { title: '実装', detail: 'ビルドごとに build-worker 1体。触るファイルが重ならないものは並行' },
     { title: '検証', detail: 'コミット・全体のテスト・セキュリティ専任が要るかの判定' },
@@ -11,7 +11,7 @@ export const meta = {
   ],
 }
 
-// 入力は hikyaku through input が作る（scripts/lib/through-build.mts の BuildInput と組）。
+// 入力は hikyaku build input が作る（scripts/lib/through-build.mts の BuildInput と組）。
 //
 // ユーザーに尋ねられないので、判断が要ることは stops に理由をつけて返す。答えは args.answers に入れ、resumeFromRunId で再開する。
 // 再開は agent() の呼び出し順の先頭から照合されるので、終わったエージェントをやり直さないために次を守る。
@@ -21,7 +21,7 @@ export const meta = {
 const started = readInput(args)
 if (started.reason !== undefined) {
   log(`何も起動していません: ${started.reason}`)
-  return { started: false, reason: started.reason, next: 'エージェントは起動していない。hikyaku through input の出力の args を、そのまま JSON の値で渡して起動し直す。ユーザーが直接呼んだなら、/hikyaku:planner から始めるよう伝える' }
+  return { started: false, reason: started.reason, next: 'エージェントは起動していない。hikyaku build input の出力の args を、そのまま JSON の値で渡して起動し直す。ユーザーが直接呼んだなら、/hikyaku:planner から始めるよう伝える' }
 }
 const input = started.input
 const answers = input.answers ?? {}
@@ -90,14 +90,14 @@ const detail = (finding) => `[重要度 ${finding.severity}・確信度 ${findin
 const brief = (build) => [
   `目的: ${build.goal}`,
   `受け入れ基準: ${input.docs.stories}（担当: ${build.criteria.join(', ')}）`,
-  `設計: ${input.docs.design.join('、')}`,
+  ...(input.docs.design.length === 0 ? [] : [`設計: ${input.docs.design.join('、')}`]),
   ...(input.docs.rules.length === 0 ? [] : [`規約と制約: ${input.docs.rules.join('、')}`]),
-  `範囲: ${build.scope.length === 0 ? '設計が触れるファイル' : build.scope.join(', ')}`,
+  `範囲: ${build.scope.length === 0 ? '受け入れ基準と設計が触れるファイル' : build.scope.join(', ')}`,
   `確かめ方: ${input.tests}`,
 ].join('\n')
 
 /** 書く側にだけ渡す。基準ごとの確認は、返り値に入れずに記録させ、PR の表は pr body が作る（メインの文脈を通さないため） */
-const task = (id) => `${brief(builds.get(id))}\n基準ごとの確認の記録: ${input.cli} through criteria ${input.cycle} --build ${id} --record （標準入力に、担当の基準ごとに1行「US-1.1: \`tests/…\` の「テスト名」」。確かめていなければ「US-1.1: 未確認: 理由」。直しでテストを変えたら、その基準を書き直す）`
+const task = (id) => `${brief(builds.get(id))}\n基準ごとの確認の記録: ${input.commands.criteria} --build ${id} --record （標準入力に、担当の基準ごとに1行「<基準の番号>: \`tests/…\` の「テスト名」」。確かめていなければ「<基準の番号>: 未確認: 理由」。直しでテストを変えたら、その基準を書き直す）`
 
 function merge(id, received) {
   const at = (field) => `${id} の ${field}`
@@ -156,8 +156,8 @@ async function check(ids, since, name) {
     [
       `1. git add -A -- ${files.map(quote).join(' ')} && git commit -qm ${quote(`${name}（${ids.join(', ')}）`)}（コミットするものが無ければそのままでよい）`,
       `2. ${input.tests}`,
-      `3. ${input.cli} through criteria ${input.cycle} --build ${ids.join(',')} --check`,
-      `4. ${input.cli} diff facts through ${input.cycle} --since ${since} --format security`,
+      `3. ${input.commands.criteria} --build ${ids.join(',')} --check`,
+      `4. ${input.commands.facts} --since ${since} --format security`,
       '5. git rev-parse HEAD',
     ].join('\n'),
     { label: `検証 ${ids.join(', ')}`, phase: '検証', agentType: AGENT('build-checker'), effort: 'low', schema: CHECK },
@@ -226,7 +226,7 @@ async function wave(ids, since) {
   await implement(ids)
   if (stops.length > 0) return since
 
-  const built = await verified(ids, since, '通し実行のビルド', '検証')
+  const built = await verified(ids, since, `${input.unit} のビルド`, '検証')
   if (built === null) return since
   const { commit } = built
 
@@ -234,7 +234,7 @@ async function wave(ids, since) {
   const secure = input.security === true || built.securityRequired
   const view = (id) => [
     `差分: git diff ${since}（未追跡のファイルを含む。対象は ${ids.length === 1 ? 'すべて' : `ビルド ${id} の変更: ${reports.get(id).files.join(', ')}`}）`,
-    `差分の事実: ${input.cli} diff facts through ${input.cycle} --since ${since}`,
+    `差分の事実: ${input.commands.facts} --since ${since}`,
   ]
   const jobs = [
     ...ids.map((id) => ({ id, kind: 'change' })),
@@ -242,11 +242,11 @@ async function wave(ids, since) {
   ]
   const reviews = await each(jobs, ({ id, kind }) => kind === 'security'
     ? review(
-      [`差分: git diff ${since}（未追跡のファイルを含む）`, `当たった区分と場所: ${built.securityEvidence || '設計から、危険があると分かっている'}`, `設計: ${input.docs.design.join('、')}`].join('\n'),
+      [`差分: git diff ${since}（未追跡のファイルを含む）`, `当たった区分と場所: ${built.securityEvidence || '設計から、危険があると分かっている'}`, ...(input.docs.design.length === 0 ? [] : [`設計: ${input.docs.design.join('、')}`])].join('\n'),
       { label: `セキュリティ ${ids.join(', ')}`, agentType: AGENT('security-reviewer') },
     )
     : review(
-      [brief(builds.get(id)), '', ...view(id), `作った側の申告: 違えた点 ${JSON.stringify(reports.get(id).deviations)}。基準ごとの確認は ${input.cli} through criteria ${input.cycle} --build ${id}`, `セキュリティ: ${secure ? '専任が見る' : '含める'}`].join('\n'),
+      [brief(builds.get(id)), '', ...view(id), `作った側の申告: 違えた点 ${JSON.stringify(reports.get(id).deviations)}。基準ごとの確認は ${input.commands.criteria} --build ${id}`, `セキュリティ: ${secure ? '専任が見る' : '含める'}`].join('\n'),
       { label: `レビュー ${id}`, agentType: AGENT('change-reviewer') },
     ))
 
@@ -340,7 +340,7 @@ function nextStep() {
 
 /**
  * メインに返す報告。返り値は起動した側の文脈に最後まで残り、約 12KB を超えると通知で切られて読み直しになるので、収まるまで1件ずつを縮める。
- * 件数は減らさない（直さなかったことを、黙って落とさないため）。変えたファイルは diff facts、基準ごとの確認は through criteria で見られる
+ * 件数は減らさない（直さなかったことを、黙って落とさないため）。変えたファイルは diff facts、基準ごとの確認は build criteria で見られる
  */
 function summaries() {
   const bytes = (value) => [...JSON.stringify(value)].reduce((sum, letter) => sum + (letter.codePointAt(0) > 0x7f ? 3 : 1), 0)
@@ -373,7 +373,8 @@ function readInput(raw) {
   }
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return { reason: 'args がオブジェクトではありません' }
   const filled = (item) => typeof item === 'string' && item.trim() !== ''
-  const missing = ['cycle', 'cli', 'tests'].filter((key) => !filled(value[key]))
+  const missing = ['unit', 'tests'].filter((key) => !filled(value[key]))
+  if (!filled(value.commands?.criteria) || !filled(value.commands?.facts)) missing.push('commands')
   if (!(typeof value.base === 'string' && /^[0-9a-f]{7,64}$/.test(value.base))) missing.push('base（コミット ID）')
   if (!filled(value.docs?.stories) || !Array.isArray(value.docs?.design) || !Array.isArray(value.docs?.rules)) missing.push('docs')
   const planned = Array.isArray(value.builds) ? value.builds : []

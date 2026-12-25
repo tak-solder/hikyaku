@@ -292,7 +292,7 @@ function buildEvent(opened: Opened, evaluation: Evaluation, evaluated: Evaluated
   }
   // 現在地のほか、完了したステップを done で報告し直せる（成果物を作り直したとき）。
   // そこから後ろはやり直しになる。現在地より後ろへは進めない
-  const redo = (evaluated.status === "complete" || evaluated.status === "skipped") && result === "done";
+  const redo = (evaluated.status === "complete" || evaluated.status === "skipped") && (result === "done" || (result === "skipped" && definition.abandons === true));
   // 割り込みのゲート（delegation）が現在地のあいだは、報告し直しも受け付けない（同意の前に作業を記録しない）
   const interrupted = evaluation.current?.definition.interrupt !== undefined && evaluation.current !== evaluated;
   if (interrupted) {
@@ -355,6 +355,7 @@ function buildEvent(opened: Opened, evaluation: Evaluation, evaluated: Evaluated
     // 承認したあとに同意が要る変更が出たとき、確認として受けた承認では足りないと分かるように残す（reopens）
     const consent = consentOf(definition, opened.ctx);
     event.approval = consent !== false && consent.timing === "now" ? "consent" : "confirm";
+    Object.assign(event, definition.records?.(opened.ctx) ?? {});
   }
   recordG1Consent(opened, evaluation, evaluated, event, notes);
 

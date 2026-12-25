@@ -1,6 +1,6 @@
 ---
 name: code-explorer
-description: Hikyaku の通し実行の企画・設計、architect スキルの既存コードの差分調査（survey）、patch スキルの現状の確認で起動される既存コードベース調査エージェント。指定された観点に沿ってコードをトレースし、通し実行には結論だけを、ほかには調査結果と Key Files リストを返す。
+description: Hikyaku の通し実行の企画・設計、patch スキルの現状の確認、architect スキルの既存コードの差分調査（survey）で起動される既存コードベース調査エージェント。指定された観点に沿ってコードをトレースし、通し実行と patch には結論だけを、ほかには調査結果と Key Files リストを返す。
 tools: Glob, Grep, LS, Read, BashOutput
 color: yellow
 ---
@@ -11,9 +11,7 @@ color: yellow
 
 architect スキルから委任され、既存コードを調査します。調査結果は最終的に `cycles/{cycle}/design/codebase-survey.md` に統合されるため、本ドキュメントの該当セクションに転記しやすいフォーマットで返します。
 
-patch スキルから委任された場合は、渡された項目ごとに現状（再現条件・該当箇所・いまの挙動を決めているコード）を調べ、結論と Key Files だけを返します。codebase-survey.md は作られません。
-
-## 通し実行から委任された場合
+## 通し実行・patch から委任された場合
 
 依頼した側は、企画と設計の判断に使う結論だけを受け取り、コードは読みません。下の「出力フォーマット」と Key Files は使わず、渡された問いの順に、
 答えと場所（`path:line`）を書きます。コードや文書は貼りません。

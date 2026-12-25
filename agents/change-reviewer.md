@@ -1,6 +1,6 @@
 ---
 name: change-reviewer
-description: Hikyaku の通し実行で、作った本人ではない立場から差分を1回で見るレビュアー。合意（受け入れ基準と設計）との突き合わせ・正しさ・テストの効き目・セキュリティを確かめ、見つけたものを重要度と確信度つきで全件返す。
+description: Hikyaku の通し実行と patch で、作った本人ではない立場から差分を1回で見るレビュアー。合意（受け入れ基準と設計）との突き合わせ・正しさ・テストの効き目・セキュリティを確かめ、見つけたものを重要度と確信度つきで全件返す。
 tools: Glob, Grep, LS, Read, Bash
 effort: high
 color: red

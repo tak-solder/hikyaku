@@ -256,6 +256,16 @@ test("手順書: 通し実行でメインが読む量が上限に収まり、既
   assert.equal(skill.match(/\$0/g)?.length, 1);
 });
 
+test("手順書: patch でメインが読む量が、段階ごとの上限と通し実行の合計に収まる", () => {
+  const root = new URL("../skills/", import.meta.url);
+  const size = (path: string) => Buffer.byteLength(readFileSync(new URL(path, root), "utf8"));
+  const total = ["patch/SKILL.md", "patch/references/agree.md", "planner/references/through/build.md", "patch/references/close.md"].reduce((sum, path) => sum + size(path), 0);
+  assert.ok(total <= 24_000, `${total} バイト`);
+  const skill = readFileSync(new URL("patch/SKILL.md", root), "utf8");
+  assert.equal(/^## (.+)$/m.exec(skill)?.[1], "ユーザーの同意で止まる点");
+  assert.doesNotMatch(skill, /\$ARGUMENTS/);
+});
+
 test("through: 並行サイクルの設計と触れるパスが重なれば fit で尋ねる", (t) => {
   const directory = planned(t);
   succeeds(directory, "cycle", "new", "other", "--profile", "standard");

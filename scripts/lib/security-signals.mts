@@ -1,5 +1,5 @@
 /**
- * 通し実行で、セキュリティ専任のレビューが要るかの判定。
+ * 通し実行と patch で、セキュリティ専任のレビューが要るかの判定。
  *
  * 設計の宣言（外との境界）と、差分のパス・増減した行の語から、当たった区分を並べる。データの流れは追わないので、
  * 広めに拾う粗い判定になる。LLM は足す向きにだけ判断し、当たったものを省かない。差分を読めなければ要る側に倒す。
@@ -13,6 +13,7 @@ import type { ResolvedConfig, SecurityReviewMode } from "./config.mts";
 import { parseUnifiedDiff, untrackedHunks, type DiffFacts, type FactFile, type FileHunks } from "./diff-facts.mts";
 import { boundaryChanges, CONTRACTS } from "./gate-brief.mts";
 import { unifiedDiff } from "./git.mts";
+import { effectiveBoundaries, overlaps, repositoryFiles } from "./risk.mts";
 
 interface Category {
   title: string;
@@ -107,8 +108,18 @@ function designSignals(config: ResolvedConfig, designDirectory: string): Securit
   return evidence.length === 0 ? [] : [{ title: "設計が外との境界に触れる", evidence }];
 }
 
-export async function judgeSecurity(config: ResolvedConfig, cycleDirectory: string, facts: DiffFacts): Promise<SecurityJudgement> {
-  const signals = designSignals(config, join(cycleDirectory, "design"));
+/** 設計の文書が無い patch では、変えたファイルが外との境界に当たるかを見る */
+function boundarySignals(config: ResolvedConfig, paths: string[]): SecuritySignal[] {
+  const boundaries = effectiveBoundaries(config);
+  const files = repositoryFiles(config);
+  const evidence = boundaries.external.filter((boundary) => paths.some((path) => overlaps(boundary, path, files))).map((boundary) => `[boundaries] external: ${boundary}`);
+  if (boundaries.unverified) evidence.unshift("基準の [boundaries] を確かめられない");
+  return evidence.length === 0 ? [] : [{ title: "外との境界に触れる", evidence }];
+}
+
+/** cycleDirectory は、設計の文書があるサイクル（通し実行）。patch では undefined */
+export async function judgeSecurity(config: ResolvedConfig, cycleDirectory: string | undefined, facts: DiffFacts): Promise<SecurityJudgement> {
+  const signals = cycleDirectory === undefined ? boundarySignals(config, facts.files.flatMap((file) => [file.path, ...(file.from === undefined ? [] : [file.from])])) : designSignals(config, join(cycleDirectory, "design"));
   const targets = facts.files.filter((file) => file.kind === "implementation" && !PROSE.test(file.path));
   const tracked = targets.filter((file) => file.untracked !== true).flatMap((file) => (file.from === undefined ? [file.path] : [file.from, file.path]));
   const diff = facts.complete && facts.base.mergeBase !== undefined ? await unifiedDiff(config.repoRoot, facts.base.mergeBase, tracked) : undefined;
@@ -119,7 +130,7 @@ export async function judgeSecurity(config: ResolvedConfig, cycleDirectory: stri
   return { required: mode === "on" || (mode === "recommended" && signals.length > 0), signals, mode, triggers: config.security.triggers };
 }
 
-/** diff facts through の末尾に足す節 */
+/** diff facts（through と patch）の末尾に足す節 */
 export function renderSecurity(judgement: SecurityJudgement): string {
   const out = ["## セキュリティ専任のレビュー", ""];
   if (judgement.required) out.push(`起動する（省かない）${judgement.mode === "on" ? "。security_review = on" : ""}`);

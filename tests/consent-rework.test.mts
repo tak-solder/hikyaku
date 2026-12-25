@@ -82,7 +82,7 @@ test("reworkStepOf: 同意ゲートより後ろ（pr）で記録した事項は�
   const ctx = builderContext(t);
   assert.equal(reworkStepOf(BUILDER_STEPS, "pr", ctx), "handoff");
   assert.equal(reworkStepOf(BUILDER_STEPS, "publish", ctx), "handoff");
-  assert.equal(reworkStepOf(PATCH_STEPS, "publish", ctx), "persist", "サイクルに属す patch では write が外れる");
+  assert.equal(reworkStepOf(PATCH_STEPS, "publish", ctx), "docs");
   // 同意ゲートの無いスキルは、PR を作るステップより前の run
   const planner: SkillSteps = {
     skill: "planner",

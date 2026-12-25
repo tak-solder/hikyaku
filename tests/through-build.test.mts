@@ -42,7 +42,7 @@ async function workflow(args: unknown, reply: Reply): Promise<{ result: Result; 
 
 const build = (id: string, extra: object = {}) => ({ id, goal: `g${id}`, criteria: ["US-1.1"], dependsOn: [], scope: [`src/${id}/**`], ...extra });
 const input = (extra: Partial<BuildInput> = {}): BuildInput => ({
-  cycle: "001-test", cli: "HK", base: "c0c0c0c", tests: "npm test", docs: { stories: "s.md", design: ["d.md"], rules: [] }, builds: [build("B1")], waves: [["B1"]], ...extra,
+  unit: "001-test", commands: { criteria: "HK build criteria through 001-test", facts: "HK diff facts through 001-test" }, base: "c0c0c0c", tests: "npm test", docs: { stories: "s.md", design: ["d.md"], rules: [] }, builds: [build("B1")], waves: [["B1"]], ...extra,
 });
 const labels = (calls: Call[]) => calls.map((call) => call.label);
 
@@ -51,7 +51,7 @@ test("build workflow: 指摘が無ければ 実装 → 検証 → レビュー �
   assert.deepEqual(labels(calls), ["実装 B1", "検証 B1", "レビュー B1"]);
   assert.deepEqual([result.finished, result.agents, result.builds[0]?.status], [true, 3, "終えた"]);
   assert.deepEqual(calls.map((call) => call.agentType), ["hikyaku:build-worker", "hikyaku:build-checker", "hikyaku:change-reviewer"]);
-  assert.match(calls[1]?.prompt ?? "", /npm test[\s\S]*through criteria 001-test --build B1 --check[\s\S]*diff facts through 001-test --since c0c0c0c --format security/);
+  assert.match(calls[1]?.prompt ?? "", /npm test[\s\S]*build criteria through 001-test --build B1 --check[\s\S]*diff facts through 001-test --since c0c0c0c --format security/);
   assert.match(calls[2]?.prompt ?? "", /git diff c0c0c0c[\s\S]*セキュリティ: 含める/);
 });
 
@@ -137,14 +137,14 @@ test("build workflow: 読むだけのエージェントは1回だけやり直し
 test("build workflow: args が無い・壊れているときは、何も起動せずに理由と next を返す", async () => {
   const { waves: _, ...withoutWaves } = input();
   const broken: [unknown, RegExp][] = [
-    [undefined, /args がありません/], ["{", /JSON/], [[], /オブジェクト/], [{}, /cycle.*builds/], [withoutWaves, /waves/],
+    [undefined, /args がありません/], ["{", /JSON/], [[], /オブジェクト/], [{}, /unit.*commands.*builds/], [withoutWaves, /waves/],
     [input({ base: "main; rm -rf x" }), /base/], [input({ waves: [["B9"]] }), /waves/], [input({ builds: [] }), /builds/],
   ];
   for (const [args, reason] of broken) {
     const { result, calls } = await workflow(args, standard);
     assert.deepEqual([result.started, calls.length], [false, 0]);
     assert.match(result.reason ?? "", reason);
-    assert.match(result.next, /through input/);
+    assert.match(result.next, /build input/);
   }
   assert.equal((await workflow(JSON.stringify(input()), standard)).result.finished, true, "文字列で渡された JSON は読む");
 });
@@ -207,45 +207,45 @@ test("parseBuilds: 決まった形の行を読み、崩れた行はエラーに�
   assert.deepEqual(parseBuilds("## ビルド\n\n1つ\n"), []);
 });
 
-test("through input: 設計から Workflow の入力を作り、割り当ての漏れを拒む", (t) => {
+test("build input: 設計から Workflow の入力を作り、割り当ての漏れを拒む", (t) => {
   const directory = workspace(t, true);
   const cycle = "docs/hikyaku/cycles/001-test";
   write(directory, `${cycle}/planning/user-stories.md`, "- [ ] US-1.1: a（出所: チケット）\n- [ ] US-1.2: b（出所: チケット）\n");
   write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n");
   for (const args of [["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]]) assert.equal(spawnSync("git", args, { cwd: directory, env: testEnvironment() }).status, 0);
-  const make = () => JSON.parse(succeeds(directory, "through", "input", "001", "--tests", "npm test", "--json")) as { args: BuildInput; confirm: boolean };
+  const make = () => JSON.parse(succeeds(directory, "build", "input", "through", "001", "--tests", "npm test", "--json")) as { args: BuildInput; confirm: boolean };
   const one = make();
   assert.deepEqual(one.args.waves, [["B1"]]);
   assert.deepEqual(one.args.builds[0]?.criteria, ["US-1.1", "US-1.2"]);
   assert.match(one.args.base, /^[0-9a-f]{40}$/);
   assert.equal(one.confirm, false);
-  assert.match(cli(directory, "through", "input", "001").stderr, /--tests/);
+  assert.match(cli(directory, "build", "input", "through", "001").stderr, /--tests/);
   write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n\n## ビルド\n\n- B1: a（基準: US-1.1 / 依存: なし / 触る: src/a.ts）\n");
-  assert.match(cli(directory, "through", "input", "001", "--tests", "t").stderr, /割り当てられていない.*US-1\.2/);
+  assert.match(cli(directory, "build", "input", "through", "001", "--tests", "t").stderr, /割り当てられていない.*US-1\.2/);
   const security = JSON.parse(succeeds(directory, "diff", "facts", "through", "001", "--since", "HEAD", "--format", "security")) as { required: boolean };
   assert.equal(security.required, false);
   assert.ok(join(directory, cycle));
 });
 
-test("through criteria: ビルドごとに記録し、漏れと無いファイルを拒み、pr body --draft が表にする", (t) => {
+test("build criteria: ビルドごとに記録し、漏れと無いファイルを拒み、pr body --draft が表にする", (t) => {
   const directory = workspace(t, true);
   const cycle = "docs/hikyaku/cycles/001-test";
   write(directory, `${cycle}/planning/user-stories.md`, "- [ ] US-1.1: a（出所: チケット）\n- [ ] US-1.2: b（出所: チケット）\n");
   write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n\n## ビルド\n\n- B1: a（基準: US-1.1 / 依存: なし / 触る: src/a.ts）\n- B2: b（基準: US-1.2 / 依存: なし / 触る: src/b.ts）\n");
   write(directory, "tests/a.test.ts", "x\n");
-  const record = (text: string, ...args: string[]) => cliInput(directory, text, {}, "through", "criteria", "001", "--record", ...args);
+  const record = (text: string, ...args: string[]) => cliInput(directory, text, {}, "build", "criteria", "through", "001", "--record", ...args);
   assert.match(record("US-9.9: x", "--build", "B1").stderr, /無い基準/);
   assert.match(record("よくわからない行", "--build", "B1").stderr, /行を読めません/);
   assert.match(record("US-1.1: x", "--build", "B9").stderr, /設計に無いビルド/);
   assert.equal(record("US-1.1: x", "--build", "B1", "--dry-run").status, 0);
-  assert.equal(cli(directory, "through", "criteria", "001", "--build", "B1", "--check").status, 2, "--dry-run は書かない");
+  assert.equal(cli(directory, "build", "criteria", "through", "001", "--build", "B1", "--check").status, 2, "--dry-run は書かない");
   assert.equal(record("US-1.1: `tests/none.test.ts` の「x」", "--build", "B1").status, 0);
-  assert.match(cli(directory, "through", "criteria", "001", "--build", "B1", "--check").stdout, /ファイルがありません: tests\/none/);
+  assert.match(cli(directory, "build", "criteria", "through", "001", "--build", "B1", "--check").stdout, /ファイルがありません: tests\/none/);
   assert.equal(record("- US-1.1: `tests/a.test.ts` の「a | b」", "--build", "B1").status, 0);
-  assert.equal(cli(directory, "through", "criteria", "001", "--build", "B1", "--check").status, 0);
-  assert.match(cli(directory, "through", "criteria", "001", "--check").stdout, /記録の無い基準があります: US-1\.2/);
+  assert.equal(cli(directory, "build", "criteria", "through", "001", "--build", "B1", "--check").status, 0);
+  assert.match(cli(directory, "build", "criteria", "through", "001", "--check").stdout, /記録の無い基準があります: US-1\.2/);
   assert.equal(record("US-1.2: 未確認: 手元に無い", "--build", "B2").status, 0);
-  assert.match(succeeds(directory, "through", "criteria", "001", "--check"), /確かめていない: US-1\.2/);
+  assert.match(succeeds(directory, "build", "criteria", "through", "001", "--check"), /確かめていない: US-1\.2/);
   assert.equal(record("US-1.2: 未達。through.1-aaaa: 後でよい").status, 0, "メインの行はビルドの記録より優先する");
 
   assert.match(cli(directory, "pr", "body", "through", "001", "--draft", "--no-fetch").stderr, /下書き.*がありません/);

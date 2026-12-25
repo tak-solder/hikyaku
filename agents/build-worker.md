@@ -1,6 +1,6 @@
 ---
 name: build-worker
-description: Hikyaku の通し実行で、ビルド1つ分のコードとテストを書くエージェント。受け入れ基準と設計へのポインタを受け取り、テストを通して、変えたファイル・違えた点・確かめていない点を返す。
+description: Hikyaku の通し実行と patch で、ビルド1つ分のコードとテストを書くエージェント。受け入れ基準と設計へのポインタを受け取り、テストを通して、変えたファイル・違えた点・確かめていない点を返す。
 tools: Glob, Grep, LS, Read, Edit, Write, Bash
 effort: medium
 color: blue

@@ -10,6 +10,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
+import { draftPath } from "./patch-agreement.mts";
 import { parseBranch } from "./branch.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { cycleDir, cycleDirName, loadCycles } from "./cycles.mts";
@@ -198,7 +199,7 @@ export function extraDocumentsProblem(cycle: CycleContext): string | undefined {
 }
 
 /** PR の本文の下書き（リポジトリルートからの相対パス） */
-export const THROUGH_DRAFT = ".tmp/hikyaku-pr-through.md";
+export const THROUGH_DRAFT = draftPath("through");
 
 /**
  * PR の本文の「受け入れ基準ごとの確認」の表の検査。user-stories.md のどの基準にも行があり、`未達` の行には
@@ -207,18 +208,25 @@ export const THROUGH_DRAFT = ".tmp/hikyaku-pr-through.md";
 export function acceptanceProblem(config: ResolvedConfig, cycle: CycleContext): string | undefined {
   const path = join(config.repoRoot, THROUGH_DRAFT);
   if (!existsSync(path)) return `PR の本文の下書き（${THROUGH_DRAFT}）がありません`;
-  const draft = readFileSync(path, "utf8");
-  if (!/^ビルドの実行: (Workflow|Agent ツール)/m.test(draft)) return "下書きに「ビルドの実行: Workflow（…）」か「ビルドの実行: Agent ツール（…）」の行がありません";
-  const rows = draft.split("\n").filter((line) => line.trim().startsWith("|"));
   const criteria = definedCriteria(readFileSync(join(cycle.directory, "planning", "user-stories.md"), "utf8"));
+  return draftTableProblem(readFileSync(path, "utf8"), criteria, readLedger(cycle.directory).items.filter(consentDecided).map((item) => item.open.id));
+}
+
+/**
+ * 下書きの表の検査の本体（patch も使う）。decided は、未達の受け入れとして書ける決定の ID。undefined なら未達のまま出せない
+ * （patch は合意を取り直す）
+ */
+export function draftTableProblem(draft: string, criteria: string[], decided: string[] | undefined): string | undefined {
+  if (!/^ビルドの実行: (Workflow|Agent ツール)/m.test(draft)) return "下書きに「ビルドの実行: Workflow（…）」か「ビルドの実行: Agent ツール（…）」の行がありません";
+  const unit = decided === undefined ? "<phase>" : "through";
+  const rows = draft.split("\n").filter((line) => line.trim().startsWith("|"));
   const rowsOf = (id: string): string[] => rows.filter((row) => (row.split("|")[1] ?? "").split(/[^A-Za-z0-9.-]+/).includes(id));
-  if (rows.length < 3) return "下書きに「受け入れ基準ごとの確認」の表がありません。through criteria --check で記録を確かめ、pr body through --draft で入れてください";
+  if (rows.length < 3) return `下書きに「受け入れ基準ごとの確認」の表がありません。build criteria ${unit} --check で記録を確かめ、pr body ${unit} --draft で入れてください`;
   const missing = criteria.filter((id) => rowsOf(id).length === 0);
   if (missing.length > 0) return `下書きの「受け入れ基準ごとの確認」の表に行の無い基準があります: ${missing.join(", ")}`;
-  const decided = readLedger(cycle.directory).items.filter(consentDecided).map((item) => item.open.id);
-  const unmet = criteria.filter((id) => rowsOf(id).some((row) => row.includes("未達") && !decided.some((item) => row.includes(item))));
-  if (unmet.length > 0) {
-    return `未達の基準に、ユーザーの決定がありません: ${unmet.join(", ")}。ユーザーに尋ねて ledger open / ledger decide で記録し、through criteria --record でその ID を書いてから、pr body through --draft をやり直してください`;
-  }
-  return undefined;
+  const unmet = criteria.filter((id) => rowsOf(id).some((row) => row.includes("未達") && !(decided ?? []).some((item) => row.includes(item))));
+  if (unmet.length === 0) return undefined;
+  return decided === undefined
+    ? `合意した挙動を満たしていません: ${unmet.join(", ")}。直すか、下書きの合意を変えて scope を done で報告し直し、P1 で合意を取り直してください`
+    : `未達の基準に、ユーザーの決定がありません: ${unmet.join(", ")}。ユーザーに尋ねて ledger open / ledger decide で記録し、build criteria through --record でその ID を書いてから、pr body through --draft をやり直してください`;
 }

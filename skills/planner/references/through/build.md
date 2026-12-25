@@ -1,4 +1,6 @@
-# 通し実行: ビルド・レビュー・検証
+# ビルド・レビュー・検証
+
+通し実行と patch で使う。`U` は作業単位（通し実行は `through C`、patch は `patch-YYYYMM-slug`。属すサイクルがあれば後ろに付ける）。
 
 ## build
 
@@ -8,10 +10,10 @@
 ### 起動
 
 ```bash
-HK through input C --tests "<全体のテスト && 型検査 && lint>" [--rules <関わる規約・constraints の節,…>] [--security]
+HK build input U --tests "<全体のテスト && 型検査 && lint>" [--rules <関わる規約・constraints の節,…>] [--security]
 ```
 
-出力の `args` を JSON の値のまま渡して、Workflow ツールを `name: "hikyaku:build"` で1回起動する。通し実行は、この手順で Workflow を使う。
+出力の `args` を JSON の値のまま渡して、Workflow ツールを `name: "hikyaku:build"` で1回起動する。通し実行と patch は、この手順で Workflow を使う。
 
 - 「始める前にユーザーに示す」と出たら、段とエージェントの数を示して、進めるかを尋ねる
 - `--security` は、設計から危険があると分かっているときに足す。付けなくても、差分の判定に当たれば専任のレビューが入る
@@ -24,17 +26,18 @@ HK through input C --tests "<全体のテスト && 型検査 && lint>" [--rules 
 `args` のほかの値を変えると、やり直しになる。
 
 `action` は、`fix`（答えに沿って直す・続ける）か `accept`（このまま受け入れる）。満たせない基準を受け入れるなら `--type risk --loses` で記録し、
-その ID を PR の表に入れる（`echo "US-1.2: 未達。<ID>: 受け入れた理由" | HK through criteria C --record`）。答えが設計を変えるなら、再開せずに design-delta.md を直し、`design` を `done` で報告し直す。
+その ID を PR の表に入れる（`echo "US-1.2: 未達。<ID>: 受け入れた理由" | HK build criteria U --record`）。答えが設計を変えるなら、再開せずに design-delta.md を直し、`design` を `done` で報告し直す。
+patch では、未達のまま出す受け入れは無い。合意を変える答えなら、再開せずに下書きを直し、`scope` を `done` で報告し直して P1 で合意を取り直す。
 
-別のセッションで再開して `nothing to resume` と出たら、`HK through input … --continuing` の `args` で始める（作業ツリーの続きから進む）。
+別のセッションで再開して `nothing to resume` と出たら、`HK build input … --continuing` の `args` で始める（作業ツリーの続きから進む）。
 
 ### Workflow が使えないとき
 
-ツールが無い・起動を拒まれたなら、`through input` の `args` の `waves` の順に、同じことを Agent ツールで行う。段の中のビルドは1つのメッセージで並行に起動する。
+ツールが無い・起動を拒まれたなら、`build input` の `args` の `waves` の順に、同じことを Agent ツールで行う。段の中のビルドは1つのメッセージで並行に起動する。
 
 1. `build-worker` に、目的・受け入れ基準と設計と規約のパス・範囲・確かめるコマンドと、基準ごとの確認を記録するコマンド
-   （`HK through criteria C --build B1 --record`）を渡す
-2. コミットしてテストと `HK through criteria C --build B1 --check` を実行し、`HK diff facts through C --since <段の前のコミット>` を見る
+   （`HK build criteria U --build B1 --record`）を渡す
+2. コミットしてテストと `HK build criteria U --build B1 --check` を実行し、`HK diff facts U --since <段の前のコミット>` を見る
 3. `change-reviewer` に、基準のコミット・文書のパス・作った側の申告を渡す。出力が「起動する」なら `security-reviewer` も同じメッセージで起動し、
    `change-reviewer` には「専任が見る」と伝える
 4. 指摘を全件、同じ `build-worker` に返す（`SendMessage` で再開する）。低は、範囲の中で数行で直せるものだけ直させる
@@ -43,7 +46,7 @@ HK through input C --tests "<全体のテスト && 型検査 && lint>" [--rules 
 
 ### 確かめる
 
-`HK through criteria C --check && HK diff facts through C` で、確かめていない基準と、テストの削除・スキップ・期待値の変更に基準か設計の根拠があるかを見る。検証は最後の直しのあとに通っているので、
+`HK build criteria U --check && HK diff facts U` で、確かめていない基準と、テストの削除・スキップ・期待値の変更に基準か設計の根拠があるかを見る。検証は最後の直しのあとに通っているので、
 テストを流し直さず、コードも読み直さない。
 
 - 根拠の無い変更や、`rejected`（直さなかった指摘と理由）のうち基準と設計に照らして直すべきものは、`build-worker` に渡す。返ってきたらコミットし、

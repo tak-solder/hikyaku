@@ -195,13 +195,13 @@ function continuesFrom(check: BranchCheck, phase: Phase, context: CycleContext):
   return (phase === "plan" || phase === "architect") && check.parsed.phase === "through" && throughAbandoned(context.directory);
 }
 
-function settleBranch(check: BranchCheck, keep: boolean, continues: boolean): BranchStatus {
+export function settleBranch(check: BranchCheck, keep: boolean, continues: boolean): BranchStatus {
   if (check.ok) return "ok";
   if (check.onBaseBranch === true || continues) return "created";
   return keep ? "kept" : "ask";
 }
 
-function branchLine(check: BranchCheck, status: BranchStatus, dryRun: boolean): string {
+export function branchLine(check: BranchCheck, status: BranchStatus, dryRun: boolean): string {
   const stacked = check.stacked === undefined ? "" : `。スタック元 ${check.stacked.name}（PR の base はこのブランチ）`;
   switch (status) {
     case "ok":

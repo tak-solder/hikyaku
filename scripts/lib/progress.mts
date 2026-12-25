@@ -76,6 +76,8 @@ export interface ProgressEvent {
    * （LLM の引数では受け取らない）。提示のあとに書き換えた値は false（deferred-consent.mts の g1ConsentRecord）
    */
   deferredConsent?: boolean;
+  /** patch の P1 の承認で提示した、decisions・constraints の文面（diff の行）。書いた差分がこの範囲なら、P2 で尋ね直さない */
+  agreedText?: string;
   /**
    * 中間レビューの指摘の件数と、そのうち成果物に反映した件数（countsFindings のステップの done）。
    * 採らなかった指摘（主観的として無視したものも）は findings − adopted。集計は review findings が行う

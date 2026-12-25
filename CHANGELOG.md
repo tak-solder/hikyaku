@@ -12,8 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`hikyaku patch start`**: patch の対象・ブランチ・記録・セッション名をまとめて用意する。再開にも使う
 - **通し実行**: 1つのセッションに収まるサイクルは、`/hikyaku:planner` が企画から設計・ビルド・レビュー・CLOSE までを同じセッションで進め、PR を1本だけ作る。フェーズごとの経路で企画を終えたサイクルも `/hikyaku:planner <cycle>` で設計から入れる。止まるのは、ユーザーへの問いと同意が要る回（G1・G4・G10）だけ。サイクルに残すのは `user-stories.md`・`questions.md`・`design-delta.md`・`contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけ（[docs](docs/workflow/through.md)）
-- **Workflow `hikyaku:build`**: 通し実行のビルド（実装 → 検証 → レビュー → 直し → 必要なら2回目のレビュー）を、Claude Code の Dynamic Workflow で進める。複数のビルドも、依存と触るファイルの重なりから段を決めて進める。Workflow を使えない環境では、同じ順序を Agent ツールで進める。入力は `hikyaku through input` が作る
+- **Workflow `hikyaku:build`**: 通し実行のビルド（実装 → 検証 → レビュー → 直し → 必要なら2回目のレビュー）を、Claude Code の Dynamic Workflow で進める。複数のビルドも、依存と触るファイルの重なりから段を決めて進める。Workflow を使えない環境では、同じ順序を Agent ツールで進める。入力は `hikyaku build input` が作る
 - **`diff facts through --since` / `--format security`**: ビルドの段ごとの差分と、セキュリティ専任のレビューが要るかの判定を出す
 - **`start through`・フェーズ `through`**: 通し実行にできるかをスクリプトが判定し、できなければ理由を返す。`step`・`gate brief G1` / `G4`・`diff facts`・`pr body`・`pr create`・`ledger` なども `through` を受け付ける。`[pr] reviewers_skip` にも書ける
 - **`build-worker`・`build-checker`・`change-reviewer`・`security-reviewer` エージェント**: 通し実行で、ビルド1つの実装と、差分のレビュー（合意・正しさ・テストの効き目・セキュリティを1回で）を受け持つ。セキュリティに関わる差分では、専任のレビューを並行に1回起動する。当たるかは `diff facts through` が設計の宣言と差分から判定する。`effort` は定義で指定する（build-worker は medium、build-checker は low、レビュアーは high）
@@ -34,7 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **通し実行の `step` の出力**: その段で使うコマンドの形（「使うコマンド」）と、設計が照らす宣言（`[app]`・`[boundaries]`）を示す
 - **`gate brief G4 through`**: `contracts.md` の全文の代わりに、契約ごとの互換性と移行の段階を並べる。全文はユーザーにファイルで渡す（`--full` で出せる。architect では変わらない）
 - **通し実行の `step` の出力**: 「異議」の案内の全文はセッションの最初のゲートでだけ出し（`step next --full` でもう一度出せる）、報告のコマンドは共通の部分を1回だけ出す
-- **受け入れ基準ごとの確認の表**: `build-worker` が `hikyaku through criteria --record` で記録し、`hikyaku pr body through --draft` が PR の本文に入れる。Workflow の返り値は、直さなかった指摘と違えた点の1行ずつだけになった
+- **受け入れ基準ごとの確認の表**: `build-worker` が `hikyaku build criteria --record` で記録し、`hikyaku pr body through --draft` が PR の本文に入れる。Workflow の返り値は、直さなかった指摘と違えた点の1行ずつだけになった
 - **通し実行の調査**: 企画と設計での既存コードの調査を `code-explorer` に任せ、結論だけを受け取る。チケットと食い違うこと・尋ねるべきことは全件返させる
 - **通し実行の指摘の直し**: 重要度が低の指摘も、数行で直せるものは `build-worker` が直す。メインのセッションはコードを直さない。レビューの指摘を直したあとは、コミットと全体のテストをもう1回通すまでビルドを終えない
 - **planner**: 先に通し実行にできるかを判定する。企画だけを行う手順は変えず、`references/phased.md` に移した
@@ -51,13 +52,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **範囲を削る・先送りする提案**: 「今回やり切る」案を、所要と危険つきで並べる（planner・architect・行き詰まりの報告）
 - **設計案と ADR**: 案ごとに「壊れる量・条件」を書き、`constraints` の想定の量と突き合わせる
 - **`constraints`**: 実装の方式そのものは昇格させない（別の方式に作り替えても守る決まりに限る。方式は `overview`）
-- **patch**: 永続ドキュメントの更新は先に書き、`decisions`・`constraints` を変えたときだけ P2 で承認を求める。`overview` などの修正は PR の本文で示す
+- **patch**: 通し実行に合わせて組み直した。問い・内容の承認・進め方（patch かサイクルか）・`decisions` と `constraints` の文面を P1 の1回の提示にまとめ、示した選択肢から選ばれればそのまま作り始める。実装・検証・レビューは通し実行と同じ Workflow `hikyaku:build` が進め、セキュリティ専任のレビューは差分から判定して尋ねない。P2 は、P1 で同意を得た文面の外に出たときだけ現れる。ステップは scope → P1 → pr → build → docs →（P2・consent）→ publish になった（[docs](docs/workflow/patch.md)）
 - **init**: 登録する設計ドキュメントが無いリポジトリでは、確認を1回にまとめる
 
 ### Removed
 
 - **conductor**: `/hikyaku:conductor` と、監督・子セッション（`claude -p`）でサイクルを進める経路。`hikyaku conductor …` の全コマンド、設定 `[conductor]`、`[pr] reviewers_skip` の `conductor`、conductor ブランチの扱い、非対話の規約も無くなった。サイクルは通し実行か、フェーズごとのスキルで進める
 - **CLI**: `ledger conductor-answer`、`ledger answers`、`ledger object --answers`、`ledger pr-section` と `ledger consent-list` の `--all`、`pr ready --for-merge`、`next` の `waiting`・`waitingUnavailable`（JSON）、グローバルオプション `--cwd`、`config migrate --drop`、`doctor` の settings の ask / deny の照合、未決事項の「誰が」の `supervisor`（以前の記録は読める）
+- **patch の `review run`**: `review resolve` と `review run` の `code`・`security` は、ビルド（`build-NN`）だけを受け付ける
 - **patch の統合ブランチ**: サイクルに属す patch も、サイクルの `base_branch` から切る
 
 ### Fixed
@@ -70,6 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Migration
 
+- **進行中の patch は、更新する前に公開まで終えてください。** ステップが変わったので、途中から続けると対応方針の合意からやり直しになります
 - **小さなサイクルは、既定で通し実行になります。** これまでどおりフェーズごとに進めたいときは、`/hikyaku:planner` を始めるときにそう伝えてください。確認のゲート（標準のプロファイルの G3・G4・G8 など）では止まらなくなり、確かめることは PR に並びます。すべての確認で止まりたいサイクルは `thorough` を選んでください
 - **conductor で進めている途中のサイクルは、更新する前に conductor ブランチの PR をベースブランチへマージしてください。** 更新したあとは、残りのビルドを `/hikyaku:builder`、最後を `/hikyaku:close-cycle` で進めます。手順は [v3 → v4 移行ガイド](docs/migration/v3-to-v4.md) にあります
 - **`[conductor]` の設定は効きません。** 残っていても止まらず、`hikyaku config validate` と `doctor` が警告します。`hikyaku config migrate` で消せます
