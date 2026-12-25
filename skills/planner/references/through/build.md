@@ -38,7 +38,7 @@ patch では、未達のまま出す受け入れは無い。合意を変える�
 1. `build-worker` に、目的・受け入れ基準と設計と規約のパス・範囲・確かめるコマンドと、基準ごとの確認を記録するコマンド
    （`HK build criteria U --build B1 --record`）を渡す
 2. コミットしてテストと `HK build criteria U --build B1 --check` を実行し、`HK diff facts U --since <段の前のコミット>` を見る
-3. `change-reviewer` に、基準のコミット・文書のパス・作った側の申告を渡す。出力が「起動する」なら `security-reviewer` も同じメッセージで起動し、
+3. `change-reviewer` に、基準のコミット・文書のパス・担当の基準・後の段か別の担当に回した基準（未達に数えない）・作った側の申告を渡す。出力が「起動する」なら `security-reviewer` も同じメッセージで起動し、
    `change-reviewer` には「専任が見る」と伝える
 4. 指摘を全件、同じ `build-worker` に返す（`SendMessage` で再開する）。低は、範囲の中で数行で直せるものだけ直させる
 5. 直しをコミットし、2 をもう1回行う

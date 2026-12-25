@@ -95,6 +95,23 @@ test("build workflow: 実装が判断を求めたら段の終わりで止まり�
   assert.equal(resumed.result.finished, true);
 });
 
+test("build workflow: 後の段と並行の担当の基準をレビューに渡し、未達と返っても数えない。前の段の基準は数える", async () => {
+  const staged = input({
+    builds: [build("B1"), build("B2", { criteria: ["US-2.1", "US-1.1"], dependsOn: ["B1"] }), build("B3", { criteria: ["US-3.1"], dependsOn: ["B2"] })],
+    waves: [["B1"], ["B2"], ["B3"]],
+  });
+  const { result, calls, logs } = await workflow(staged, (call) =>
+    call.label === "レビュー B1" ? { findings: [], unmet: ["US-3.1 README に手順が無い"] }
+      : call.label === "レビュー B3" ? { findings: [], unmet: ["US-2.1 壊れた"] } : standard(call));
+  const prompt = (label: string) => calls.find((call) => call.label === label)?.prompt ?? "";
+  assert.match(prompt("レビュー B1"), /担当の外の基準[^\n]*\n- US-2\.1 — 後の段で作る（B2: gB2）\n- US-3\.1 — 後の段で作る/, "自分の担当でもある US-1.1 は外さない");
+  assert.doesNotMatch(prompt("レビュー B3"), /担当の外/);
+  assert.deepEqual(labels(calls).filter((label) => label.startsWith("直し")), ["直し B3"], "後の段の未達では直しも停止もしない");
+  assert.ok(logs.some((line) => /B1 の未達に数えません: US-3\.1/.test(line)));
+  assert.equal(result.finished, true);
+  assert.match(prompt("2回目 B3"), /2回目/);
+});
+
 test("build workflow: 検証が落ちたら1回直し、まだ落ちれば止まる", async () => {
   const failing = await workflow(input(), (call) => (call.label.startsWith("検証") ? passed({ passed: false, failure: "x 失敗" }) : standard(call)));
   assert.deepEqual(labels(failing.calls), ["実装 B1", "検証 B1", "直し B1", "検証 B1"]);

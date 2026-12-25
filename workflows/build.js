@@ -96,6 +96,22 @@ const brief = (build) => [
   `確かめ方: ${input.tests}`,
 ].join('\n')
 
+/**
+ * ほかのビルドの担当の基準。レビューに渡して、まだ作っていないことを未達と数えさせない。自分の担当にもある基準は入れない
+ */
+const elsewhere = (id) => {
+  const own = builds.get(id).criteria
+  const turn = (target) => input.waves.findIndex((ids) => ids.includes(target))
+  return input.builds.filter((build) => build.id !== id).map((build) => ({
+    id: build.id, goal: build.goal, criteria: build.criteria.filter((criterion) => !own.includes(criterion)),
+    when: turn(build.id) > turn(id) ? '後の段で作る' : turn(build.id) === turn(id) ? '並行して別の担当が作っている' : '前の段で作った',
+  })).filter((build) => build.criteria.length > 0)
+}
+const assigned = (id) => {
+  const others = elsewhere(id).filter((build) => build.when !== '前の段で作った')
+  return others.length === 0 ? [] : [`担当の外の基準（この差分に無くてよい。未達・不足として挙げない）:\n${lines(others.map((build) => `${build.criteria.join(', ')} — ${build.when}（${build.id}: ${build.goal}）`))}`]
+}
+
 /** 書く側にだけ渡す。基準ごとの確認は、返り値に入れずに記録させ、PR の表は pr body が作る（メインの文脈を通さないため） */
 const task = (id) => `${brief(builds.get(id))}\n基準ごとの確認の記録: ${input.commands.criteria} --build ${id} --record （標準入力に、担当の基準ごとに1行「<基準の番号>: \`tests/…\` の「テスト名」」。確かめていなければ「<基準の番号>: 未確認: 理由」。直しでテストを変えたら、その基準を書き直す）`
 
@@ -246,7 +262,7 @@ async function wave(ids, since) {
       { label: `セキュリティ ${ids.join(', ')}`, agentType: AGENT('security-reviewer') },
     )
     : review(
-      [brief(builds.get(id)), '', ...view(id), `作った側の申告: 違えた点 ${JSON.stringify(reports.get(id).deviations)}。基準ごとの確認は ${input.commands.criteria} --build ${id}`, `セキュリティ: ${secure ? '専任が見る' : '含める'}`].join('\n'),
+      [brief(builds.get(id)), ...assigned(id), '', ...view(id), `作った側の申告: 違えた点 ${JSON.stringify(reports.get(id).deviations)}。基準ごとの確認は ${input.commands.criteria} --build ${id}`, `セキュリティ: ${secure ? '専任が見る' : '含める'}`].join('\n'),
       { label: `レビュー ${id}`, agentType: AGENT('change-reviewer') },
     ))
 
@@ -259,7 +275,12 @@ async function wave(ids, since) {
       const owner = kind === 'change' ? id : (ids.find((candidate) => reports.get(candidate).files.some((file) => finding.where.startsWith(file))) ?? id)
       found.get(owner).push(number(finding))
     }
-    for (const unmet of review.unmet) found.get(id).push(number({ severity: '高', confidence: '高', where: '受け入れ基準', what: unmet, evidence: 'レビュー', fix: '基準を満たす' }))
+    const others = elsewhere(id).filter((build) => build.when !== '前の段で作った').flatMap((build) => build.criteria)
+    for (const unmet of review.unmet) {
+      const ids = unmet.match(/(?:US|P)-\d+\.\d+/g) ?? []
+      if (ids.length > 0 && ids.every((criterion) => others.includes(criterion))) { log(`担当の外の基準なので、${id} の未達に数えません: ${ids.join(', ')}`); continue }
+      found.get(id).push(number({ severity: '高', confidence: '高', where: '受け入れ基準', what: unmet, evidence: 'レビュー', fix: '基準を満たす' }))
+    }
   })
   if (stops.length > 0) return since
 
@@ -293,6 +314,7 @@ async function wave(ids, since) {
   const seconds = await each(again, ({ id, high, work }) => review(
     [
       '2回目。直しの差分だけを対象にする。',
+      ...assigned(id),
       `直しの差分: git diff ${commit} -- ${reports.get(id).files.map(quote).join(' ')}（未追跡のファイルを含む）`,
       `前回の高の指摘:\n${lines(high)}`,
       `直さなかった指摘と理由: ${JSON.stringify(work.rejected)}`,
