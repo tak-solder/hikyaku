@@ -6,6 +6,8 @@ import { flagBoolean, flagString } from "../lib/args.mts";
 import { isPatchPhase } from "../lib/branch.mts";
 import { DOC_REVIEW_EXCLUDE_LINE, docCandidates, parseDocDecisions, readDocReview, renderDocReview, writeDocReview, type DocReview } from "../lib/doc-review.mts";
 import { mergeBaseOf, nameStatus, untrackedFiles } from "../lib/git.mts";
+import { parseQuestions } from "../lib/question-answers.mts";
+import { markdownSection } from "../lib/traceability.mts";
 import { draftPath } from "../lib/patch-agreement.mts";
 import { addGitExclude } from "../lib/progress.mts";
 import { repositoryFiles, overlaps, touchedPaths } from "../lib/risk.mts";
@@ -201,12 +203,14 @@ register({
     "",
     "  ファイル     文書が指すパスが、今回変わったファイルに当たる（close では、設計が触れるパスを変わったものとみなす）",
     "  再評価条件   条件の語が、今回の設計（design-delta.md・contracts.md・questions.md・patch の下書き）に2つ以上ある",
+    "  前提の種類   外の前提・再評価条件が使う人・使う場所と経路・量に触れていて、今回のユーザーの答え（questions.md・patch の同意する文面）も触れている",
     "  指す ADR     文書が指す ADR を、今回の設計も指している",
     "",
     "語とパスだけの粗い判定なので、当たっても古いとは限らず、当たらなくても古いことはあります。",
     "",
-    "  --record  標準入力の `1: 直す | 置き換える | そのまま — 理由` の行を記録する（番号は一覧の順）。再評価条件の語に当たったものは、",
-    "            条件に当たったかと見直した結論を「再評価条件: …」として理由に書く",
+    "  --record  標準入力の `1: 直す | 置き換える | そのまま — 理由` の行を記録する（番号は一覧の順）。再評価条件か前提の種類に当たったものは、",
+    "            条件に当たったかと見直した結論を「再評価条件: …」として理由に書く。",
+    "            コードを指す文書の「そのまま」には、決定の1文ごとに確かめた場所を「照合: src/a.ts:12、src/b.ts:30」と行の終わりに付ける",
     "",
     "決めたことは .tmp/ に置き（git の除外に足す）、pr body が PR の本文に並べます。通し実行の pr と close-cycle の write は、",
     "全件を決め、直す・置き換えると決めた文書が変わっているまで完了を受け付けません。",
@@ -223,7 +227,7 @@ register({
 
     if (flagBoolean(args, "record")) {
       if (saved === undefined) throw new HikyakuError("先に --record を付けずに実行し、一覧を確かめてください");
-      const review: DocReview = { candidates: saved.candidates, decisions: { ...saved.decisions, ...parseDocDecisions(await readStdin(), saved.candidates) } };
+      const review: DocReview = { candidates: saved.candidates, decisions: { ...saved.decisions, ...parseDocDecisions(repoRoot, await readStdin(), saved.candidates) } };
       if (!dryRun) writeDocReview(repoRoot, unit, review);
       const left = review.candidates.filter((candidate) => review.decisions[candidate.key] === undefined).length;
       emit({ ...review, left, dryRun }, () => `${dryRun ? "記録します（--dry-run）" : "記録しました"}。残り ${left} 件`);
@@ -235,6 +239,13 @@ register({
       ...(directory === undefined ? [] : ["design/design-delta.md", "design/contracts.md", "planning/questions.md"].map((name) => join(directory, name))),
       ...(isPatchPhase(phase) ? [join(repoRoot, draftPath(phase))] : []),
     ].filter((path) => existsSync(path)).map((path) => readFileSync(path, "utf8")).join("\n");
+    const questions = directory === undefined ? undefined : join(directory, "planning/questions.md");
+    // 今回変わった前提は、ユーザーの答えに現れる（patch では、同意を得る文面）
+    const agreed = isPatchPhase(phase) && existsSync(join(repoRoot, draftPath(phase))) ? markdownSection(readFileSync(join(repoRoot, draftPath(phase)), "utf8"), "同意する文面") : undefined;
+    const answers = [
+      ...(questions === undefined || !existsSync(questions) ? [] : parseQuestions(readFileSync(questions, "utf8")).map(({ id, title, answer, loses }) => ({ id, text: [title, answer, loses ?? ""].join("\n") }))),
+      ...(agreed === undefined ? [] : [{ id: "同意する文面", text: agreed }]),
+    ];
     const prBase = await resolvePrBase(scope, phase, { fetch: !flagBoolean(args, "no-fetch") });
     const base = prBase.ref === undefined ? undefined : await mergeBaseOf(repoRoot, prBase.ref);
     if (base === undefined) throw new HikyakuError("差分の基準のコミットを決められません", "base_branch を fetch してから実行してください。");
@@ -247,7 +258,7 @@ register({
     const files = repositoryFiles(config);
     const planned = touchedPaths(design);
     const changed = (diff ?? files.filter((file) => planned.some((path) => overlaps(path, file, files)))).filter((file) => !file.endsWith(".md"));
-    const candidates = docCandidates(config, { changed, design, base });
+    const candidates = docCandidates(config, { changed, design, answers, files, base });
     // やり直しても、同じ文書に決めたことは残す
     const keys = new Set(candidates.map((candidate) => candidate.key));
     const review: DocReview = { candidates, decisions: Object.fromEntries(Object.entries(saved?.decisions ?? {}).filter(([key]) => keys.has(key))) };
