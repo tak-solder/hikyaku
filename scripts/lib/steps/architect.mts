@@ -38,7 +38,7 @@ import {
   repositoryFiles,
   type Harm,
 } from "../risk.mts";
-import { operationChanges, boundaryChanges, DESIGN_DELTA, designTouchedPaths, UNVERIFIED_NOTICE, type BoundaryChanges } from "../gate-brief.mts";
+import { operationChanges, boundaryChanges, DESIGN_DELTA, designTouchedPaths, unaskedRisks, UNVERIFIED_NOTICE, type BoundaryChanges } from "../gate-brief.mts";
 import { pluginRoot } from "../paths.mts";
 import { describeEscalationProblems } from "../escalation.mts";
 import { readReturn, RETURN_FILE } from "../phase.mts";
@@ -362,6 +362,7 @@ function g4Base(ctx: StepContext): ConsentJudgement | Exceeded {
   const boundary = boundaryConsent(ctx);
   if (boundary !== false) return boundary;
   // 運用する人の行動を変えることは、承認のあとの報告ではなく、承認の前にユーザーへ示す（express で通り過ぎない）
+  if (unaskedRisks(ctx.unitDirectory).length > 0) return { timing: "now", reason: "設計に、ユーザーに尋ねていない残る危険がある" };
   if (operationChanges(ctx.unitDirectory).length > 0) return { timing: "now", reason: "設計が運用する人の行動を変える" };
   if (effectiveDeclaration(ctx.config).incomplete) return INCOMPLETE;
   if (undeclared(ctx)) return false;

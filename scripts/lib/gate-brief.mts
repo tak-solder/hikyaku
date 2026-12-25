@@ -139,6 +139,8 @@ export function designTouchedPaths(config: ResolvedConfig, designDirectory: stri
 export interface G4Brief {
   /** 運用する人の行動を変えること（あれば G4 は同意） */
   operations: string[];
+  /** ユーザーに尋ねていない、残る危険（あれば G4 は同意） */
+  risks?: string[];
   boundaries: BoundaryChanges | { error: string };
   undeclaredAreas: { name: string; touched: string[] }[];
   /** 裏取りできなかった（ADR を読めない）とき false */
@@ -162,6 +164,21 @@ export const OPERATIONS_HEADING = "運用する人の行動を変えること";
 export function operationChanges(designDirectory: string): string[] {
   return sectionItems(readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "", OPERATIONS_HEADING)
     .filter((item) => !/^(なし|無し|該当なし)[。.]?$/.test(item) && !/^（[^（）]*）$/.test(item));
+}
+
+/** design-delta.md の、受け入れる危険の節（形は通し実行の手順書の雛形と組） */
+export const ACCEPTED_RISKS_HEADING = "受け入れる危険";
+const RESIDUAL_RISK = /残る(危険|リスク)|受け入れる(危険|リスク)/;
+
+/**
+ * 設計に書いた残る危険のうち、ユーザーの答え（`Q6` など）を指していないもの。設計に書いただけの危険は、あとの段のレビューと実装に
+ * 「合意済み」と読まれて、誰にも尋ねられないまま残る。節の項目と、ほかの節で「残る危険」と書いた行を拾う
+ */
+export function unaskedRisks(designDirectory: string): string[] {
+  const text = readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "";
+  const listed = sectionItems(text, ACCEPTED_RISKS_HEADING).filter((item) => !/^(なし|無し|該当なし)[。.]?$/.test(item) && !/^（[^（）]*）$/.test(item));
+  const inline = text.split("\n").filter((line) => RESIDUAL_RISK.test(line) && !/^#/.test(line)).map((line) => line.trim().replace(/^[-*]\s+/, ""));
+  return [...new Set([...listed, ...inline])].filter((item) => !/Q\d+/.test(item));
 }
 
 export interface G1Brief {
@@ -296,6 +313,7 @@ export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
     lines.push("");
   }
   if (brief.operations.length > 0) lines.push(`## ${OPERATIONS_HEADING}（同意が要る）`, "", ...brief.operations.map((item) => `- ${item}`), "");
+  if (brief.risks !== undefined && brief.risks.length > 0) lines.push("## 残る危険（受け入れるかをユーザーが決める。同意が要る）", "", ...brief.risks.map((item) => `- ${item}`), "");
   if (!brief.verified) lines.push("! G3 の申告を裏取りできませんでした（このサイクルの ADR を読めない）。G4 は同意です", "");
   if (texts.outline !== undefined) {
     lines.push(`## 外との契約の変更（全文: ${texts.outline.path}。ユーザーにファイルで渡す）`, "", ...texts.outline.items.map((item) => `- ${item}`), "");

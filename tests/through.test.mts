@@ -167,6 +167,20 @@ test("through: 設計の値に宣言を示し、使うコマンドの形が実�
   }
 });
 
+test("through: 設計に書いた残る危険は、ユーザーの答えを指していなければ G4 で尋ねる", (t) => {
+  const directory = planned(t);
+  start(directory);
+  write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n- 種類を確かめる（Q6）\n  - 退けた案: 見ない。残る危険: 名前を偽る攻撃は防げない。あとで扱う\n\n## 受け入れる危険\n\n- 広げると誰でも変えられる（Q2）\n- 記録が読まれる\n");
+  const gate = design(directory);
+  assert.equal(gate.step, "G4");
+  assert.match(gate.approvalReason ?? "", /尋ねていない残る危険/);
+  const brief = succeeds(directory, "gate", "brief", "G4", "through", "001");
+  assert.match(brief, /## 残る危険[^\n]*\n\n- 記録が読まれる\n- 退けた案: 見ない。残る危険: 名前を偽る攻撃/);
+  assert.doesNotMatch(brief, /誰でも変えられる/, "答えのある危険は尋ね直さない");
+  write(directory, DELTA, "# 設計差分\n\n## 受け入れる危険\n\n- 広げると誰でも変えられる（Q2）\n- 名前を偽る攻撃は防げない（Q7）\n");
+  assert.equal(design(directory).step, "build");
+});
+
 test("gate brief G4 through: 契約は要点とパスだけを出し、--full で全文を出す", (t) => {
   const directory = planned(t);
   start(directory);

@@ -33,8 +33,6 @@
 3. 本文の下書きを `.tmp/hikyaku-pr-through.md` に書き、`HK pr body through C --draft` で、基準ごとの確認の表と差分の事実を入れる
 4. 全部コミットしてから `done` を報告し、記録をコミットして push する。自分で書いた文書の差分は、全文を出さず `git diff --stat` で足りる
 
-G10 が返ったら、同意の無い `decisions`・`constraints` の差分か、未決の事項が残っている。
-
 `constraints` の項目（1ファイルに並べる。`premises` の検査が行の形を読む）:
 
 ```markdown
@@ -64,7 +62,7 @@ PR の本文:
 
 ## publish
 
-このステップの記録はコミットされないので、ここではコミットも push もしない。途中で失敗しても、同じコマンドをやり直せる。
+このステップの記録はコミットされないので、ここではコミットも push もしない。
 
 ```bash
 HK pr base through C
