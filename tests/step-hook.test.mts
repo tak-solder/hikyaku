@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { asksUser } from "../scripts/lib/steps/hook.mts";
 import { cliInput, cliWith, repository, succeeds, temporaryDirectory, workspace, write } from "./helpers.mts";
 
 const BUILD = "docs/hikyaku/cycles/001-test/build-01";
@@ -243,4 +244,10 @@ test("step hook stop: ユーザーへの問いで終えるなら引き止めず�
   const plain = hook(directory, { session_id: SESSION, last_assistant_message: "plan.md を書きました。" });
   assert.equal(plain?.decision, "block");
   assert.match(plain?.reason ?? "", /問いの全文を書いて/);
+});
+
+test("asksUser: 答えを待つと締めたメッセージは問いと読み、次に知らせるだけの報告は読まない", () => {
+  assert.equal(asksUser("- a（推奨）: 進める\n\n「a」とだけ答えていただければ始めます。次にお声がけするのは、PR ができたときです。"), true);
+  assert.equal(asksUser("2つのご回答をお待ちしています。"), true);
+  assert.equal(asksUser("ご回答を記録し、続きを始めました。\n\n次は、PR ができたときにお知らせします。"), false);
 });
