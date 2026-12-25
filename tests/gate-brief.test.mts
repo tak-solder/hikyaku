@@ -346,3 +346,30 @@ test("operationChanges: 節の項目を読み、「なし」とテンプレー�
   const text = renderG4Brief({ operations: ["証明書を年に1回、手で更新する"], boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, NO_TEXTS);
   assert.match(text, /運用する人の行動を変えること（同意が要る）\n\n- 証明書/);
 });
+
+test("g1Brief: 答えの一部を AI が補った基準を、申告と、問いにも答えにも無い数字から分ける", (t) => {
+  const directory = temporaryDirectory(t);
+  write(directory, "questions.md", [
+    "### Q1: 刻みはいくつか", "**回答**: 1%刻みで足りる", "",
+    "### Q2: 上限は", "案: 50 品目", "**回答**: それでよい", "",
+    "### Q3: 補った US-1.4・US-1.5 はこのままでよいか", "**回答**: よい", "",
+    "### Q4: 直すところ", "**回答**: US-1.6: 切り捨て", "",
+  ].join("\n"));
+  write(directory, "user-stories.md", [
+    "- [ ] US-1.1: 率は 1〜100 の整数（出所: Q1）",
+    "- [ ] US-1.2: 1つの注文は５０品目まで。`400 error` を返す（出所: Q2）",
+    "- [ ] US-1.3: 名前は 1,000 字まで（出所: Q2、推測: 1,000 字の上限）",
+    "- [ ] US-1.4: 30 日で消える（出所: Q3）",
+    "- [ ] US-1.6: 10 円未満は切り捨て（出所: Q4）",
+    "- [ ] US-1.7: 20 件まで（出所: チケット, Q1）",
+    "- [ ] US-1.8: 3 秒以内（出所: 推測）",
+  ].join("\n"));
+  const brief = g1Brief(directory);
+  assert.deepEqual(brief.partial.map((item) => [item.id, item.part]), [
+    ["US-1.1", "100 が Q1 の問いにも答えにも無い"],
+    ["US-1.3", "推測: 1,000 字の上限"],
+    ["US-1.6", "10 が Q4 の問いにも答えにも無い"],
+  ]);
+  assert.deepEqual(brief.supplemented.map((item) => item.id), ["US-1.8"]);
+  assert.match(renderG1Brief(brief, undefined), /その部分を確かめる）\n\n- US-1\.1: .*100 が Q1/);
+});

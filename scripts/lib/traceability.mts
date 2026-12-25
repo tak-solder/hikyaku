@@ -131,6 +131,8 @@ export interface SourcedCriterion {
 const SOURCE = /[（(]\s*出所\s*[:：]\s*([^）)]*?)\s*[）)]\s*$/;
 /** 出所の値のうち、AI が補ったもの */
 export const SUPPLEMENTED = "補完";
+/** 出所のうち、答えに含まれず AI が補った部分（`（出所: Q2、推測: 上限の 100）`） */
+export const GUESSED_PART = /推測\s*[:：]\s*(.+)$/;
 /** 受け入れ基準の外（概要・スコープ外など）で、AI が補ったことを示す印 */
 const SUPPLEMENT_MARK = /[（(]\s*(推測|解釈|補完)\s*[）)]/;
 

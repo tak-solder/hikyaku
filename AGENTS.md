@@ -80,7 +80,7 @@
   - 行き詰まりの報告の3つの節（試したこと / 問題を変える選択肢と `失うもの:` / 推奨）は、`scripts/lib/escalation.mts` と、テンプレート（`skills/builder/references/templates.md` の return.md・`skills/builder/references/retry-policy.md`）が組です
   - 基準の理由の行末 `（防ぐ: … / 立つ: … / 重要度: 高|中）` と「レビューの記録」の行は、`persistence.md`・テンプレート（builder の templates.md・retrospective の write.md）と、`promotions.mts` の `parseCriterionReasons`・`review-records.mts` の `parseReviewRecord` が組です
   - test-spec.md の見出しと行の形（`- US-1.1（解釈）: …`）と、plan.md の「このビルドで備えない障害・場面」の見出しは、テンプレート（`skills/builder/steps/test-spec.md`・`skills/builder/references/templates.md`）と、`traceability.mts` の `parseTestSpec`・`gate-brief.mts` の `NOT_COVERED_HEADING` が組です
-  - 受け入れ基準の行末の `（出所: …）` は planner のテンプレートと `traceability.mts` の `sourcedStories`、design-delta.md の「運用する人の行動を変えること」は architect のテンプレートと `gate-brief.mts` の `operationChanges`、再評価条件の `（期日: …）` は ADR・constraints のテンプレートと `revisits.mts` が組です
+  - 受け入れ基準の行末の `（出所: …）`（`推測: …` の部分を含む）は planner のテンプレートと `traceability.mts` の `sourcedStories`、design-delta.md の「運用する人の行動を変えること」は architect のテンプレートと `gate-brief.mts` の `operationChanges`、再評価条件の `（期日: …）` は ADR・constraints のテンプレートと `revisits.mts` が組です
   - G10 の同意が要る変更の判定は `promotions.mts` の `consentChanges` だけに置き、G10 の consent・write の accepts・promotions の approval・patch の P2 が同じ判定を使います
   - PR 本文の事実の節（`diff facts --format pr`・`ledger pr-section` など）は CLI の出力を貼り、スキルの指示文で書き写させません。各フェーズの PR の手順は `pr body`（`scripts/commands/pr-body.mts`）を通して貼るので、節を足すときは `pr body` に足してください
 - PR を作るスキルを足したら、PR を作った直後に `hikyaku pr request-reviewers <phase> [<cycle>] --pr <PR>` を呼ぶ手順を入れ、そのフェーズを `scripts/lib/config.mts` の `REVIEWER_SKIP_TARGETS` にも足してください（`[pr] reviewers_skip` でオフにできるようにするため）

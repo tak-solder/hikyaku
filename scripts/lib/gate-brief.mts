@@ -1,7 +1,7 @@
 /**
  * G1・G4・G8 の提示の中身（US-12。原則12「ユーザーに見せる量は、限られた時間で読める量に合わせる」）。
  *
- *   G1  user-stories.md の受け入れ基準のうち、出所がチケットにも回答にも無いもの（AI が補ったもの）と、出所の確かめられない
+ *   G1  user-stories.md の受け入れ基準のうち、出所がチケットにも回答にも無いもの（AI が補ったもの）と、答えの一部を AI が補ったもの、出所の確かめられない
  *       もの、受け入れ基準の外の「（推測）」「（解釈）」「（補完）」の行を抜き出す（全文の承認に埋もれないように）
  *   G4  design-delta.md・contracts.md とこのサイクルの ADR が触れるパスを [boundaries] と照合し、外との境界の変更
  *       （同意が要る）と内部の境界の変更（確かめる）を分ける。宣言が無ければ従来どおりの提示（design-delta と指摘への対処）。
@@ -23,6 +23,7 @@ import {
   markdownSection,
   referencedCriteria,
   parseTestSpec,
+  GUESSED_PART,
   sourcedStories,
   SUPPLEMENTED,
   TEST_CHANGES_HEADING,
@@ -168,41 +169,79 @@ export interface G1Brief {
   stories: boolean;
   /** AI が補った受け入れ基準 */
   supplemented: SourcedCriterion[];
+  /** 答えのある基準のうち、AI が補った部分（part）。guessed は書いた本人の申告、unanswered は答えに無い数字をスクリプトが拾ったもの */
+  partial: (SourcedCriterion & { part: string })[];
   /** 出所が書かれていない、または指す質問が questions.md に無い・未回答の受け入れ基準 */
   unsourced: (SourcedCriterion & { problem: string })[];
   /** 受け入れ基準の外で、補ったと印を付けた行 */
   marked: string[];
 }
 
-/** questions.md の回答のある質問の番号（Q1 など） */
-function answeredQuestions(source: string): Set<string> {
+/** questions.md の、回答のある質問の番号（Q1 など）と、その問いと答えの全文 */
+function answeredQuestions(source: string): Map<string, string> {
+  const sections = new Map<string, string[]>();
   const answered = new Set<string>();
   let current: string | undefined;
   for (const line of source.split("\n")) {
     const heading = /^#{2,4}\s+(Q\d+)\b/.exec(line);
-    if (heading) current = heading[1];
+    if (heading) current = heading[1] as string;
+    if (current === undefined) continue;
+    sections.set(current, [...(sections.get(current) ?? []), line]);
     const answer = /^\*\*回答\*\*\s*[:：]\s*(.*)$/.exec(line.trim());
-    if (answer && current !== undefined && (answer[1] as string).trim() !== "" && !/^（?未回答/.test((answer[1] as string).trim())) answered.add(current);
+    if (answer && (answer[1] as string).trim() !== "" && !/^（?未回答/.test((answer[1] as string).trim())) answered.add(current);
   }
-  return answered;
+  return new Map([...sections].filter(([id]) => answered.has(id)).map(([id, lines]) => [id, lines.join("\n")]));
+}
+
+/** 文の中の数字（値として読めるもの）。番号・識別子と、「1つ」「1件」のような数え方は除く */
+function valuesIn(text: string): string[] {
+  const plain = text.normalize("NFKC")
+    .replace(/`[^`]*[A-Za-z][^`]*`/g, " ")
+    .replace(/US-\d+\.\d+|\bQ\d+\b/g, " ")
+    .replace(/(?<=\d),(?=\d{3})/g, "");
+  return [...plain.matchAll(/\d+(?:\.\d+)?(?!\d|\.\d|つ)/g)]
+    .filter((match) => !(match[0] === "1" && /^[件回個人行語度]/.test(plain.slice((match.index ?? 0) + 1))))
+    .map((match) => match[0]);
+}
+
+/**
+ * 出所が問いの番号だけの基準にあって、その問いにも答えにも無い数字。上限・下限のような値を AI が決めたのに、ユーザーの答えのように
+ * 読める基準を拾う。ユーザーが基準の文面ごと認めた問い（基準の番号を挙げ、直しの内容を書いていないもの）を指すなら、確かめない
+ */
+function unansweredValues(criterion: SourcedCriterion, cited: string[], answered: Map<string, string>): string[] {
+  const texts = cited.map((id) => answered.get(id) ?? "");
+  const id = criterion.id.replace(".", "\\.");
+  if (texts.some((text) => new RegExp(`${id}(?!\\d|\\s*[:：])`).test(text))) return [];
+  const known = new Set(texts.flatMap((text) => valuesIn(text)));
+  return [...new Set(valuesIn(criterion.text))].filter((value) => !known.has(value));
 }
 
 export function g1Brief(planningDirectory: string): G1Brief {
   const source = readIfExists(join(planningDirectory, "user-stories.md"));
   const answered = answeredQuestions(readIfExists(join(planningDirectory, "questions.md")) ?? "");
   const { criteria, marked } = sourcedStories(source ?? "");
-  const brief: G1Brief = { stories: source !== undefined, supplemented: [], unsourced: [], marked };
+  const brief: G1Brief = { stories: source !== undefined, supplemented: [], partial: [], unsourced: [], marked };
   for (const criterion of criteria) {
     if (criterion.source === undefined) {
       brief.unsourced.push({ ...criterion, problem: "出所が書かれていない" });
       continue;
     }
-    if (criterion.source.includes(SUPPLEMENTED)) {
+    const guessed = GUESSED_PART.exec(criterion.source)?.[1];
+    const cited = [...new Set(criterion.source.match(/Q\d+/g) ?? [])];
+    if (guessed === undefined && (criterion.source.includes(SUPPLEMENTED) || /推測|解釈/.test(criterion.source))) {
       brief.supplemented.push(criterion);
       continue;
     }
-    const missing = [...new Set(criterion.source.match(/Q\d+/g) ?? [])].filter((id) => !answered.has(id));
+    const missing = cited.filter((id) => !answered.has(id));
     if (missing.length > 0) brief.unsourced.push({ ...criterion, problem: `${missing.join(", ")} の回答が questions.md に無い` });
+    if (guessed !== undefined) {
+      brief.partial.push({ ...criterion, part: `推測: ${guessed}` });
+      continue;
+    }
+    // チケットの本文は手元に無いので、問いの番号だけを出所にした基準に限る
+    if (missing.length > 0 || cited.length === 0 || criterion.source.replace(/Q\d+|[\s,、・/]/g, "") !== "") continue;
+    const values = unansweredValues(criterion, cited, answered);
+    if (values.length > 0) brief.partial.push({ ...criterion, part: `${values.join(", ")} が ${cited.join(", ")} の問いにも答えにも無い` });
   }
   return brief;
 }
@@ -212,6 +251,7 @@ export function renderG1Brief(brief: G1Brief, full: string | undefined): string 
   if (!brief.stories) return [...lines, "user-stories.md がまだありません"].join("\n");
   const list = (title: string, items: string[]) => lines.push(`## ${title}`, "", items.length === 0 ? "なし" : items.map((item) => `- ${item}`).join("\n"), "");
   list("AI が補った受け入れ基準（チケットにも回答にも無い）", brief.supplemented.map((item) => `${item.id}: ${item.text}`));
+  list("答えに含まれない部分を AI が補った受け入れ基準（その部分を確かめる）", brief.partial.map((item) => `${item.id}: ${item.text}（${item.part}）`));
   list("出所を確かめられない受け入れ基準（補ったものとして確かめる）", brief.unsourced.map((item) => `${item.id}: ${item.text}（${item.problem}）`));
   list("受け入れ基準の外で補ったこと", brief.marked);
   if (full !== undefined) lines.push("---", "", "# user-stories.md（全文）", "", full);
