@@ -74,8 +74,8 @@ import { instructionPath, SKILL_STEPS, stepsOf } from "../lib/steps/index.mts";
 /** 通し実行の、1段階の手順書の上限（バイト）。メインの文脈に最後まで残り、往復のたびに読み直されるため */
 const MANUAL_LIMIT = 8_000;
 
-function emitDirective(directive: Directive, extra: Record<string, unknown> = {}, prefix = ""): void {
-  emit({ ...extra, directive }, () => `${prefix}${renderDirective(directive)}`);
+function emitDirective(directive: Directive, extra: Record<string, unknown> = {}, prefix = "", full = false): void {
+  emit({ ...extra, directive }, () => `${prefix}${renderDirective(directive, { full })}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -84,7 +84,7 @@ function emitDirective(directive: Directive, extra: Record<string, unknown> = {}
 register({
   name: "step next",
   summary: "フェーズの中の次の1手を、設定と進捗から決めて返す",
-  usage: "hikyaku step next <phase> [<cycle>] [--skill <内部スキル>] [--json]",
+  usage: "hikyaku step next <phase> [<cycle>] [--skill <内部スキル>] [--full] [--json]",
   details: [
     "スキルの転送ループが呼びます。返った1手（directive）を行い、step report で結果を返します。",
     "状態は保存せず、作業単位のディレクトリの progress.jsonl と成果物から毎回導出します。",
@@ -103,11 +103,13 @@ register({
     "区切り（G8・実装開始前・レビュー前）では、現在のセッションのコンテキストを測り、",
     "[context] の目安と比べます（context）。超えていても止めません。",
     "",
+    "通し実行のゲートは、異議の案内の全文を、セッションの最初のゲートでだけ出します。--full でもう一度出せます。",
+    "",
     `いま step に移っているスキル: ${SKILL_STEPS.map((entry) => entry.skill).join(" / ")}`,
   ].join("\n"),
   run: ({ args, operands }) => {
     const opened = open(args, operands[0], operands[1]);
-    emitDirective(buildDirective(opened, evaluate(opened.skill, opened.ctx)));
+    emitDirective(buildDirective(opened, evaluate(opened.skill, opened.ctx)), {}, "", flagBoolean(args, "full"));
   },
 });
 

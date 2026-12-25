@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- **通し実行の `step` の出力**: 「異議」の案内の全文はセッションの最初のゲートでだけ出し（`step next --full` でもう一度出せる）、報告のコマンドは共通の部分を1回だけ出す
 - **受け入れ基準ごとの確認の表**: `build-worker` が `hikyaku through criteria --record` で記録し、`hikyaku pr body through --draft` が PR の本文に入れる。Workflow の返り値は、直さなかった指摘と違えた点の1行ずつだけになった
 - **通し実行の調査**: 企画と設計での既存コードの調査を `code-explorer` に任せ、結論だけを受け取る。チケットと食い違うこと・尋ねるべきことは全件返させる
 - **通し実行の指摘の直し**: 重要度が低の指摘も、数行で直せるものは `build-worker` が直す。メインのセッションはコードを直さない。レビューの指摘を直したあとは、コミットと全体のテストをもう1回通すまでビルドを終えない

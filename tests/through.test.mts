@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { addTables, cli, cliInput, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
+import { addTables, cli, cliInput, cliWith, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const DELTA = `${CYCLE}/design/design-delta.md`;
@@ -102,6 +102,24 @@ test("through: 運用する人の行動を変える設計は G4 の同意にな�
   assert.equal(report(directory, "G4", "rejected", "--input", "やめて").step, "G4");
   assert.equal(report(directory, "G4", "approved", "--input", "よい").step, "build");
   assert.equal(report(directory, "build", "done").step, "candidates", "ビルドのあとに G4 へ戻らない");
+});
+
+test("through: 異議の案内の全文は、そのセッションの最初のゲートでだけ出し、--full で出し直せる", (t) => {
+  const directory = planned(t);
+  start(directory);
+  write(directory, DELTA, "# 設計差分\n\n## 運用する人の行動を変えること\n\n- 年に1回、証明書を更新する\n");
+  design(directory);
+  const show = (session: string, ...extra: string[]) => cliWith(directory, { CLAUDE_CODE_SESSION_ID: session }, "step", "next", "through", "001", ...extra).stdout;
+  const full = show("s1");
+  assert.match(full, /照合に使える宣言・記録/);
+  assert.match(full, /報告: .* --result <結果>\n {2}approved --input .*\n {2}rejected --input/);
+  assert.equal(cliWith(directory, { CLAUDE_CODE_SESSION_ID: "s1" }, "step", "report", "through", "G4", "001", "--result", "rejected", "--input", "直して").status, 0);
+  const short = show("s1");
+  assert.match(short, /異議: .*食い違う.*受け入れの言葉.*--full/);
+  assert.doesNotMatch(short, /照合に使える/);
+  assert.ok(Buffer.byteLength(full) - Buffer.byteLength(short) > 1_000);
+  assert.match(show("s1", "--full"), /照合に使える/);
+  assert.match(show("s2"), /照合に使える/, "別のセッションでは、もう一度全文を出す");
 });
 
 test("through: 外との境界・上限を超える害・申告の欠けも G4 の同意になる", (t) => {
