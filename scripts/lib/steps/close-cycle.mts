@@ -22,6 +22,7 @@
  * （最後のステップが条件付きだと、記録だけからは手順を終えたかが分からなくなる）。
  */
 
+import { docReviewProblem } from "../doc-review.mts";
 import { publicationStep } from "./publication.mts";
 import { consentProblem } from "./consent.mts";
 import { closingUserItems, readLedger, type LedgerItem } from "../ledger.mts";
@@ -182,6 +183,8 @@ export const CLOSE_CYCLE_STEPS: SkillSteps = {
       title: "承認された内容の書き込みと検証",
       // 同意が要る差分があるのに、今回の回に同意としての G10 の承認が無ければ受け付けない（G10 へ戻る）
       accepts: (ctx) => {
+        const reviewed = ctx.cycle === undefined ? undefined : docReviewProblem(ctx.config, ctx.cycle.name, `docs review close ${ctx.cycle.name}`, true);
+        if (reviewed !== undefined) return reviewed;
         const state = consentState(ctx);
         if (state.changes.length === 0 && state.problem === undefined) return undefined;
         const approval = g10Approval(ctx);

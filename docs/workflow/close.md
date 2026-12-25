@@ -12,6 +12,10 @@
 
 一方で、全ビルド完了（`completed`）から昇格完了（`closed`）までの間には危険な空白があります。実装は main に入っているのに `overview` はまだ古い。この期間に他サイクルの architect が走ると、古い `overview` を現実として信じます。**だから CLOSE は速やかに実行してください。**
 
+## 既存の決まりの見直し
+
+設計を変えたサイクルでは、`hikyaku docs review` が、今回の変更で古くなりうる ADR と `constraints` を並べます。手がかりは、文書が指すファイル、再評価条件の語、指している ADR です。1件ずつ「直す・置き換える・そのまま」を理由つきで決め、直すと決めた文書は G10 の同意を得て書きます。決めたことは PR の本文に並びます。
+
 ## 誰が何を書くか
 
 知見の置き場は読み込まれ方で選び、書く人は置き場で決まります（[知見の置き場](../configuration/persistence.md)）。コードとパス指定の rule は、見つけたビルドの builder がその PR で書きます。close-cycle が書くのは、永続ドキュメント、`{HIKYAKU_ROOT}/instructions.md`、スキルです。サイクルの中で永続ドキュメントと `instructions.md` を書けるのは close-cycle だけで、例外は architect による ADR の追記です（[通し実行](through.md) とサイクルに属さない [patch](patch.md) は、コードと同じ PR で直します）。走行中の他サイクルの planner や architect が読む文書なので、フェーズの途中で書き換えると前提が途中で変わります。

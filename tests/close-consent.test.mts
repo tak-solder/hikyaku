@@ -132,6 +132,9 @@ function closeWorkspace(t: TestContext, profile = "standard"): string {
   writeFileSync(guide, readFileSync(guide, "utf8").replace(/^\| *decisions *\|.*$/m, "| decisions | hikyaku | `docs/adr/` | ADR |"));
   write(directory, ADR, ACCEPTED);
   write(directory, `${CYCLE}/design/design-delta.md`, "# 設計差分\n\n- ADR `20261101-cache-layer.md`\n");
+  // 既存の決まりの見直し（docs review）は doc-review.test.mts で確かめるので、見直すものが無かったことにする
+  write(directory, ".git/info/exclude", "/.tmp/\n");
+  write(directory, ".tmp/hikyaku-docs-review-001-test.json", '{"candidates":[],"decisions":{}}\n');
   // close-cycle の記録の基準は「最初の記録の1秒前までのコミット」なので、architect のコミットはそれより前にする
   commit(directory, "architect", new Date(Date.now() - 60_000).toISOString());
   return directory;

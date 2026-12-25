@@ -38,6 +38,16 @@ G10 はこの区分で提示を分ける。
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" ledger list {cycle}
 ```
 
+- [ ] 今回の設計で古くなりうる既存の ADR と `constraints` を並べ、1件ずつ決める。文面が今のコードの説明として正しいか、外の前提が合うか、
+  再評価条件に当たったかを見る。直す・置き換えると決めたものは G10 の候補に入れ、「そのまま」は理由と一緒に示す
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" docs review close {cycle}
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" docs review close {cycle} --record   # 標準入力に「1: 直す | 置き換える | そのまま — 理由」を1件1行
+```
+
+  決定の文面そのものが変わった ADR は置き換える（`superseded` にして新しく起こす）。数字や前提だけを直して、古い決定を残さない
+
 - [ ] 候補が指す範囲だけを読む
   - 昇格先の文書は、候補が書き込まれる節と、「役に立たなかった記述」が指す節を読む（全文を読み直さない）
   - 覆した設計判断（`decisions` 宛て）があれば、該当の ADR を読む

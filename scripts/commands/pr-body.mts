@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { flagBoolean, type ParsedArgs } from "../lib/args.mts";
 import { isPatchPhase } from "../lib/branch.mts";
 import { criteriaTable, isOpen, readCriteria } from "../lib/criteria-record.mts";
+import { docReviewSection } from "../lib/doc-review.mts";
 import { AGREEMENT_FILE, collectDiffFacts, factsUnit, renderFactsPr } from "../lib/diff-facts.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { cycleTimeline, readLedger } from "../lib/ledger.mts";
@@ -48,6 +49,7 @@ register({
     "  直さなかった指摘 handoff.md の「レビューの記録」のうち 見送り の行（ビルドだけ）",
     "  宣言の変更       ledger premises --format pr（[app]・[[app.areas]] が変わったときだけ）",
     "  未決事項         ledger pr-section <phase>（サイクルに属す作業単位だけ）",
+    "  見直した決まり   docs review で決めたこと（通し実行・patch・close）",
     "  issue への参照   external ref <phase>（本文の末尾。patch には付けない）",
     "",
     "**マージの前にユーザーが同意する項目に決定が足りなければ、本文を出さずに終了コード 2 で止まります。**",
@@ -112,6 +114,7 @@ export async function composePrBody(args: ParsedArgs, phaseOperand: string | und
     // patch はサイクルの issue を参照しない（サイクルの PR の流れの外で作るため）
     if (!isPatchPhase(phase)) sections.push({ name: "ref", markdown: cycleRefLine(ctx.config.external.target, ctx.cycle.record.external, phase) });
   }
+  if (assembled || phase === "close") sections.push({ name: "reviewed", markdown: docReviewSection(ctx.config.repoRoot, criteriaUnit(assembled ? phase : "through", ctx.cycle)) });
   const filled = sections.filter((section) => section.markdown.trim() !== "");
   const inner = filled.map((section) => section.markdown.trim()).join("\n\n");
   // 中身が無くても目印は出す（あとで差し替えるとき、置き場所が分かるように）
@@ -128,7 +131,7 @@ function criteriaSection(ctx: StepContext): string | undefined {
   return `${CRITERIA_BEGIN}\n${criteriaTable(defined, records)}\n${CRITERIA_END}`;
 }
 
-const SECTION_TITLES: Record<string, string> = { criteria: "受け入れ基準ごとの確認", facts: "差分の事実", premises: "宣言の変更", ledger: "未決事項", ref: "issue への参照" };
+const SECTION_TITLES: Record<string, string> = { criteria: "受け入れ基準ごとの確認", facts: "差分の事実", premises: "宣言の変更", ledger: "未決事項", reviewed: "見直した既存の決まり", ref: "issue への参照" };
 
 /** 通し実行の下書きに、hikyaku が作る節を入れる */
 function writeDraft(args: ParsedArgs, composed: ComposedBody & { ok: true }, cycleOperand: string | undefined): void {

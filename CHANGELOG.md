@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **`hikyaku docs review`**: 今回の変更で古くなりうる既存の ADR と `constraints` を、指すファイル・再評価条件の語・指す ADR から並べる。通し実行と close-cycle は、1件ずつ「直す・置き換える・そのまま（理由）」を決め、直すと決めた文書が変わるまで完了しない。決めたことは PR に並ぶ
 - **`hikyaku patch start`**: patch の対象・ブランチ・記録・セッション名をまとめて用意する。再開にも使う
 - **通し実行**: 1つのセッションに収まるサイクルは、`/hikyaku:planner` が企画から設計・ビルド・レビュー・CLOSE までを同じセッションで進め、PR を1本だけ作る。フェーズごとの経路で企画を終えたサイクルも `/hikyaku:planner <cycle>` で設計から入れる。止まるのは、ユーザーへの問いと同意が要る回（G1・G4・G10）だけ。サイクルに残すのは `user-stories.md`・`questions.md`・`design-delta.md`・`contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけ（[docs](docs/workflow/through.md)）
 - **Workflow `hikyaku:build`**: 通し実行のビルド（実装 → 検証 → レビュー → 直し → 必要なら2回目のレビュー）を、Claude Code の Dynamic Workflow で進める。複数のビルドも、依存と触るファイルの重なりから段を決めて進める。Workflow を使えない環境では、同じ順序を Agent ツールで進める。入力は `hikyaku build input` が作る
