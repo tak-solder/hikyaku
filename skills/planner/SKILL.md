@@ -51,11 +51,8 @@ directive の「異議」に当たる答え（ユーザー自身の宣言や記�
 
 `HK` は `node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts"`、`C` はサイクルのディレクトリ名。文書のパスはサイクルのディレクトリから。
 
-引数の全文は次のとおり。全体が `NNN` か `NNN-slug` ならサイクルの指定、それ以外はチケット（企画のインプット）。
-
-<arguments>
-$ARGUMENTS
-</arguments>
+引数の1語目: `$0`（置き換わっていなければ引数なし）。全文は、このスキルを起動したメッセージの引数にある（同じチケットを2回載せないよう、ここには出さない）。
+全体が `NNN` か `NNN-slug` ならサイクルの指定、それ以外はチケット（企画のインプット）。
 
 チケットなら新しいサイクルを作る（`${CLAUDE_PLUGIN_ROOT}/skills/planner/references/through/plan.md` の「サイクルを作る」）。
 それ以外は `HK start through C`（`C` は省ける）を実行する。
