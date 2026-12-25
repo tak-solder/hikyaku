@@ -2,6 +2,7 @@
  * handoff.md の「レビューの記録」を、サイクルをまたいで集める（ADR review-records-and-criterion-reasons）。
  *
  * 行の書式は `- [重|軽] \`rule:<パス>\`: 指摘の要約`。rule に当たらない指摘は宛先を `` `-` `` にする。
+ * 直さずに PR に並べた指摘は、宛先の後ろに `見送り` を付ける（pr body がこの行を PR 本文に並べる）。
  * ここから、rule が引かれた回数（機械の検査やリファクタへ移すきっかけ）と、重い指摘の数（品質の指標）を数える。
  * どの rule を引いたかは LLM の申告なので、書き漏らすと回数は少なく出る（移す候補を見逃す側に倒れる）。
  *
@@ -20,6 +21,8 @@ export interface ReviewRecordLine {
   weight: ReviewWeight;
   /** 引いた rule のパス。rule に当たらない指摘は undefined */
   rule: string | undefined;
+  /** 重要度が低く、直さなかった指摘 */
+  skipped: boolean;
   text: string;
 }
 
@@ -37,7 +40,7 @@ export interface RuleHit {
   sources: string[];
 }
 
-const LINE = /^\[(重|軽)\]\s*`([^`]+)`\s*[:：]\s*(.+)$/;
+const LINE = /^\[(重|軽)\]\s*`([^`]+)`\s*(見送り)?\s*[:：]\s*(.+)$/;
 
 /** `[重] \`rule:<パス>\`: 要約` の1行を読む。読めなければ理由を返す */
 export function parseReviewRecord(item: string): ReviewRecordLine | string {
@@ -53,10 +56,10 @@ export function parseReviewRecord(item: string): ReviewRecordLine | string {
   } else {
     return `宛先が不明です: ${target}（使えるのは rule:<パス> か -）`;
   }
-  const text = (match[3] as string).trim();
+  const text = (match[4] as string).trim();
   // テンプレートの例（`rule:.claude/rules/{名前}.md`: （指摘の要約））を残したままの行を、記録として数えない
   if (/^（[^（）]*）$/.test(text) || rule?.includes("{名前}") === true) return "テンプレートの例のままです。指摘を書くか、行を消してください";
-  return { weight: match[1] as ReviewWeight, rule, text };
+  return { weight: match[1] as ReviewWeight, rule, skipped: match[3] !== undefined, text };
 }
 
 function isNone(item: string): boolean {
@@ -94,6 +97,15 @@ export function collectReviewRecords(hikyakuRoot: string, cycles: CycleRecord[])
     }
   }
   return { records, unparsed };
+}
+
+/** 1つの handoff.md の「見送り」の指摘を、PR 本文の節にする。無ければ空文字 */
+export function skippedFindingsPr(handoff: string): string {
+  const skipped = sectionItems(handoff, REVIEW_RECORD_HEADING)
+    .map(parseReviewRecord)
+    .filter((record): record is ReviewRecordLine => typeof record !== "string" && record.skipped);
+  if (skipped.length === 0) return "";
+  return ["### 直さなかった指摘（重要度: 低）", "", ...skipped.map((record) => `- ${record.text}`)].join("\n");
 }
 
 /** rule のパスごとに、引かれた回数・重い指摘の数・出どころ。rule に当たらない記録は数えない */

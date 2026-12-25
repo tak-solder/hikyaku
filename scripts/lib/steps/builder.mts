@@ -17,7 +17,7 @@ import { buildDirName, normalizeBuildId } from "../tasklist.mts";
 import { acceptedPeakOf, ACCEPTANCE_LABELS } from "../peak-acceptance.mts";
 import { formatK } from "../tokens.mts";
 import { isSpikeCycle } from "../spike.mts";
-import { currentEvents, currentRound, latestPeak, type SkillSteps, type StepContext } from "./engine.mts";
+import { currentRound, latestPeak, type SkillSteps, type StepContext } from "./engine.mts";
 
 /**
  * step restart builder --round で指定できる回の種類（#163）。
@@ -40,11 +40,6 @@ const notIntegrating = (ctx: StepContext): boolean => !integrating(ctx);
 /** スパイクのサイクルか（サイクルのディレクトリの spike.md。#151） */
 function isSpike(ctx: StepContext): boolean {
   return ctx.cycle !== undefined && isSpikeCycle(ctx.cycle.directory);
-}
-
-function testSpecSkipped(ctx: StepContext): boolean {
-  const events = currentEvents(BUILDER_STEPS, ctx.events).filter((event) => event.skill === "builder" && event.step === "test-spec");
-  return events[events.length - 1]?.result === "skipped";
 }
 
 /** builder が最後に報告した予測ピーク（plan / plan-review） */
@@ -119,9 +114,28 @@ export const BUILDER_STEPS: SkillSteps = {
     },
     { id: "plan", kind: "run", title: "plan.md の作成と予測ピークの見積もり直し", produces: ["plan.md"], peak: "required", when: notIntegrating },
     {
+      id: "G7",
+      kind: "gate",
+      title: "plan.md 単独の承認",
+      when: notIntegrating,
+      enabled: (ctx) => ctx.config.gates.plan,
+      consent: false,
+      reworks: "plan",
+      ask: "G7",
+    },
+    {
+      id: "test-spec",
+      kind: "run",
+      title: "test-spec.md の作成",
+      produces: ["test-spec.md"],
+      when: notIntegrating,
+      skippable: true,
+    },
+    {
+      // plan.md と test-spec.md を1回で見る（別々に起動すると、同じ文書を2回読み込む）
       id: "plan-review",
       kind: "run",
-      title: "doc-reviewer による plan.md のレビュー",
+      title: "doc-reviewer による plan.md と test-spec.md のレビュー",
       when: (ctx) => notIntegrating(ctx) && ctx.config.reviews.plan,
       peak: "optional",
       countsFindings: true,
@@ -137,31 +151,6 @@ export const BUILDER_STEPS: SkillSteps = {
       reason: splitReason,
     },
     {
-      id: "G7",
-      kind: "gate",
-      title: "plan.md 単独の承認",
-      when: notIntegrating,
-      enabled: (ctx) => ctx.config.gates.plan,
-      consent: false,
-      reworks: "plan",
-      ask: "G7",
-    },
-    {
-      id: "test-spec",
-      kind: "run",
-      title: "test-spec.md の生成（Agent に委任）",
-      produces: ["test-spec.md"],
-      when: notIntegrating,
-      skippable: true,
-    },
-    {
-      id: "test-spec-review",
-      kind: "run",
-      title: "doc-reviewer による test-spec.md のレビュー",
-      when: (ctx) => notIntegrating(ctx) && ctx.config.reviews.testSpec && !testSpecSkipped(ctx),
-      countsFindings: true,
-    },
-    {
       id: "G8",
       kind: "gate",
       title: "plan.md と test-spec.md の承認",
@@ -172,7 +161,7 @@ export const BUILDER_STEPS: SkillSteps = {
       checkpoint: "approval",
     },
     // リトライの上限で止まるときは、failed --reason に行き詰まりの報告を添える（retry-policy.md）
-    { id: "implement", kind: "run", title: "実装とテストコードの生成", checkpoint: "implement", escalates: true, handover: true, when: notIntegrating },
+    { id: "implement", kind: "run", title: "実装とテストコードの生成（implementer に委任）", checkpoint: "implement", escalates: true, handover: true, when: notIntegrating },
     // 統合の回だけ。スタック元（conductor ブランチ）を取り込み、衝突とテストの失敗を解く。合意の変更が要れば行き詰まりで上げる
     { id: "integrate", kind: "run", title: "スタック元の取り込みと衝突の解消（統合の回）", escalates: true, when: integrating },
     { id: "verify", kind: "run", title: "ローカル検証", escalates: true },

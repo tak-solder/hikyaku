@@ -10,7 +10,7 @@
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" tokens estimate {cycle} \
-  --fixed 90k --reading 110k --implementation 90k --tests 50k --unknown 40k \
+  --fixed 90k --reading 90k --implementation 40k --tests 20k --unknown 40k \
   --reading-basis "..." --implementation-basis "..." --markdown
 ```
 
@@ -28,8 +28,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" tokens estimate {cycle} \
   2. 設計に戻り、移行の段階（フィーチャーフラグ、新旧の並行稼働など）を足す（architect の設計に関する質問へ）
   3. 安全でない分割を使う — `unsafeSplit.allowed` が true のときだけ示す。false のときは、
      示さずに `unsafeSplit.message` を添える
-- [ ] 判定が「統合を検討」（値 `mergeHint` 未満）なら、依存の近いビルドとまとめられないかを見る。
-  推奨のみで、並行して進められるビルドが減る、PR が大きくなりすぎるなら分けたままでよい。
+- [ ] 直列に依存するビルドの並びがあれば、1ビルドにまとめた形で `tokens estimate` を実行し、判定が「分割を検討」でなければ
+  まとめる。移行の段階を別々にリリースするために分けるものは残し、その理由を issue.md の「予測ピーク」の下に書く
+- [ ] 判定が「統合を検討」（値 `mergeHint` 未満）なら、並行して進められるビルドとも、まとめたほうが速いかを見る。
+  推奨のみで、並行して進められるなら分けたままでよい。
   まとめるかどうかを G6 の提示に一言添える
 
 `unsafeSplit.allowed` が true でも、安全でない分割は選択肢の1つにすぎない。安全な分割が

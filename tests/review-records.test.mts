@@ -4,15 +4,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { cli, cycle, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
-import { collectReviewRecords, heavyCountByCycle, parseReviewRecord, ruleHits, type ReviewRecord } from "../scripts/lib/review-records.mts";
+import { collectReviewRecords, heavyCountByCycle, parseReviewRecord, ruleHits, skippedFindingsPr, type ReviewRecord } from "../scripts/lib/review-records.mts";
 
 const handoff = (lines: string[]): string => ["# 申し送り", "", "## レビューの記録", "", ...lines, "", "## 残したこと", "", "なし", ""].join("\n");
 
 test("parseReviewRecord: 重さ・rule のパス・要約を読み、rule に当たらない指摘は rule を持たない", () => {
   assert.deepEqual(parseReviewRecord("[重] `rule:.claude/rules/api.md`: 冪等キーが無い"), {
-    weight: "重", rule: ".claude/rules/api.md", text: "冪等キーが無い",
+    weight: "重", rule: ".claude/rules/api.md", skipped: false, text: "冪等キーが無い",
   });
-  assert.deepEqual(parseReviewRecord("[軽] `-`: 変数名が分かりにくい"), { weight: "軽", rule: undefined, text: "変数名が分かりにくい" });
+  assert.deepEqual(parseReviewRecord("[軽] `-`: 変数名が分かりにくい"), { weight: "軽", rule: undefined, skipped: false, text: "変数名が分かりにくい" });
 });
 
 test("parseReviewRecord: 書式に合わない行は理由を返す", () => {
@@ -26,6 +26,14 @@ test("parseReviewRecord: 書式に合わない行は理由を返す", () => {
   ]) {
     assert.equal(typeof parseReviewRecord(line), "string", line);
   }
+});
+
+test("skippedFindingsPr: 見送りの行だけを PR の節にし、無ければ空にする", () => {
+  assert.equal(
+    skippedFindingsPr(handoff(["- [軽] `-` 見送り: 変数名が分かりにくい", "- [重] `-`: 直した"])),
+    "### 直さなかった指摘（重要度: 低）\n\n- 変数名が分かりにくい",
+  );
+  assert.equal(skippedFindingsPr(handoff(["- [重] `-`: 直した"])), "");
 });
 
 test("collectReviewRecords: closed を含む複数サイクルの build-NN/handoff.md を集め、patch と他の節は読まない", (t) => {
@@ -60,7 +68,7 @@ test("collectReviewRecords: 読めない行は unparsed、「なし」は捨て�
 });
 
 const record = (cycleName: string, weight: "重" | "軽", rule: string | undefined): ReviewRecord => ({
-  cycle: cycleName, build: "build-01", source: "build-01/handoff.md", weight, rule, text: "x",
+  cycle: cycleName, build: "build-01", source: "build-01/handoff.md", weight, rule, skipped: false, text: "x",
 });
 
 test("ruleHits: rule ごとに回数・重い指摘・出どころを数え、rule の無い記録は数えない", () => {

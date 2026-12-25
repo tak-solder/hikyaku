@@ -37,7 +37,7 @@ function gate(overrides: Partial<StepDefinition>): StepDefinition {
 const ASK_SETTINGS: AskSettings = {
   gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
   reviews: {
-    userStories: true, architecture: true, tasklist: true, plan: true, testSpec: true, code: true,
+    userStories: true, architecture: true, tasklist: true, plan: true, code: true,
     security: "recommended", retrospective: "auto", validate: "manual",
   },
 };
@@ -361,8 +361,7 @@ test("builder: G7 は plan_gate で確認として外せる", (t) => {
     succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
     write(directory, `${BUILD}/issue.md`);
     write(directory, `${BUILD}/plan.md`);
-    step(t, directory, "report", "build-01", "plan", "001", "--result", "done", "--peak", "350k");
-    const next = step(t, directory, "report", "build-01", "plan-review", "001", "--result", "done", "--findings", "0", "--adopted", "0");
+    const next = step(t, directory, "report", "build-01", "plan", "001", "--result", "done", "--peak", "350k");
     assert.equal(next.step, expected);
     if (expected === "G7") assert.equal(next.approval, "confirm");
     else assert.ok(statuses(directory, "build-01").includes("G7:off"));

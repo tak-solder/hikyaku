@@ -216,7 +216,7 @@ register({
     "レビューの対象はコミット済みの差分です。実行する前にローカルでコミットしてください。",
     "",
     "  --round <n>   何回目のレビューか（既定 1）。max_rounds を超えるとエラーにします",
-    "  --context     doc のときだけ。doc-reviewer に渡す context（plan / test-spec など）",
+    "  --context     doc のときだけ。doc-reviewer に渡す context（plan / agreement など）",
     "  --files       doc のときだけ。レビューするファイルと関連ファイルをカンマ区切りで",
     "",
     "起動するコマンド:",
@@ -456,7 +456,7 @@ register({
   maxOperands: 1,
   details: [
     "全サイクル（引数があればそのサイクル）の progress.jsonl から、中間レビュー（planner の review・",
-    "architecture-review・tasklist-review・plan-review・test-spec-review）の done に添えた",
+    "architecture-review・tasklist-review・plan-review）の done に添えた",
     "--findings / --adopted を集め、ステップごとに回数・指摘の件数・反映した件数・採用率を返します。",
     "",
     "件数の無い done（記録を始める前の報告）は「件数なし」として回数にだけ数え、採用率には入れません。",

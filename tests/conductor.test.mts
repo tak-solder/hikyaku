@@ -27,7 +27,7 @@ import { cli, ESCALATION_BODY, snapshot, succeeds, testEnvironment, withoutGh, w
 const settings: AskSettings = {
   gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
   reviews: {
-    userStories: true, architecture: true, tasklist: true, plan: true, testSpec: true, code: true,
+    userStories: true, architecture: true, tasklist: true, plan: true, code: true,
     security: "recommended", retrospective: "auto", validate: "manual",
   },
 };
@@ -559,6 +559,20 @@ architect = "opus"
   assert.equal(modelOf("builder", "001", "1"), "sonnet");
   const asks = JSON.parse(succeeds(directory, "conductor", "asks", "001", "--json"));
   assert.deepEqual(asks.models, { architect: "opus", builder: "sonnet", "close-cycle": "sonnet" });
+});
+
+test("CLI: conductor launch は子のキャッシュの保持時間を --settings の promptCacheTtl で渡し、cache_ttl で変えられる", (t) => {
+  const directory = workspace(t, true);
+  succeeds(directory, "tasklist", "add", "001", "--title", "export", "--peak", "350k");
+  const ttl = () => {
+    const { argv } = JSON.parse(succeedsLaunch(directory, "conductor", "launch", "builder", "001", "1", "--expect-digest", digest(directory), "--json"));
+    return JSON.parse(argv[argv.indexOf("--settings") + 1]).promptCacheTtl;
+  };
+  assert.equal(ttl(), "5m");
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[conductor]\ncache_ttl = "1h"\n');
+  assert.equal(ttl(), "1h");
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[conductor]\ncache_ttl = "10m"\n');
+  assert.equal(cli(directory, "conductor", "asks", "001").status, 1);
 });
 
 for (const [name, content, pattern] of [

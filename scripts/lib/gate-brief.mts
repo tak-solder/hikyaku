@@ -4,7 +4,8 @@
  *   G4  design-delta.md・contracts.md とこのサイクルの ADR が触れるパスを [boundaries] と照合し、外との境界の変更
  *       （同意が要る）と内部の境界の変更（確かめる）を分ける。宣言が無ければ従来どおりの提示（design-delta と指摘への対処）。
  *       contracts.md（外との契約の変更）は、ユーザーが判断する中身そのものなので、あれば全文を添える
- *   G8  test-spec.md の「（解釈）」のシナリオと、どのシナリオの「- 対応:」にも無い受け入れ基準だけを示す
+ *   G8  test-spec.md の「（解釈）」の行・例外（テストで確かめないこと、既存テストの削除や期待値の変更）・どの行にも無い
+ *       受け入れ基準と、plan.md の「このビルドで備えない障害・場面」だけを示す
  *
  * 全文は求められたときに --full で出す。G4 の同意の判定（steps/architect.mts）も boundaryChanges を使う。
  */
@@ -19,7 +20,9 @@ import {
   ISSUE_CRITERIA_HEADING,
   markdownSection,
   referencedCriteria,
-  testSpecScenarios,
+  parseTestSpec,
+  TEST_CHANGES_HEADING,
+  UNTESTED_HEADING,
 } from "./traceability.mts";
 
 /** 境界のパスと、それに当たった設計の文書のパス */
@@ -172,13 +175,22 @@ export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
   return lines.join("\n").trimEnd();
 }
 
+/** plan.md の、備えないと決めた障害・場面の節（テンプレートは skills/builder/references/templates.md） */
+export const NOT_COVERED_HEADING = "このビルドで備えない障害・場面";
+
 export interface G8Brief {
   /** test-spec.md があるか（スキップしたビルドでは false。そのときは plan.md を提示する） */
   testSpec: boolean;
-  /** 見出しに「（解釈）」の印が付いたシナリオ */
-  interpreted: { heading: string; body: string }[];
+  /** 「（解釈）」の印が付いた行 */
+  interpreted: string[];
+  /** テストで確かめないこと */
+  untested: string[];
+  /** 既存テストの削除・スキップ・期待値の変更 */
+  testChanges: string[];
+  /** plan.md の「このビルドで備えない障害・場面」の節。無ければ undefined */
+  notCovered: string | undefined;
   /**
-   * issue.md の「対応する受け入れ基準」のうち、どのシナリオの「- 対応:」にも無いもの。
+   * issue.md の「対応する受け入れ基準」のうち、test-spec.md のどの行（確かめないことを含む）にも無いもの。
    * 追跡できない（番号付きの基準が無い・節が無い・test-spec が無い）ときは undefined
    */
   uncovered: string[] | undefined;
@@ -191,18 +203,22 @@ export function readIfExists(path: string): string | undefined {
 }
 
 export function g8Brief(cycleDirectory: string, buildDirectory: string): G8Brief {
-  const testSpec = readIfExists(join(buildDirectory, "test-spec.md"));
+  const source = readIfExists(join(buildDirectory, "test-spec.md"));
+  const plan = readIfExists(join(buildDirectory, "plan.md")) ?? "";
   const issue = readIfExists(join(buildDirectory, "issue.md")) ?? "";
   const stories = readIfExists(join(cycleDirectory, "planning", "user-stories.md")) ?? "";
-  const scenarios = testSpec === undefined ? [] : testSpecScenarios(testSpec);
+  const spec = parseTestSpec(source ?? "");
   const defined = definedCriteria(stories);
   const referenced = referencedCriteria(issue);
   // 節があっても番号が1つも無ければ追跡できない（「未対応なし」と示して基準を隠さない）
-  const trackable = testSpec !== undefined && defined.length > 0 && referenced !== undefined && referenced.length > 0;
-  const covered = new Set(scenarios.flatMap((scenario) => scenario.criteria));
+  const trackable = source !== undefined && defined.length > 0 && referenced !== undefined && referenced.length > 0;
+  const covered = new Set([...spec.checks, ...spec.untested].flatMap((check) => check.criteria));
   return {
-    testSpec: testSpec !== undefined,
-    interpreted: scenarios.filter((scenario) => scenario.interpreted).map(({ heading, body }) => ({ heading, body })),
+    testSpec: source !== undefined,
+    interpreted: spec.checks.filter((check) => check.interpreted).map((check) => check.text),
+    untested: spec.untested.map((check) => check.text),
+    testChanges: spec.testChanges,
+    notCovered: markdownSection(plan, NOT_COVERED_HEADING),
     uncovered: trackable ? [...new Set(referenced)].filter((id) => !covered.has(id)) : undefined,
     criteriaSection: trackable ? undefined : (markdownSection(issue, "受け入れ基準") ?? markdownSection(issue, ISSUE_CRITERIA_HEADING)),
   };
@@ -210,17 +226,18 @@ export function g8Brief(cycleDirectory: string, buildDirectory: string): G8Brief
 
 export function renderG8Brief(brief: G8Brief, full: { plan: string | undefined; testSpec: string | undefined } | undefined): string {
   const lines: string[] = ["# G8 の提示", ""];
+  const list = (title: string, items: string[]) => {
+    lines.push(`## ${title}`, "", items.length === 0 ? "なし" : items.map((item) => `- ${item}`).join("\n"), "");
+  };
   if (!brief.testSpec) {
     lines.push("test-spec.md がありません（スキップ）。plan.md を提示してください。", "");
   } else {
-    lines.push(`## 解釈で決めた振る舞い（${INTERPRETED_MARK}の印）`, "");
-    if (brief.interpreted.length === 0) lines.push("なし", "");
-    for (const scenario of brief.interpreted) lines.push(`### ${scenario.heading}`, scenario.body, "");
-    if (brief.uncovered !== undefined) {
-      lines.push("## どのシナリオにも対応していない受け入れ基準", "");
-      lines.push(brief.uncovered.length === 0 ? "なし" : brief.uncovered.map((id) => `- ${id}`).join("\n"), "");
-    }
+    list(`解釈で決めた振る舞い（${INTERPRETED_MARK}の印）`, brief.interpreted);
+    list(UNTESTED_HEADING, brief.untested);
+    list(TEST_CHANGES_HEADING, brief.testChanges);
+    if (brief.uncovered !== undefined) list("test-spec.md のどの行にも無い受け入れ基準", brief.uncovered);
   }
+  lines.push(`## ${NOT_COVERED_HEADING}`, "", brief.notCovered ?? "（plan.md に節がありません）", "");
   if (brief.uncovered === undefined && brief.criteriaSection !== undefined) {
     lines.push("## 受け入れ基準（番号で追跡できないので、そのまま示します）", "", brief.criteriaSection, "");
   }

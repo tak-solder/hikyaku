@@ -210,6 +210,28 @@ export function graphEdges(builds: BuildRecord[]): Array<[string, string]> {
 }
 
 /**
+ * まとめても並行して進められるビルドが減らない、直列だけの鎖（ID の並び）。
+ * 完了していないビルドの間で、先行が後続の唯一の依存で、後続が先行に依存する唯一のビルドである辺をつなぐ。
+ * 予測ピークが1セッションに収まるかはここでは見ない（まとめた形で `tokens estimate` が判定する）
+ */
+export function serialChains(builds: BuildRecord[]): string[][] {
+  const open = new Set(builds.filter((build) => !isComplete(build)).map((build) => build.id));
+  const edges = graphEdges(builds).filter(([from, to]) => open.has(from) && open.has(to));
+  const next = new Map(
+    edges.filter(([from, to]) => edges.filter((e) => e[0] === from).length === 1 && edges.filter((e) => e[1] === to).length === 1),
+  );
+  const followers = new Set(next.values());
+  const chains: string[][] = [];
+  for (const start of next.keys()) {
+    if (followers.has(start)) continue;
+    const chain = [start];
+    for (let id = next.get(start); id !== undefined; id = next.get(id)) chain.push(id);
+    chains.push(chain);
+  }
+  return chains;
+}
+
+/**
  * ビルドの状態ごとの Mermaid スタイル。配色は GitHub の PR に合わせる
  * （Merged は紫、Open は緑）。fill が淡色でも暗いテーマで読めるよう、文字色も指定する
  */

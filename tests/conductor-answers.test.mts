@@ -23,7 +23,7 @@ import { cli, cliWith, ESCALATION_BODY, succeeds, temporaryDirectory, testEnviro
 const settings: AskSettings = {
   gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
   reviews: {
-    userStories: true, architecture: true, tasklist: true, plan: true, testSpec: true, code: true,
+    userStories: true, architecture: true, tasklist: true, plan: true, code: true,
     security: "recommended", retrospective: "auto", validate: "manual",
   },
 };

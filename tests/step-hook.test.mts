@@ -35,7 +35,7 @@ test("step hook stop: 手順が run の途中なら、1回だけ止める", (t) 
 
   const blocked = hook(directory, { session_id: SESSION, stop_hook_active: false });
   assert.equal(blocked?.decision, "block");
-  assert.match(blocked?.reason ?? "", /plan-review/);
+  assert.match(blocked?.reason ?? "", /test-spec/);
   assert.match(blocked?.reason ?? "", /step next build-01 001-test/);
 
   assert.equal(hook(directory, { session_id: SESSION, stop_hook_active: true }), undefined, "同じターンの2回目は止めない");
@@ -55,7 +55,6 @@ test("step hook stop: ゲートで止まるのと、非対話規約のブロッ�
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`);
   report(t, directory, "plan", "--result", "done", "--peak", "350k");
-  report(t, directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
 
   const message = 'test-spec を書く前に確認します。\n\n<hikyaku-gate id="questions">\n境界値はどれですか？\n</hikyaku-gate>';
   assert.equal(hook(directory, { session_id: SESSION, last_assistant_message: message }), undefined);
@@ -63,7 +62,7 @@ test("step hook stop: ゲートで止まるのと、非対話規約のブロッ�
 
   write(directory, `${BUILD}/test-spec.md`);
   report(t, directory, "test-spec", "--result", "done");
-  report(t, directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(t, directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   assert.equal(hook(directory, { session_id: SESSION }), undefined, "G8 は gate なので止まってよい");
 });
 
@@ -71,6 +70,8 @@ test("step hook stop: 内部スキルを呼んでいる最中は、呼ばれた�
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`);
   report(t, directory, "plan", "--result", "done", "--peak", "400k");
+  write(directory, `${BUILD}/test-spec.md`);
+  report(t, directory, "test-spec", "--result", "done");
   report(t, directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0", "--peak", "650k");
 
   const blocked = hook(directory, { session_id: SESSION });
@@ -98,7 +99,7 @@ test("step where: 記録のある作業単位と、次の1手を並べる", (t) 
   assert.equal(output.units.length, 1);
   assert.equal(output.units[0].directive.unit, "build-01");
   assert.equal(output.units[0].directive.skill, "builder");
-  assert.equal(output.units[0].directive.step, "plan-review");
+  assert.equal(output.units[0].directive.step, "test-spec");
   assert.match(output.units[0].next, /step next build-01 001-test$/);
 });
 
@@ -123,16 +124,15 @@ test("conductor parse: 子の手順の位置を返し、ブロックとの食い
 
   const done = parse(directory, "<hikyaku-done next=\"\">\nPR を作りました\n</hikyaku-done>");
   assert.equal(done.step?.["unit"], "build-01");
-  assert.equal(done.step?.["step"], "plan-review");
+  assert.equal(done.step?.["step"], "test-spec");
   assert.match(done.stepProblems[0] ?? "", /手順は終わっていません/);
 
   const early = parse(directory, '<hikyaku-gate id="G8">\n承認しますか？\n</hikyaku-gate>');
   assert.match(early.stepProblems[0] ?? "", /G8 で止まりましたが/);
 
-  report(t, directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   write(directory, `${BUILD}/test-spec.md`);
   report(t, directory, "test-spec", "--result", "done");
-  report(t, directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(t, directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   const gate = parse(directory, '<hikyaku-gate id="G8">\n承認しますか？\n</hikyaku-gate>');
   assert.deepEqual(gate.stepProblems, []);
   assert.equal(gate.step?.["ask"], "G8");
@@ -197,10 +197,9 @@ test("conductor parse / step hook: run のステップの中から呼んだ buil
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`);
   report(t, directory, "plan", "--result", "done", "--peak", "350k");
-  report(t, directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   write(directory, `${BUILD}/test-spec.md`);
   report(t, directory, "test-spec", "--result", "done");
-  report(t, directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(t, directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   report(t, directory, "G8", "--result", "approved", "--input", "OK");
   // implement の途中で、想定外の依存が見つかって build-manager を呼んだ
   for (const step of ["load", "scope", "estimate", "dry-run", "tasklist-review"]) {
@@ -272,10 +271,9 @@ test("step hook stop: セッションの切り替え（handover）を記録し�
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`);
   report(t, directory, "plan", "--result", "done", "--peak", "350k");
-  report(t, directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   write(directory, `${BUILD}/test-spec.md`);
   report(t, directory, "test-spec", "--result", "done");
-  report(t, directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(t, directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   report(t, directory, "G8", "--result", "approved", "--input", "承認");
   assert.equal(hook(directory, { session_id: SESSION })?.decision, "block", "implement の手前で終えようとすると引き止める");
 

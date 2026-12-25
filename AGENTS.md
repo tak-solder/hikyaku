@@ -20,7 +20,7 @@
 
 ### 引き継ぎを会話の外に出す
 
-4. **セッションごとに読む量を絞る。** 各フェーズは別のセッションで動き、引き継ぎはファイルで行います。全文を読むのは設計するフェーズで、実装するフェーズには必要な節へのポインタだけを渡します。大量に読む作業はサブエージェントに委任し、結論だけを返させます。ビルドの大きさは予測ピーク（メインセッションのコンテキストの予測）で判定します。
+4. **セッションごとに読む量を絞る。** 各フェーズは別のセッションで動き、引き継ぎはファイルで行います。全文を読むのは設計するフェーズで、実装するフェーズには必要な節へのポインタだけを渡します。大量に読む作業はサブエージェントに委任し、結論だけを返させます。ビルドの大きさは予測ピーク（メインセッションのコンテキストの予測）で判定し、分けるのは、収まらないとき・並行に進められるとき・移行の段階を別々にリリースしないと本番データを守れないときに限ります。
 5. **知見の置き場は、読み込まれ方で選ぶ。** 読まれる頻度が、使われる頻度を上回る場所に載せません。重要度（害が成果物に残るなら高、セッションのコストなら中、すぐ直せるなら低）で残すものを絞り、なくす（リファクタ） → 機械で防ぐ → パス指定の rule → スキル → `conventions` → `overview` / `decisions` / `constraints` の順に当てはめます。低はどこにも書かせません。書かれた基準を、機械の検査やリファクタへ移す経路も持たせてください。基準の正は `skills/close-cycle/references/persistence.md` です。
 
 ### ずれに気づけて、直せるようにする
@@ -74,6 +74,7 @@
   - ADR・constraints の「受け入れたこと」の行の書式（1件1行、行末の `（拠り所: \`<参照>\`）`）は、テンプレートと `premises.mts` の `parseAcceptedSection` が組です
   - 行き詰まりの報告の3つの節（試したこと / 問題を変える選択肢と `失うもの:` / 推奨）は、`scripts/lib/escalation.mts` と、テンプレート（`skills/builder/references/templates.md` の return.md・`skills/builder/references/retry-policy.md`・`skills/conductor/references/headless-protocol.md`）が組です
   - 基準の理由の行末 `（防ぐ: … / 立つ: … / 重要度: 高|中）` と「レビューの記録」の行は、`persistence.md`・テンプレート（builder の templates.md・retrospective の write.md）と、`promotions.mts` の `parseCriterionReasons`・`review-records.mts` の `parseReviewRecord` が組です
+  - test-spec.md の見出しと行の形（`- US-1.1（解釈）: …`）と、plan.md の「このビルドで備えない障害・場面」の見出しは、テンプレート（`skills/builder/steps/test-spec.md`・`skills/builder/references/templates.md`）と、`traceability.mts` の `parseTestSpec`・`gate-brief.mts` の `NOT_COVERED_HEADING` が組です
   - G10 の同意が要る変更の判定は `promotions.mts` の `consentChanges` だけに置き、G10 の consent・write の accepts・promotions の approval が同じ判定を使います
   - `（ask: delegation）`・`（ask: deferred-consent）`・`（ask: spike）` は consent の種別でユーザーに固定し、`[conductor] delegate` の対象にしません
   - PR 本文の事実の節（`diff facts --format pr`・`ledger pr-section` など）は CLI の出力を貼り、スキルの指示文で書き写させません。各フェーズの PR の手順は `pr body`（`scripts/commands/pr-body.mts`）を通して貼るので、節を足すときは `pr body` に足してください

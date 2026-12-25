@@ -72,15 +72,22 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run security build-{NN} 
   `args.spike` が true（スパイクのサイクル）なら、実験のコードがマージされる・PR に入るという指摘は採らない（pr で
   `spike record` が外す）。実験のコードの中身への指摘は、結果（results.md）の正しさに関わるものだけを採る。
   前ラウンドの保留も確認し、未解決なら今回の指摘に含める
-- [ ] 採った指摘ごとに、重さと引いた rule（無ければ `-`）を控え、handoff の「レビューの記録」に書く
-  （重さと行の形は `${CLAUDE_PLUGIN_ROOT}/skills/close-cycle/references/persistence.md` の「レビューの記録」）
+- [ ] 妥当な指摘に重要度（高・中・低）を付け、採否を決める（基準は `${CLAUDE_PLUGIN_ROOT}/skills/close-cycle/references/persistence.md` の
+  「1. 重要度を決める」と「レビューの記録」）
+  - 高・中は直す。**低は直さない。** 直すたびに差分が増え、まれな場面への備えが積み上がって読みにくくなる
+  - plan.md の「このビルドで備えない障害・場面」に当たる指摘は採らない。ただし、本番のデータを壊す・情報が漏れるなど
+    高に当たるなら、備えないとした判断のほうを疑い、直す
+  - 直すときも、指摘の場面を塞ぐ最小の変更にする。新しい層・再試行・設定を足さない
+  - 直さなかった低の指摘は、handoff の「レビューの記録」に `見送り` を付けて書く。`pr body` が PR 本文に並べる
+- [ ] 記録する指摘ごとに、重さと引いた rule（無ければ `-`）を控え、handoff の「レビューの記録」に書く
+  （統合の回では handoff のステップが無いので、既にある handoff.md の節に足す）
 - [ ] 有効な種類ごとに、対応と次のラウンドを解決する
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review action {code|security} build-{NN} {cycle} --round {n} {判定したフラグ} --json
 ```
 
-妥当かつ承認済みスコープ内の指摘には `--has-findings`、自動修正できない懸念には `--uncertain`、
+承認済みスコープ内で直すと決めた（高・中の）指摘には `--has-findings`、自動修正できない懸念には `--uncertain`、
 前回から繰り返した指摘には `--repeated` を添える。妥当性・重複は自分で判断し、回数の比較は CLI に任せる。
 
 | action | すること |

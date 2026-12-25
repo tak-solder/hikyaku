@@ -131,7 +131,7 @@ test("CLI: tasklist は不明なオプションと余分な引数を拒否し、
   assert.match(succeeds(directory, "tasklist", "update", "001", "--id", "1", "--peak", "375k", "--dry-run"), /予測ピーク: 375k/);
   const dryRun = succeeds(directory, "tasklist", "add", "001", "--title", "API", "--deps=1", "--dry-run");
   assert.match(dryRun, /build-02 を追加します（予測ピーク: なし \/ 依存: build-01）/);
-  assert.match(dryRun, /この1件だけを反映/);
+  assert.match(dryRun, /この操作だけを反映/);
   assert.deepEqual(snapshot(directory), before);
   assert.match(succeeds(directory, "tasklist", "add", "001", "--title", "API", "--deps=1"), /build-02 を追加しました/);
 });

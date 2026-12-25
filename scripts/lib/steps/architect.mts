@@ -105,6 +105,16 @@ function designChanges(ctx: StepContext): boolean {
   return roundOf(ctx) !== "add" || !skipped(ctx, "design-change");
 }
 
+/**
+ * この回で設計のレビューを終えたあとに、設計をやり直したか。レビューは1つの回に1回だけなので、やり直しても回し直さず、
+ * G4 で「レビューを経ていない変更」として分けて示す（build-manager の revisedAfterReview と同じ考え方）
+ */
+function revisedAfterReview(ctx: StepContext): boolean {
+  const events = currentEvents(ARCHITECT_STEPS, ctx.events).filter((event) => event.skill === "architect" && event.result === "done");
+  const reviewed = events.map((event) => event.step).lastIndexOf("architecture-review");
+  return reviewed !== -1 && events.slice(reviewed + 1).some((event) => ["questions", "options", "adr", "design-delta"].includes(event.step));
+}
+
 const mode = (ctx: StepContext) => ({ round: roundOf(ctx) });
 
 /** 差し戻しからの再設計の回は、委任の前提が崩れたあとなので G3・G4 をユーザーが行う（US-14.4） */
@@ -506,7 +516,7 @@ export const ARCHITECT_STEPS: SkillSteps = {
       id: "architecture-review",
       kind: "run",
       title: "doc-reviewer による設計のレビュー",
-      when: (ctx) => designChanges(ctx) && ctx.config.reviews.architecture,
+      when: (ctx) => designChanges(ctx) && ctx.config.reviews.architecture && !revisedAfterReview(ctx),
       countsFindings: true,
     },
     {

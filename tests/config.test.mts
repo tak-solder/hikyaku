@@ -232,6 +232,14 @@ test("設定: v3 で廃止した [context] の目安と帯のキーは、移行�
   }
 });
 
+test("設定: v4 で廃止した test_spec_review は、plan_review への移行を示して止める", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\ntest_spec_review = false\n');
+  const result = cli(directory, "config");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /test_spec_review は v4 で廃止しました[\s\S]*plan_review/);
+});
+
 test("設定: v3 で廃止した bp_max と [bp_actual] は、移行先を示して止める", (t) => {
   const directory = workspace(t);
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbp_max = 8\n');

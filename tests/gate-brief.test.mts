@@ -7,62 +7,50 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { g8Brief, renderG4Brief, renderG8Brief, type G4Brief, type G8Brief } from "../scripts/lib/gate-brief.mts";
-import { INTERPRETED_MARK, markdownSection, testSpecScenarios } from "../scripts/lib/traceability.mts";
+import { g8Brief, NOT_COVERED_HEADING, renderG4Brief, renderG8Brief, type G4Brief, type G8Brief } from "../scripts/lib/gate-brief.mts";
+import { INTERPRETED_MARK, markdownSection, parseTestSpec, TEST_CHANGES_HEADING, TEST_CHECKS_HEADING, UNTESTED_HEADING } from "../scripts/lib/traceability.mts";
 import { cli, succeeds, temporaryDirectory, workspace, write } from "./helpers.mts";
 
 const FENCE = "```";
 
 // ---------------------------------------------------------------------------
-// testSpecScenarios
+// parseTestSpec
 
-test("testSpecScenarios: ### 見出しごとに見出し・本文・対応の番号を読む", () => {
-  const scenarios = testSpecScenarios([
-    "# Build 03: x テストシナリオ",
-    "",
-    "## boundaryChanges",
-    "",
-    "### boundaryChanges: 外との境界に当たる",
-    "- 対応: US-12.1",
-    "- Given: a",
-    "",
-    "### g8Brief: 番号なし",
-    "- 対応: US-12.2, US-12.4",
-    "- Then: b",
-    "",
-  ].join("\n"));
-  assert.equal(scenarios.length, 2);
-  assert.equal(scenarios[0]?.heading, "boundaryChanges: 外との境界に当たる");
-  assert.deepEqual(scenarios[0]?.criteria, ["US-12.1"]);
-  assert.equal(scenarios[0]?.body, "- 対応: US-12.1\n- Given: a");
-  assert.deepEqual(scenarios[1]?.criteria, ["US-12.2", "US-12.4"]);
+/** test-spec.md を組み立てる */
+const spec = (checks: string[], untested: string[] = ["なし"], changes: string[] = ["なし"]): string => [
+  "# Build 03: x テスト仕様", "",
+  `## ${TEST_CHECKS_HEADING}`, "", ...checks.map((line) => `- ${line}`), "",
+  "## 例外", "",
+  `### ${UNTESTED_HEADING}`, "", ...untested.map((line) => `- ${line}`), "",
+  `### ${TEST_CHANGES_HEADING}`, "", ...changes.map((line) => `- ${line}`), "",
+].join("\n");
+
+test("parseTestSpec: 行頭の番号だけを対応として読み、本文の番号は数えない", () => {
+  const parsed = parseTestSpec(spec(["US-12.1: 外との境界に当たる", "US-12.2, US-12.4: US-9.9 と同じ順に並ぶ", "—: 補助"]));
+  assert.deepEqual(parsed.checks.map((check) => check.criteria), [["US-12.1"], ["US-12.2", "US-12.4"], []]);
+  assert.deepEqual(parsed.untested, []);
+  assert.deepEqual(parsed.testChanges, []);
 });
 
-test("testSpecScenarios: 見出しの末尾の「（解釈）」で interpreted が立つ", () => {
-  const scenarios = testSpecScenarios("### render: 迷う形は外に倒す（解釈）\n- 対応: —\n\n### render: 要約を出す\n- 対応: —\n");
-  assert.deepEqual(scenarios.map((scenario) => scenario.interpreted), [true, false]);
+test("parseTestSpec: 番号の後ろの「（解釈）」（半角も）だけを印と読み、字下げの続きを含める", () => {
+  const parsed = parseTestSpec(spec(["US-1.1（解釈）: 空行を区切りとみなす\n  基準に扱いが無い", "US-1.2 (解釈): y", "US-1.3: 本文の（解釈）は印ではない"]));
+  assert.deepEqual(parsed.checks.map((check) => check.interpreted), [true, true, false]);
+  assert.match(parsed.checks[0]?.text ?? "", /区切りとみなす 基準に扱いが無い/);
   assert.equal(INTERPRETED_MARK, "（解釈）");
 });
 
-test("testSpecScenarios: 半角の括弧の印も拾い、シナリオの中の小見出し（####）の後ろの対応も落とさない", () => {
-  const scenarios = testSpecScenarios("### parse: x (解釈)\n#### 補足\n- 対応: US-1.2\n- 解釈: y\n");
-  assert.equal(scenarios.length, 1);
-  assert.equal(scenarios[0]?.interpreted, true);
-  assert.deepEqual(scenarios[0]?.criteria, ["US-1.2"]);
-  assert.match(scenarios[0]?.body ?? "", /#### 補足/);
-});
-
-test("testSpecScenarios: 本文にはコードブロックも含め、その中の対応の番号は数えない", () => {
-  const scenarios = testSpecScenarios(["### a: 期待値（解釈）", "- 対応: US-1.1", FENCE + "json", "{\"ok\": true}", "- 対応: US-9.9", FENCE, ""].join("\n"));
-  assert.match(scenarios[0]?.body ?? "", /\{"ok": true\}/);
-  assert.deepEqual(scenarios[0]?.criteria, ["US-1.1"]);
+test("parseTestSpec: 例外の節を読み、コードブロックの中は読まない", () => {
+  const parsed = parseTestSpec(`${spec(["US-1.1: a"], ["US-1.2: 外部の画面なので手で確かめる"], ["`tests/a.test.ts`: 仕様の変更で期待値を変える"])}\n${FENCE}\n## ${TEST_CHECKS_HEADING}\n- US-9.9: 例\n${FENCE}\n`);
+  assert.equal(parsed.checks.length, 1);
+  assert.deepEqual(parsed.untested.map((check) => check.criteria), [["US-1.2"]]);
+  assert.deepEqual(parsed.testChanges, ["`tests/a.test.ts`: 仕様の変更で期待値を変える"]);
 });
 
 test("g8Brief: 「対応する受け入れ基準」の節に番号が1つも無ければ追跡できない扱いにする", (t) => {
   const { cycle, build } = buildDirectory(t, {
     stories: STORIES,
     issue: "# Build 03\n\n## 対応する受け入れ基準\n\nなし\n\n## 受け入れ基準\n\n- [ ] 基準の文\n",
-    testSpec: "### a: 1\n- 対応: —\n",
+    testSpec: spec(["—: 1"]),
   });
   const brief = g8Brief(cycle, build);
   assert.equal(brief.uncovered, undefined);
@@ -73,28 +61,6 @@ test("markdownSection: コードブロックの中の # の行で節を切らな
   const issue = ["## 受け入れ基準", "", "- [ ] a", FENCE + "bash", "# setup", FENCE, "- [ ] b", "", "## 次", "x"].join("\n");
   assert.equal(markdownSection(issue, "受け入れ基準"), ["- [ ] a", FENCE + "bash", "# setup", FENCE, "- [ ] b"].join("\n"));
   assert.equal(markdownSection(`${FENCE}\n## 受け入れ基準\n${FENCE}\n`, "受け入れ基準"), undefined);
-});
-
-test("testSpecScenarios: 印の無い既存の test-spec.md は解釈 0 件として読め、「- 対応: —」は番号を持たない", () => {
-  const scenarios = testSpecScenarios("### a: 1\n- 対応: —\n\n### b: 2\n- 対応: US-1.1\n\n### c: 3\n- 対応: US-1.2\n");
-  assert.equal(scenarios.length, 3);
-  assert.ok(scenarios.every((scenario) => !scenario.interpreted));
-  assert.deepEqual(scenarios[0]?.criteria, []);
-});
-
-test("testSpecScenarios: コードブロックの中の見出しと番号は読まない", () => {
-  const scenarios = testSpecScenarios([
-    "### a: 実在する",
-    "- 対応: US-12.1",
-    FENCE,
-    "### {メソッド名}: {シナリオ名}（解釈）",
-    "- 対応: US-1.1",
-    FENCE,
-    "",
-  ].join("\n"));
-  assert.equal(scenarios.length, 1);
-  assert.deepEqual(scenarios[0]?.criteria, ["US-12.1"]);
-  assert.equal(scenarios[0]?.interpreted, false);
 });
 
 // ---------------------------------------------------------------------------
@@ -123,30 +89,31 @@ function buildDirectory(t: TestContext, files: BuildFiles): { cycle: string; bui
 const STORIES = "# ストーリー\n\n- [ ] US-3.1: a\n- [ ] US-3.2: b\n- [ ] US-3.3: c\n";
 const ISSUE = "# Build 03\n\n## 対応する受け入れ基準\n\n- US-3.1, US-3.2, US-3.3\n\n## 受け入れ基準\n\n- [ ] 基準の文\n";
 
-test("g8Brief: 「（解釈）」のシナリオだけを見出しと本文で返す", (t) => {
+test("g8Brief: 解釈の行・例外・備えない場面を返す", (t) => {
   const { cycle, build } = buildDirectory(t, {
     stories: STORIES,
     issue: ISSUE,
-    testSpec: [
-      "### parse: 1\n- 対応: US-3.1\n",
-      "### parse: 空行を区切りとみなす（解釈）\n- 対応: US-3.2\n- 解釈: 空行の扱いは基準に無いので区切りとした\n",
-      "### parse: 3\n- 対応: US-3.3\n",
-      "### parse: 4\n- 対応: —\n",
-    ].join("\n"),
+    testSpec: spec(
+      ["US-3.1: 1", "US-3.2（解釈）: 空行を区切りとみなす"],
+      ["US-3.3: 外部の画面なので手で確かめる"],
+      ["`tests/a.test.ts`: 期待値を変える"],
+    ),
+    plan: `# plan\n\n## ${NOT_COVERED_HEADING}\n\n- 停電\n\n## 実装の単位\n`,
   });
   const brief = g8Brief(cycle, build);
   assert.equal(brief.testSpec, true);
-  assert.equal(brief.interpreted.length, 1);
-  assert.equal(brief.interpreted[0]?.heading, "parse: 空行を区切りとみなす（解釈）");
-  assert.match(brief.interpreted[0]?.body ?? "", /- 解釈:/);
-  assert.deepEqual(brief.uncovered, []);
+  assert.deepEqual(brief.interpreted, ["US-3.2（解釈）: 空行を区切りとみなす"]);
+  assert.deepEqual(brief.untested, ["US-3.3: 外部の画面なので手で確かめる"]);
+  assert.deepEqual(brief.testChanges, ["`tests/a.test.ts`: 期待値を変える"]);
+  assert.equal(brief.notCovered, "- 停電");
+  assert.deepEqual(brief.uncovered, [], "確かめないと書いた基準は、書き漏れとは分ける");
 });
 
-test("g8Brief: どのシナリオの対応にも無い受け入れ基準を返す", (t) => {
+test("g8Brief: どの行にも無い受け入れ基準を返す", (t) => {
   const { cycle, build } = buildDirectory(t, {
     stories: STORIES,
     issue: ISSUE,
-    testSpec: "### a: 1\n- 対応: US-3.1\n\n### b: 2\n- 対応: US-3.3\n",
+    testSpec: spec(["US-3.1: 1", "US-3.3: 2"]),
   });
   const brief = g8Brief(cycle, build);
   assert.deepEqual(brief.uncovered, ["US-3.2"]);
@@ -158,7 +125,7 @@ test("g8Brief: user-stories.md に番号付きの基準が無ければ、受け�
   const { cycle, build } = buildDirectory(t, {
     stories: "# ストーリー\n\n- [ ] ログインできる\n",
     issue: "# Build 03\n\n## 受け入れ基準\n\n- [ ] ログインできる\n\n## 参照する設計ドキュメント\n\n- x\n",
-    testSpec: "### a: 1\n- 対応: —\n",
+    testSpec: spec(["—: 1"]),
   });
   const brief = g8Brief(cycle, build);
   assert.equal(brief.uncovered, undefined);
@@ -169,7 +136,7 @@ test("g8Brief: issue.md に「対応する受け入れ基準」の節が無け�
   const { cycle, build } = buildDirectory(t, {
     stories: STORIES,
     issue: "# Build 03\n\n## 受け入れ基準\n\n- [ ] 基準の文\n",
-    testSpec: "### a: 1\n- 対応: US-3.1\n",
+    testSpec: spec(["US-3.1: 1"]),
   });
   const brief = g8Brief(cycle, build);
   assert.equal(brief.uncovered, undefined);
@@ -258,16 +225,18 @@ test("renderG4Brief: contracts.md は --full が無くても全文を添え、de
   assert.ok(full.indexOf("contracts.md（") < full.indexOf("design-delta.md（全文）"));
 });
 
-const G8_BASE: G8Brief = { testSpec: true, interpreted: [], uncovered: [], criteriaSection: undefined };
+const G8_BASE: G8Brief = { testSpec: true, interpreted: [], untested: [], testChanges: [], notCovered: undefined, uncovered: [], criteriaSection: undefined };
 
-test("renderG8Brief: 解釈のシナリオと未対応の基準だけを示す", () => {
+test("renderG8Brief: 解釈の行と未対応の基準、例外と備えない場面の節を示す", () => {
   const text = renderG8Brief({
     ...G8_BASE,
-    interpreted: [{ heading: "parse: 空行を区切りとみなす（解釈）", body: "- 解釈: x" }],
+    interpreted: ["US-3.1（解釈）: x"],
     uncovered: ["US-3.2"],
   }, undefined);
-  assert.match(text, /### parse: 空行を区切りとみなす（解釈）\n- 解釈: x/);
+  assert.match(text, /- US-3\.1（解釈）: x/);
   assert.match(text, /- US-3\.2/);
+  assert.match(text, /テストで確かめないこと\n\nなし/);
+  assert.match(text, /plan\.md に節がありません/);
 });
 
 test("renderG8Brief: 追跡できないときは受け入れ基準の節を出す", () => {
@@ -277,9 +246,9 @@ test("renderG8Brief: 追跡できないときは受け入れ基準の節を出�
 });
 
 test("renderG8Brief: test-spec が無ければ plan.md を提示する旨を出し、未対応の一覧は出さない", () => {
-  const text = renderG8Brief({ testSpec: false, interpreted: [], uncovered: undefined, criteriaSection: "- [ ] a" }, undefined);
+  const text = renderG8Brief({ ...G8_BASE, testSpec: false, uncovered: undefined, criteriaSection: "- [ ] a" }, undefined);
   assert.match(text, /plan\.md を提示してください/);
-  assert.doesNotMatch(text, /対応していない受け入れ基準/);
+  assert.doesNotMatch(text, /どの行にも無い受け入れ基準/);
 });
 
 // ---------------------------------------------------------------------------
@@ -292,14 +261,14 @@ test("gate brief G8: 要約は解釈と未対応だけで、--full で plan.md �
   write(directory, `${BUILD}/planning/user-stories.md`, STORIES);
   write(directory, `${BUILD}/build-03/issue.md`, ISSUE);
   write(directory, `${BUILD}/build-03/plan.md`, "# plan 本文\n");
-  write(directory, `${BUILD}/build-03/test-spec.md`, "### a: 印なし\n- 対応: US-3.1, US-3.3\n\n### b: 解釈した（解釈）\n- 対応: —\n- 解釈: y\n");
+  write(directory, `${BUILD}/build-03/test-spec.md`, spec(["US-3.1, US-3.3: 印なし", "—（解釈）: 解釈した"]));
   const brief = succeeds(directory, "gate", "brief", "G8", "build-03", "001");
-  assert.match(brief, /b: 解釈した（解釈）/);
+  assert.match(brief, /—（解釈）: 解釈した/);
   assert.match(brief, /- US-3\.2/);
-  assert.doesNotMatch(brief, /a: 印なし/);
+  assert.doesNotMatch(brief, /印なし/);
   const full = succeeds(directory, "gate", "brief", "G8", "build-03", "001", "--full");
   assert.match(full, /# plan 本文/);
-  assert.match(full, /a: 印なし/);
+  assert.match(full, /印なし/);
   const json = JSON.parse(succeeds(directory, "gate", "brief", "G8", "build-03", "001", "--json")) as G8Brief;
   assert.deepEqual(json.uncovered, ["US-3.2"]);
 });

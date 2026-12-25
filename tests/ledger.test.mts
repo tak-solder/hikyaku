@@ -261,8 +261,8 @@ test("timingOf: gate は現在地か記録で来て、承認で過ぎ、前の�
   assert.equal(timing("gate:G8@build-02", timeline({ "build-02": [] }, { current: { "build-02": "G8" } })), "due");
   assert.equal(timing("gate:G8@build-02", timeline({ "build-02": [ev("11:00", "builder", "G8", "rejected")] })), "due");
   assert.equal(timing("gate:G8@build-02", timeline({ "build-02": [ev("11:00", "builder", "G8", "approved")] })), "overdue");
-  // 近似の現在地: test-spec-review まで終えたら次は G8
-  assert.equal(timing("gate:G8@build-02", timeline({ "build-02": [ev("09:00", "builder", "test-spec-review")] })), "due");
+  // 近似の現在地: split まで終えたら次は G8
+  assert.equal(timing("gate:G8@build-02", timeline({ "build-02": [ev("09:00", "builder", "split")] })), "due");
   // architect の add の回: 前の回の G4 の承認では過ぎない
   const add = [ev("09:00", "architect", "G4", "approved"), ev("09:30", "architect", "pr"), { ...ev("11:00", "architect", "*", "restart"), round: "add" },
     ev("11:30", "architect", "survey")];

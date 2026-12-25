@@ -1,7 +1,7 @@
 /**
  * 中間レビューの指摘の採用率 — progress.jsonl の done に残した件数（--findings / --adopted）を集める。
  *
- * プロファイルで外せる中間レビュー（user-stories・architecture・tasklist・plan・test-spec）を残すかを、
+ * プロファイルで外せる中間レビュー（user-stories・architecture・tasklist・plan）を残すかを、
  * 実績で決めるための材料。どのステップを数えるかは、定義の countsFindings が唯一の正。
  * 件数は報告したモデルの申告で、指摘1件の数え方はレビューごとに揺れる（比べるのは同じステップどうし）。
  *

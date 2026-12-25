@@ -169,6 +169,8 @@ export interface ConductorConfig {
   requireApproval: boolean;
   /** conductor ブランチ向けのフェーズの PR にアサインするレビュアー。人間を入れると取り込みが止まる */
   phaseReviewers: string[];
+  /** 子（claude -p）のメインの会話のプロンプトキャッシュの保持時間。settings の promptCacheTtl として渡す */
+  cacheTtl: CacheTtl;
   /** レビューの依頼や CI を待つ上限（分）。0 なら待たずにその場で判定する */
   reviewTimeoutMinutes: number;
   /** 子のモデル（全フェーズの既定）。未指定なら Claude Code の既定に任せる */
@@ -189,6 +191,10 @@ export interface ConductorConfig {
  */
 export const MAX_PARALLEL_ENV = "HIKYAKU_CONDUCTOR_MAX_PARALLEL";
 
+/** Claude Code の promptCacheTtl が受け付ける値 */
+export const CACHE_TTLS = ["5m", "1h"] as const;
+export type CacheTtl = (typeof CACHE_TTLS)[number];
+
 export const DEFAULT_CONDUCTOR: ConductorConfig = {
   escalate: [],
   delegate: [],
@@ -196,6 +202,7 @@ export const DEFAULT_CONDUCTOR: ConductorConfig = {
   budgetPerRun: 0,
   requireApproval: false,
   phaseReviewers: [],
+  cacheTtl: "5m",
   reviewTimeoutMinutes: 15,
   model: undefined,
   models: {},

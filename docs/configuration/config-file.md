@@ -129,8 +129,7 @@ security_review = "on"
 | `user_stories_review` | bool | doc-reviewer（user-stories） |
 | `architecture_review` | bool | doc-reviewer（architecture） |
 | `tasklist_review` | bool | doc-reviewer（tasklist） |
-| `plan_review` | bool | doc-reviewer（plan） |
-| `test_spec_review` | bool | doc-reviewer（test-spec） |
+| `plan_review` | bool | doc-reviewer（plan。plan.md と test-spec.md を1回で見る） |
 | `code_review` | bool | コードレビュー（[review]） |
 | `security_review` | `off` / `recommended` / `on` | セキュリティレビュー（[review]） |
 | `retrospective` | `skip` / `prompt` / `auto` | 振り返りの実行 |
@@ -383,7 +382,7 @@ merge_ratio = "66.7%"
 
 `limit` は、1ビルドのメインセッションのコンテキストがこれを超えないようにする上限です。`"600k"` や `"1.2m"` のように単位を付けた文字列か、`600000` のような整数で書きます。単位を付けるときは引用符が必要です。引用符の無い `600k` は TOML として正しくないためです。
 
-ユーザーが決めるのは `limit` だけで、予測ピーク（[BUILD](../workflow/build.md#予測ピーク)）の判定の帯は、そこに割合を掛けて求めます。見積もりの上限は `limit × estimate_ratio`（既定 540k）で、architect がビルドを割るときと `tokens estimate` の判定では、予測ピークがこれを超えたら分割を検討します（原則として分割する）。builder が plan.md から見積もり直した予測ピークは、`limit` を超えたときだけ、分割の検討に進むかを聞かれます（[BUILD](../workflow/build.md#実装計画とテストシナリオ)）。統合の目安は `limit × merge_ratio`（既定は 2/3 で 400k）で、これ未満なら統合を検討します（推奨のみ）。見積もりの上限を `limit` より低くしておくのは、見積もりが外れることへの余裕です。v3 の最初のサイクルでは、plan の予測ピークが実測より最大で約 20% 低く出ました。割合は `"90%"` か `0.9` の形で書き、`merge_ratio` は `estimate_ratio` より小さくします。ほとんどの場合は変える必要がありません。
+ユーザーが決めるのは `limit` だけで、予測ピーク（[BUILD](../workflow/build.md#予測ピーク)）の判定の帯は、そこに割合を掛けて求めます。見積もりの上限は `limit × estimate_ratio`（既定 540k）で、architect がビルドを割るときと `tokens estimate` の判定では、予測ピークがこれを超えたら分割を検討します（原則として分割する）。builder が plan.md から見積もり直した予測ピークは、`limit` を超えたときだけ、分割の検討に進むかを聞かれます（[BUILD](../workflow/build.md#実装計画とテスト仕様)）。統合の目安は `limit × merge_ratio`（既定は 2/3 で 400k）で、これ未満なら統合を検討します（推奨のみ）。見積もりの上限を `limit` より低くしておくのは、見積もりが外れることへの余裕です。v3 の最初のサイクルでは、plan の予測ピークが実測より最大で約 20% 低く出ました。割合は `"90%"` か `0.9` の形で書き、`merge_ratio` は `estimate_ratio` より小さくします。ほとんどの場合は変える必要がありません。
 
 builder の区切り（G8 の提示・実装開始前・レビュー前）では、`step next` が完了時点の見込みを `limit` と比べ、継続・セッションの切り替え・分割のどれかを推奨します（[BUILD](../workflow/build.md#コンテキストの区切り)）。区切りごとの目安を設定する必要はありません。
 
@@ -429,6 +428,7 @@ budget_per_run = 0   # 子の呼び出し1回ごとの費用の上限（USD）�
 require_approval = false  # true なら、PR を conductor ブランチに取り込む条件に承認（Approve）を加える
 phase_reviewers = []      # conductor ブランチ向けのフェーズの PR にアサインするレビュアー
 review_timeout = 15       # レビューの依頼や CI を待つ上限（分）。0 なら待たずにその場で判定する
+cache_ttl = "5m"          # 子のメインの会話のプロンプトキャッシュの保持時間（"5m" か "1h"）
 max_parallel = 1          # 同時に走らせるビルドの子の数（1 以上、上限なし）。環境変数 HIKYAKU_CONDUCTOR_MAX_PARALLEL が優先する
 # worktree_setup = "npm ci"  # 子の worktree を作った直後に、その中で実行するコマンド（依存関係のインストールなど）
 # model = "sonnet"   # 子のモデル（全フェーズの既定）。未指定なら Claude Code の既定
@@ -450,6 +450,8 @@ max_parallel = 1          # 同時に走らせるビルドの子の数（1 以�
 `require_approval` を `true` にすると、監督がフェーズの PR を取り込む条件に、1人以上の承認があり、変更の要求が残っていないことが加わります。承認の有無は、レビュアーごとに承認・変更の要求・取り下げのうち最新のもので判定します。コメントだけのレビューは判定を変えません。子の PR はあなたの `gh` の認証で作られるので、承認できるのはあなた以外のレビュアーです。
 
 `model` と `[conductor.models]` の値は、`claude --model` に渡すモデル名（`opus` / `sonnet` のような別名か、正式なモデル名）です。`[conductor.models]` のキーは `architect` / `builder` / `close-cycle` だけで、それ以外はエラーになります。`models = "opus"` のようにテーブル以外で書いた場合もエラーになります。効くのは子のセッション本体だけです。子の中で起動されるサブエージェントは、環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` を設定していればそのモデルで、していなければ子のセッションと同じモデルで動きます。ただし cycle-scanner だけは haiku に固定しています。
+
+`cache_ttl` は、子の `claude -p` に Claude Code の設定 `promptCacheTtl` として渡す値です。キャッシュへの書き込みは、1時間保持のほうが5分保持より高い単価になるので、既定では5分にしています。子が5分を超えて待つ場面（長いテストや、サブエージェントの実装とレビュー）では、キャッシュが切れて次のターンでコンテキスト全体を書き直します。待ちの多いリポジトリでは `"1h"` のほうが安くなることがあります。サブエージェントのキャッシュは変えません。Claude Code v2.1.242 以降で効きます（環境変数 `FORCE_PROMPT_CACHING_5M` と `CLAUDE_CODE_PROMPT_CACHE_TTL` を設定していれば、そちらが優先されます）。
 
 `max_parallel` は、監督が同時に走らせるビルドの子の数です。既定の 1 ではビルドを1件ずつ進め、2 以上にすると依存し合わないビルドをその数まで並べます（[ビルドを並列に進める](../workflow/conductor.md#ビルドを並列に進める)）。上限はありませんが、監督は子の結果を1件ずつ読んで判断するので、並べるほど監督のセッションのコンテキスト、取り込みの衝突とテストの再実行、利用上限への当たりやすさが増えます。1 未満や整数でない値はエラーになります。
 

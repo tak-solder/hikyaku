@@ -35,10 +35,12 @@ import {
 import type { PeakBands } from "./tokens.mts";
 import type { BranchNaming } from "./branch.mts";
 import {
+  CACHE_TTLS,
   checkConductorAsks,
   CONDUCTOR_PHASES,
   DEFAULT_CONDUCTOR,
   MAX_PARALLEL_ENV,
+  type CacheTtl,
   type ConductorConfig,
   type ConductorPhase,
 } from "./conductor.mts";
@@ -98,7 +100,6 @@ export interface Reviews {
   architecture: boolean;
   tasklist: boolean;
   plan: boolean;
-  testSpec: boolean;
   code: boolean;
   security: SecurityReviewMode;
   retrospective: RetrospectiveMode;
@@ -210,7 +211,6 @@ const PROFILES: Record<ProfileName, ProfileDefinition> = {
       architecture: true,
       tasklist: true,
       plan: true,
-      testSpec: true,
       code: true,
       security: "recommended",
       retrospective: "auto",
@@ -234,7 +234,6 @@ const PROFILES: Record<ProfileName, ProfileDefinition> = {
       architecture: false,
       tasklist: false,
       plan: false,
-      testSpec: false,
       code: true,
       security: "recommended",
       retrospective: "skip",
@@ -256,7 +255,6 @@ const PROFILES: Record<ProfileName, ProfileDefinition> = {
       architecture: true,
       tasklist: true,
       plan: true,
-      testSpec: true,
       code: true,
       security: "recommended",
       retrospective: "auto",
@@ -280,7 +278,6 @@ const PROFILES: Record<ProfileName, ProfileDefinition> = {
       architecture: true,
       tasklist: true,
       plan: true,
-      testSpec: true,
       code: true,
       security: "on",
       retrospective: "auto",
@@ -763,7 +760,6 @@ function buildConfigSchema(): TableSpec {
     architecture_review: BOOLEAN,
     tasklist_review: BOOLEAN,
     plan_review: BOOLEAN,
-    test_spec_review: BOOLEAN,
     code_review: BOOLEAN,
     security_review: oneOf(["off", "recommended", "on"]),
     retrospective: oneOf(["skip", "prompt", "auto"]),
@@ -790,6 +786,7 @@ function buildConfigSchema(): TableSpec {
       budget_per_run: numberWhere((value) => value >= 0, "は 0 以上で指定してください（0 は上限なし）"),
       require_approval: BOOLEAN,
       phase_reviewers: REVIEWERS,
+      cache_ttl: oneOf(CACHE_TTLS),
       review_timeout: numberWhere((value) => value >= 0, "は 0 以上で指定してください（0 は待たない）"),
       model: MODEL,
       max_parallel: integerAtLeast(1, `は${MAX_PARALLEL_RANGE}で指定してください（1 は逐次）`),
@@ -970,6 +967,7 @@ function readConductor(table: TomlTable | undefined, env: NodeJS.ProcessEnv = pr
     budgetPerRun: get<number>(table, "budget_per_run") ?? DEFAULT_CONDUCTOR.budgetPerRun,
     requireApproval: get<boolean>(table, "require_approval") ?? DEFAULT_CONDUCTOR.requireApproval,
     phaseReviewers: get<string[]>(table, "phase_reviewers") ?? [],
+    cacheTtl: get<CacheTtl>(table, "cache_ttl") ?? DEFAULT_CONDUCTOR.cacheTtl,
     reviewTimeoutMinutes: get<number>(table, "review_timeout") ?? DEFAULT_CONDUCTOR.reviewTimeoutMinutes,
     model: get<string>(table, "model"),
     models,
@@ -1258,8 +1256,8 @@ function readMetricsConfig(table: TomlTable | undefined): MetricsConfig {
   return { window: get<number>(table, "window") ?? DEFAULT_METRICS.window };
 }
 
-/** v3 で廃止したキー */
-const RETIRED_KEYS = ["bp_max", "bp_actual", "user_stories_gate"] as const;
+/** v3 以降で廃止したキー */
+const RETIRED_KEYS = ["bp_max", "bp_actual", "user_stories_gate", "test_spec_review"] as const;
 
 /** v3 で廃止した [context] のキー（limit と割合に置き換えた） */
 const RETIRED_CONTEXT_KEYS = ["merge_below", "split_above", "approval", "implement", "review"] as const;
@@ -1292,6 +1290,15 @@ function retiredKeyErrors(table: TomlTable, where: string): HikyakuError[] {
       [
         "G1（user-stories の承認）は要件の合意なので同意として扱い、どのプロファイル・設定でも外せません。",
         "user_stories_gate を削除してください（docs/configuration/profiles.md）。",
+      ].join("\n"),
+    ));
+  }
+  if (table["test_spec_review"] !== undefined) {
+    errors.push(new HikyakuError(
+      `${where}: test_spec_review は v4 で廃止しました`,
+      [
+        "test-spec.md は plan.md と一緒に、1回のレビュー（plan_review）で見ます。",
+        "test_spec_review を削除し、レビューを外すなら plan_review = false を書いてください（docs/configuration/config-file.md）。",
       ].join("\n"),
     ));
   }
@@ -1742,7 +1749,6 @@ function finalize(
     architecture: flag("architecture_review") ?? preset.reviews.architecture,
     tasklist: flag("tasklist_review") ?? preset.reviews.tasklist,
     plan: flag("plan_review") ?? preset.reviews.plan,
-    testSpec: flag("test_spec_review") ?? preset.reviews.testSpec,
     code: flag("code_review") ?? preset.reviews.code,
     security: get<SecurityReviewMode>(merged, "security_review") ?? preset.reviews.security,
     retrospective: get<RetrospectiveMode>(merged, "retrospective") ?? preset.reviews.retrospective,

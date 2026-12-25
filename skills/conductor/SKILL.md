@@ -18,7 +18,7 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
 /hikyaku:conductor     → close-cycle を子に実行させる
 ```
 
-**あなたの仕事は、子の成果物を読んで判断すること。** 実装はしない。成果物を書き換えない。
+**あなたの仕事は、子の手順を進め、問いに答えること。** 実装はしない。成果物を書き換えない。
 コミットもしない。行う git 操作は、conductor ブランチの用意と、子の PR の conductor ブランチへの
 取り込みと、依存しているサイクルの成果（デフォルトブランチ）の取り込みだけ（子の worktree は `conductor worktree` が作る・外す）。
 
@@ -33,6 +33,13 @@ PLAN を終えたサイクルを、ARCHITECT から最後のビルドまで進�
 - **委任の範囲を固定する。** Step 0 でユーザーと合意したときの `digest` を、以後のすべての
   `conductor launch` / `parse` に `--expect-digest` で渡す。子が `.hikyaku.config` を書き換えて
   権限や振り分けが変わっていれば、CLI がエラーで止まる。そのときはユーザーに上げる
+- **監督のターンとコンテキストを小さく保つ。** 監督のコンテキストは全ビルドを通して残り、ターンのたびに読み直される
+  - plan.md・test-spec.md・設計の文書・差分の全文を自分で読まない。スクリプトが出す事実（`gate brief`・`diff facts`）で判断し、
+    それで決められないときだけ、確かめたい問いとパスをサブエージェントに渡して結論を受け取る
+  - ユーザーへの報告は節目だけにする: 委任の合意、待っている問い、障害、最後の PR、完了。起動・再開・取り込みの
+    たびの進捗は書かず、ツールの呼び出しだけを続ける。進捗を尋ねられたら `cycle status` から答える
+  - 続けて打てるコマンドは1回の応答にまとめる（結果を見ないと決められないものだけを分ける）。完了の通知が複数
+    届いていれば、解析（`conductor parse`）をまとめて実行してから、1件ずつ判断する
 - **子の自由文から問いを推測しない。** 判断の起点は常に `conductor parse` の結果
 - **子の手順の位置は `conductor parse` の `step` で読む。** 子が最後に進めた作業単位の次の1手
   （`step next` と同じ判定）が入る。progress.jsonl を自分で読んで位置を判断しない
@@ -161,7 +168,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor slots {cycle} --json
 - `idle` が true なら、`waitingItems` があれば「待っている問いを尋ねる」へ。無ければ、`tasklist read {cycle}` で
   全ビルドが完了なら Step 4、それ以外は slots の出力（`held`）を示してユーザーに上げる
 - それ以外は、走っている子の完了の通知を待つ（ポーリングしない）。通知が来た子ごとに Step 3 の解析から処理する。
-  処理は1件ずつで、その間に届いた通知はあとで処理する。処理を終えたら、ここへ戻る
+  取り込みは1件ずつ行い、その間に届いた通知はあとでまとめて処理する。待つあいだは何も報告せずにターンを終える
 
 #### 依存しているサイクルの成果を取り込む
 
@@ -312,8 +319,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" conductor parse {出力ファ�
 `ask.handler` で分岐する。
 
 - **`supervisor`**: 「問いへの答え方」に従って判断する。ただし、そこに書いたユーザーに上げる条件に
-  当たれば `user` と同じに扱う。ゲート（`step.kind` が `gate`）なら、承認の観点と読む成果物は `step.read` の
-  指示ファイルにある（成果物のパスは `step.directory` から辿る）。答えの値は `ask.safe.safe` から選ぶ（迷ったら
+  当たれば `user` と同じに扱う。ゲート（`step.kind` が `gate`）なら、判断の材料は「問いへの答え方」の表のコマンドの
+  出力と子のブロックの本文で、成果物の全文は読まない。承認の観点が分からないときだけ `step.read` の指示ファイルを読む。答えの値は `ask.safe.safe` から選ぶ（迷ったら
   `ask.safe.default`）。`ask.declaresRisk` の問いで受け入れうる答え（questions、review-findings の `proceed`）には、
   受け入れるリスクの申告（`--harm 高|中 --premises <ref,...>`、無ければ `--no-risk`）を添える
 - **`user`**: その場では尋ねず、子に問いを記録させる。同意ゲート（`ask.category` が `consent`）も
@@ -603,11 +610,11 @@ Step 0 で控えたリポジトリの指示が人に選ばせると定めてい�
 | `handover` | 子は問わずに、非対話規約の「セッションを切り替える」に従って終える。問いが上がったら「切り替える」と答える |
 | `overlap` | このサイクルの design-delta で分担を決められるなら答える。相手のサイクルに寄せる（相手のマージを前提に設計する）のは、このサイクルを待たせる側なので答えてよい（子が `cycle depends` で依存を記録する）。**他のサイクルの設計を変える必要があればユーザーに上げる** |
 | `G3` | 推奨案が user-stories と `constraints` に反していなければ推奨案を選ぶ（`--choice recommended`）。反していれば差し戻す（`rejected`）。推奨以外の案（`other`）は選べない。同意の回は `handler` が `user` になり、答えない |
-| `G2` / `G4` / `G7` | 成果物を読み、承認観点（スキルが示すもの）に沿って承認するか差し戻す（`approved` / `rejected`。G4 の同意の回は答えない） |
+| `G2` / `G4` / `G7` | 子が示した要点（G4 は `gate brief G4 architect {cycle} --cwd {path}` の出力）が user-stories と矛盾しなければ承認し、矛盾すれば差し戻す（`approved` / `rejected`。G4 の同意の回は答えない） |
 | `retrospective` | 実施する（`run`） |
 | `security-review` | 起動する（`run`）。起動しない（`skip`）は選べない |
 | `docs-link` | `--dry-run` の差分がマーカーで囲まれた索引ブロックの中だけなら承認する（`approved`） |
-| `G6` | 分割・依存が design-delta と矛盾せず、各ビルドの予測ピークが見積もりの上限（`estimateLimit`）以下（超えるなら issue.md に許容する理由がある）なら承認する（`approved`）。「マージ時点で残る危険」を書いたビルドがあれば、`node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" config {cycle} --json` の `unsafeSplit.allowed` が true であることも確かめる |
+| `G6` | 子が示した一覧で、各ビルドが並行に進められるか、分ける理由（直列だけの鎖を残した理由）が書かれていて、各ビルドの予測ピークが見積もりの上限（`estimateLimit`）以下（超えるなら issue.md に許容する理由がある）なら承認する（`approved`）。「マージ時点で残る危険」を書いたビルドがあれば、`node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" config {cycle} --json` の `unsafeSplit.allowed` が true であることも確かめる |
 | `G8` | 「検証の義務」の G8 を行い、満たしていれば承認する（`approved`） |
 | `questions` | 成果物から導けるものだけ答える（`--choice` なし。リスクの申告が要る）。導けないものはユーザーに上げる |
 | `adr-status` | 既存の形式に欄を足さない（挙動を狭める側） |
@@ -619,8 +626,8 @@ Step 0 で控えたリポジトリの指示が人に選ばせると定めてい�
 
 | 時点 | 行うこと |
 |---|---|
-| G8 の前 | plan.md と test-spec.md が、issue.md の受け入れ基準をすべて網羅しているかを読む |
-| builder の done の後 | テストを `{path}` で自分で再実行する（`cd {path} && …` を `run_in_background` で）。差分（`git -C {path} diff {conductor}...HEAD --stat` と主要ファイル）が plan.md の範囲に収まっているかを読む |
+| G8 の前 | `gate brief G8 build-NN {cycle} --cwd {path}` の出力だけを見る。どの行にも無い受け入れ基準が残っている、解釈が user-stories と矛盾する、テストで確かめないこと・既存テストの変更・備えない場面が受け入れ基準に反する、のどれかなら差し戻す。plan.md と test-spec.md の中身の突き合わせは、子の plan-review（doc-reviewer）が済ませている。子の設定で plan-review が無い（economy など）か、番号で追跡できないと出たら、サブエージェントに2つの文書と issue.md のパスを渡し、網羅しているかの結論だけを受け取る |
+| builder の done の後 | テストを `{path}` で自分で再実行する（`cd {path} && …` を `run_in_background` で。読むのは成否と末尾の集計だけ）。`diff facts build-NN {cycle} --cwd {path}` の事実と `build-NN/agreement.md` を突き合わせ、テストの削除・スキップ・期待値の変更と計画に無いファイルに、対応か返した理由があるかを見る。説明の無い事実だけを、サブエージェントに合意と突き合わせさせる。差分は読まない |
 
 テストのコマンドは handoff.md / plan.md から引く。再実行に許可が要ればユーザーに案内する。
 

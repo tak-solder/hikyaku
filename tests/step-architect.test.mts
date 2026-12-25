@@ -136,7 +136,7 @@ test("architect: G3 と G4 を外すと（express）、設計案の値で推奨�
   assert.equal(report(directory, "architecture-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "build-split");
 });
 
-test("architect: G4 の差し戻しで design-delta を報告し直すと、レビューと G4 がやり直しになる", (t) => {
+test("architect: G4 の差し戻しで design-delta を報告し直すと、レビューは回し直さずに G4 を取り直す", (t) => {
   const directory = workspace(t, true);
   upToG4(directory);
   const gate = next(directory);
@@ -145,8 +145,7 @@ test("architect: G4 の差し戻しで design-delta を報告し直すと、レ�
   assert.equal(revise.revise, "移行の段階を足して");
 
   write(directory, `${DESIGN}/design-delta.md`, "# design-delta（移行の段階を追加）\n");
-  assert.equal(report(directory, "design-delta", "--result", "done").step, "architecture-review", "古いレビューの完了は数えない");
-  assert.equal(report(directory, "architecture-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "G4");
+  assert.equal(report(directory, "design-delta", "--result", "done").step, "G4", "設計のレビューは1つの回に1回だけ");
   assert.equal(report(directory, "G4", "--result", "approved", "--input", "OK").step, "build-split");
 });
 
@@ -266,6 +265,8 @@ test("build-manager: builder の分割の検討から呼ぶと、ビルドの pr
   write(directory, `${build}/issue.md`);
   write(directory, `${build}/plan.md`);
   succeeds(directory, "step", "report", "build-01", "plan", "001", "--result", "done", "--peak", "400k");
+  write(directory, `${build}/test-spec.md`);
+  succeeds(directory, "step", "report", "build-01", "test-spec", "001", "--result", "done");
   const call = parse(succeeds(directory, "step", "report", "build-01", "plan-review", "001", "--result", "done", "--findings", "0", "--adopted", "0", "--peak", "650k", "--json"));
   assert.equal(call.step, "split");
   assert.match(call.callNext ?? "", /step next build-01 001-test --skill build-manager/);

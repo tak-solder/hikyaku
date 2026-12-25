@@ -103,7 +103,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context build-{NN} {cycle}
 
 `overview` / `decisions` / `constraints`（実装済みの現実）は、`issue.md` の「参照する設計ドキュメント」が指す節だけを読む。
 どの節がこのビルドに効くかは、全文を読んで設計した architect が選んでいる。全文を読み直さない。
-選び漏れは plan のレビューが全文と突き合わせて拾う。実装中に指されていない制約や判断に
+選び漏れは plan のレビューが、永続ドキュメントの見出しの一覧と突き合わせて拾う。実装中に指されていない制約や判断に
 関わりそうだと感じたら、`document-guide.md`（または AGENTS.md の索引）から所在を引いて、
 その節を読んでよい。
 
@@ -123,7 +123,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context build-{NN} {cycle}
 
 ### Step 3 以降: step に従って進める
 
-ここから先の手順（plan → レビュー → G8 → 実装 → 検証 → 合意との突き合わせ → コードレビュー → handoff → 振り返り → PR → 公開）は、
+ここから先の手順（plan → test-spec → レビュー → G8 → 実装 → 検証 → 合意との突き合わせ → コードレビュー → handoff → 振り返り → PR → 公開）は、
 `step next` が設定と進捗から1手ずつ返す。**手順を自分で組み立てない。** どのレビューが有効か、
 どのゲートがあるかは step が決める。統合の回（`step restart --round integrate`。完了したビルドの PR をスタック元へ取り込めなかったとき）では、
 取り込みと衝突の解消 → 検証 → 合意との突き合わせ → コードレビュー → PR → 公開だけが返る。
@@ -159,7 +159,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next build-{NN} {cycle}
   見込みを `[context] limit` と比べ、継続・切り替え・分割のどれかを推奨する。止まらずに推奨に従い、
   違う手を選ぶなら次のゲートの報告で見込みの値と理由を伝える（詳しくは各ステップの指示）
 
-### doc-reviewer の起動（plan-review / test-spec-review）
+### doc-reviewer の起動（plan-review / agreement-review）
 
 起動方法は設定で決まる。指示ファイルの `--context` と渡す情報を使う。
 
@@ -174,7 +174,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review resolve doc build-{NN} {
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run doc build-{NN} {cycle} --context {context} --files <渡す情報のパスをカンマ区切りで>
 ```
 
-明確な不整合・網羅漏れは反映する。主観的な指摘は無視してよい。
+明確な不整合・網羅漏れのうち、重要度が高・中のものを反映する。低と主観的な指摘は反映しない。
 
 ### 完了の案内
 

@@ -132,7 +132,7 @@ register({
     "plan-review では任意です。上限（[context] limit）を超えると、builder は分割の検討に進むかを尋ねるステップ（split）を返します",
     "（上限超えに合意した予測ピーク以下では返しません）。",
     "--findings と --adopted は、中間レビュー（planner の review・architecture-review・tasklist-review・",
-    "plan-review・test-spec-review）の done で必須です。指摘の件数と、そのうち成果物に反映した件数で、",
+    "plan-review）の done で必須です。指摘の件数と、そのうち成果物に反映した件数で、",
     "反映しなかった指摘（主観的として無視したものも）は件数にだけ入ります。集計は review findings で見ます。",
     "--pr は作った PR の URL か番号です。PR を作ってから完了を記録するステップ（init・create-cycle・patch・token-guide の pr）の",
     "done では必須です。planner・architect・builder・close-cycle の pr は PR を作る前に完了を記録するので、添えません。",

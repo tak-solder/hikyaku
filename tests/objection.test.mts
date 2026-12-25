@@ -143,10 +143,9 @@ function report(directory: string, step: string, ...extra: string[]): Directive 
 function upToG8(directory: string): void {
   write(directory, `${BUILD}/plan.md`, "# plan\n");
   report(directory, "plan", "--result", "done", "--peak", "350k");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   write(directory, `${BUILD}/test-spec.md`, "# test-spec\n");
   report(directory, "test-spec", "--result", "done");
-  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
 }
 
 function jsonl(directory: string, path: string): Record<string, unknown>[] {
@@ -244,10 +243,9 @@ test("step report: decided（解釈）・中・別のステップの異議はゲ
   report(directory, "plan", "--result", "done", "--peak", "350k");
   // plan-review の最中に記録した高の異議は G8 を止めない
   openId(directory, "build-01", "001", "--type", "objection", "--harm", "高", "--when", "now", "--who", "user", "--summary", "別のステップ", "--premises", "app.data");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   write(directory, `${BUILD}/test-spec.md`, "# test-spec\n");
   report(directory, "test-spec", "--result", "done");
-  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   openId(directory, "build-01", "001", "--type", "objection", "--harm", "中", "--when", "now", "--who", "user", "--summary", "中");
   succeeds(directory, ...OBJECT, "--harm", "高", "--decision", "decided", "--input", "改める");
   assert.equal(report(directory, "G8", "--result", "approved", "--input", "OK").step, "implement");
@@ -258,6 +256,8 @@ test("step report: 内部スキルの G6 でも高の異議で拒否し、記録
   write(directory, `${BUILD}/plan.md`, "# plan\n");
   // 見積もり直しで見積もりの上限を超え、build-manager を呼ぶ
   report(directory, "plan", "--result", "done", "--peak", "650k");
+  write(directory, `${BUILD}/test-spec.md`);
+  report(directory, "test-spec", "--result", "done");
   report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   for (const step of ["load", "scope", "estimate", "dry-run", "tasklist-review"]) {
     succeeds(directory, "step", "report", "build-01", step, "001", "--skill", "build-manager", "--result", "done", ...(step === "tasklist-review" ? ["--findings", "0", "--adopted", "0"] : []));
@@ -435,7 +435,7 @@ test("delegation（builder）: 割り込みの間は報告し直しも拒否し�
   const wait = Date.now() + 5;
   while (Date.now() < wait) { /* 時刻を進める */ }
   openId(directory, "build-01", "001", "--type", "provisional", "--ask", "design-conflict", "--when", "now", "--who", "supervisor", "--summary", "監督の答え: 差し戻す");
-  assert.equal(next(directory).step, "plan-review");
+  assert.equal(next(directory).step, "test-spec");
 });
 
 test("delegation（builder）: step restart より前の承認も、同じ出来事への答えとして数える", (t) => {
@@ -485,7 +485,7 @@ test("delegation（architect）: 再設計の回の先頭にだけ出て、承�
 test("conductor: delegation はユーザーに固定され、delegate に書けず、CONSENT_WHEN には入らない", () => {
   const settings: AskSettings = {
     gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
-    reviews: { userStories: true, architecture: true, tasklist: true, plan: true, testSpec: true, code: true, security: "recommended", retrospective: "auto", validate: "manual" },
+    reviews: { userStories: true, architecture: true, tasklist: true, plan: true, code: true, security: "recommended", retrospective: "auto", validate: "manual" },
   };
   for (const approval of [undefined, "consent" as const]) {
     const resolved = resolveAsk("delegation", DEFAULT_CONDUCTOR, settings, approval);

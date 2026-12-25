@@ -3,10 +3,15 @@
 - [ ] 不明点があれば `cycles/{cycle}/build-{NN}/questions.md` でユーザーに質問する（ask: questions）
 - [ ] `cycles/{cycle}/build-{NN}/plan.md` を作成する
   - テンプレートは `${CLAUDE_PLUGIN_ROOT}/skills/builder/references/templates.md`（[templates.md](../references/templates.md)）を参照
-  - 含めるもの: 依存パッケージの選定、クラス設計（メソッドシグネチャ）、非機能要件
+  - 含めるもの: 依存パッケージの選定、クラス設計（メソッドシグネチャ）、非機能要件、備えない障害・場面、実装の単位
   - 含めないもの: 詳細な実装コード、テストコードの実装方法
   - 非機能要件の「マージ時点のデータ安全」に、マージ直後の本番で既存データ・既存機能が壊れない
     根拠を書く。データに触れないビルドでは「該当なし」と一言書く（考えた跡を残すため）
+  - 「このビルドで備えない障害・場面」に、起こりうるが対策を入れないものと理由を書く。受け入れ基準・constraints・
+    マージ時点のデータ安全が求めるものは書けない。G8 でユーザーに示し、レビューの指摘の採否の基準になる
+  - 「実装の単位」は、公開インターフェースが決まっていれば互いのコードを読まずに実装できる大きさ（モジュールとそのテスト）で
+    分ける。implement で単位ごとにサブエージェントへ任せるので、単位の間の約束（型・関数の形）は「クラス設計」で決めておく
+- [ ] コードの調査は、決めるのに要るファイルだけを読む。広く探すものは `code-explorer` に任せ、結論と場所だけを受け取る
 - [ ] 変更するパスの glob を渡して、長く触られていなかった領域を確かめる
 
 ```bash
@@ -28,7 +33,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" areas dormant --paths <glob,...
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" tokens estimate {cycle} \
-  --fixed 90k --reading 130k --implementation 100k --tests 60k --unknown 30k \
+  --fixed 90k --reading 90k --implementation 30k --tests 20k --unknown 30k \
   --reading-basis "..." --implementation-basis "..." --markdown
 ```
 

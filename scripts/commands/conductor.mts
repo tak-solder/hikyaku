@@ -461,9 +461,9 @@ register({
       ...(model === undefined ? [] : ["--model", model]),
       // 子の環境変数は --settings の env で渡す。コマンドの前に VAR=… を置くと、監督の許可ルール
       // Bash(claude -p:*) に当たらなくなる。子ではバックグラウンドの実行を無効にする（非対話の子はターンを終えると
-      // 完了の通知を待てず、サブエージェント（doc-reviewer・test-spec）やレビューの結果を受け取れずに止まるため）
+      // 完了の通知を待てず、サブエージェント（doc-reviewer・implementer）やレビューの結果を受け取れずに止まるため）
       "--settings",
-      JSON.stringify({ env: Object.fromEntries([["HIKYAKU_CONDUCTOR_CHILD", "1"], ...CHILD_ENV, ...answerEnv]) }),
+      JSON.stringify({ promptCacheTtl: config.conductor.cacheTtl, env: Object.fromEntries([["HIKYAKU_CONDUCTOR_CHILD", "1"], ...CHILD_ENV, ...answerEnv]) }),
       "--output-format",
       "json",
     ];
