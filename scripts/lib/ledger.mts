@@ -35,7 +35,9 @@ import { buildDirName, normalizeBuildId, type BuildRecord } from "./tasklist.mts
 
 export const LEDGER_FILE = "decisions.jsonl";
 
-export type ItemType = "question" | "provisional" | "objection" | "risk";
+/** consent は、同意のゲートの承認。step report だけが書く（question-answers.mts） */
+export type ItemType = "question" | "provisional" | "objection" | "risk" | "consent";
+/** ledger open で記録できる種類 */
 export const ITEM_TYPES: ItemType[] = ["question", "provisional", "objection", "risk"];
 export type Decision = "decided" | "consented" | "rejected" | "resolved";
 export const DECISIONS: Decision[] = ["decided", "consented", "rejected", "resolved"];
@@ -78,10 +80,12 @@ export interface OpenRecord {
   /** 問いの ID（ゲートの ID か OPEN_ASKS） */
   ask?: string;
   /**
-   * step report が自動で書いた事項（G3・G4 の事後同意の risk）。ledger open には欄の指定が無いので、手書きの事項には
+   * step report が自動で書いた事項（G3・G4 の事後同意の risk と、通し実行の同意のゲート）。questions は questions.md の答えから写した事項。ledger open には欄の指定が無いので、手書きの事項には
    * 付かない。G3・G4 を deferred にする条件（steps/architect.mts）は、この値が step-report の事項だけを数える。
    */
-  source?: "step-report";
+  source?: "step-report" | "questions";
+  /** questions.md の問いの番号（その答えから写した事項） */
+  question?: string;
   /**
    * 異議の害が上限を超えると ledger object / ledger open が判定した（US-13.3）。害が中でも高と同じに扱い、
    * 受け入れには言葉と前提が要る（isHighObjection）
@@ -127,7 +131,7 @@ function isRecord(value: unknown): value is LedgerRecord {
   if (!isString(r["at"]) || !isString(r["id"]) || !isString(r["unit"])) return false;
   if (r["record"] === "open") {
     return (
-      ITEM_TYPES.includes(r["type"] as ItemType) && isString(r["summary"]) && isString(r["when"]) && isString(r["who"]) &&
+      (ITEM_TYPES.includes(r["type"] as ItemType) || r["type"] === "consent") && isString(r["summary"]) && isString(r["when"]) && isString(r["who"]) &&
       (r["premises"] === undefined || (Array.isArray(r["premises"]) && r["premises"].every(isString)))
     );
   }

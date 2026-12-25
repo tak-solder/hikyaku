@@ -103,9 +103,11 @@ cycles/{NNN}-{slug}/
 ├── design/
 │   ├── design-delta.md   決めたことと理由、壊れる量と条件、運用する人がすること
 │   └── contracts.md      外との契約を変える場合のみ
-├── decisions.jsonl       あなたが決めたことの記録（あるときだけ）
+├── decisions.jsonl       あなたが決めたことの一覧（問いへの答えと同意。CLI が写す）
 └── progress.jsonl        手順の進捗（中断からの再開に使う）
 ```
+
+あなたが決めたことは `decisions.jsonl` に1か所で残ります。`questions.md` の答えと、G1・G4・G10 の同意を CLI が写すので、AI が書き忘れることも、片方だけが新しくなることもありません。`hikyaku ledger list <cycle> --all` で、何にどう答えたかを並べて読めます。
 
 残すのは、コード・差分・PR から復元できず、あとで読む人か手順が決まっているものだけです。ほかの文書がサイクルに残っていると、スクリプトが PR の手前で止めます。同じ判断を複数の文書に書かず、尋ねた答えは `questions.md` の番号で、詳しい比較は ADR で指します。`tasklist.md`・`issue.md`・`plan.md`・`test-spec.md`・`agreement.md`・`handoff.md`・`retrospective.md`・`design-questions.md`・`codebase-survey.md` は作りません。基準ごとに何で確かめたかと直さなかった指摘は PR の本文に、次に効く知見は永続化の候補に、直接入ります。
 

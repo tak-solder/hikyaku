@@ -27,9 +27,10 @@ import {
   type StepResult,
 } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
+import { recordGateConsent, syncAnswers, type RecordMeta } from "../lib/question-answers.mts";
 import { readStdin } from "../lib/stdin.mts";
 import { openCycle } from "../lib/workspace.mts";
-import { formatTokens, measureCurrent } from "../lib/session.mts";
+import { CURRENT_SESSION_VARIABLE, formatTokens, measureCurrent } from "../lib/session.mts";
 import { parseTokenAmount } from "../lib/tokens.mts";
 import { assertCurrentConfig } from "../lib/config.mts";
 import { checkEscalation, describeEscalationProblems } from "../lib/escalation.mts";
@@ -153,6 +154,8 @@ register({
     "同じディレクトリの progress.local.jsonl に書きます（.git/info/exclude に入れます）。",
   ].join("\n"),
   run: ({ args, operands }) => {
+    // 報告の前に写す（pr の完了の条件が、写した決定の番号を引くため）。報告が受け付けられなくても、答えは答えなので残してよい
+    const copied = syncThroughAnswers(open(args, operands[0], operands[2]), operands[1], flagBoolean(args, "dry-run"));
     const opened = open(args, operands[0], operands[2]);
     const stepId = operands[1];
     if (stepId === undefined) throw new HikyakuError("ステップを指定してください");
@@ -164,7 +167,7 @@ register({
         `ステップ: ${opened.skill.steps.map((step) => step.id).join(" / ")}`,
       );
     }
-    const notes: string[] = [];
+    const notes: string[] = copied.length === 0 ? [] : [`決定の記録（decisions.jsonl）に写しました: ${copied.join(", ")}`];
     const event = buildEvent(opened, evaluation, evaluated, args, notes);
     const after: Opened = { ...opened, ctx: { ...opened.ctx, events: [...opened.ctx.events, event] } };
     const deferred = deferredRiskRecord(opened, after, evaluated, event, args, notes);
@@ -179,6 +182,12 @@ register({
     if (evaluated.definition.localRecord === true) {
       notes.push("この記録はコミットしません（progress.local.jsonl。git の除外に入れてあります）。記録だけのコミットと push は要りません");
     }
+    if (opened.skill.skill === "through" && opened.ctx.cycle !== undefined && event.approval === "consent") {
+      const consent = consentOf(evaluated.definition, opened.ctx);
+      const reason = consent === false ? "" : consent.reason;
+      const id = recordGateConsent(opened.ctx.cycle.directory, { id: stepId, title: evaluated.definition.title, reason, input: event.input ?? "承認" }, recordMeta(stepId));
+      notes.push(`同意を決定の記録に写しました: ${id}`);
+    }
     if (deferred !== undefined) {
       // 進捗を書いたあとに積む（事項の at が done より後になり、G3・G4 の consent がこの回の事項として数える）
       const record = { ...deferred.record, at: new Date().toISOString() };
@@ -189,6 +198,14 @@ register({
     emitDirective(buildDirective(after, evaluate(after.skill, after.ctx)), { recorded: event }, `${prefix}\n\n`);
   },
 });
+
+const recordMeta = (step: string): RecordMeta => ({ step, session: process.env[CURRENT_SESSION_VARIABLE], hikyaku: pluginVersion() });
+
+/** 通し実行で、questions.md の答えを decisions.jsonl に写す（同じ決定を2か所に書かせないため） */
+function syncThroughAnswers(opened: Opened, step: string | undefined, dryRun: boolean): string[] {
+  if (dryRun || opened.skill.skill !== "through" || opened.ctx.cycle === undefined) return [];
+  return syncAnswers(opened.ctx.cycle.directory, recordMeta(step ?? ""));
+}
 
 /**
  * done の報告で、上限を超える受け入れを事後同意の事項（risk）として積むか（defers のステップ）。報告を足した後の

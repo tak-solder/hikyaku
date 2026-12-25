@@ -209,11 +209,11 @@ export function acceptanceProblem(config: ResolvedConfig, cycle: CycleContext): 
   const path = join(config.repoRoot, THROUGH_DRAFT);
   if (!existsSync(path)) return `PR の本文の下書き（${THROUGH_DRAFT}）がありません`;
   const criteria = definedCriteria(readFileSync(join(cycle.directory, "planning", "user-stories.md"), "utf8"));
-  return draftTableProblem(readFileSync(path, "utf8"), criteria, readLedger(cycle.directory).items.filter(consentDecided).map((item) => item.open.id));
+  return draftTableProblem(readFileSync(path, "utf8"), criteria, readLedger(cycle.directory).items.filter(consentDecided).flatMap((item) => [item.open.id, ...(item.open.question === undefined ? [] : [item.open.question])]));
 }
 
 /**
- * 下書きの表の検査の本体（patch も使う）。decided は、未達の受け入れとして書ける決定の ID。undefined なら未達のまま出せない
+ * 下書きの表の検査の本体（patch も使う）。decided は、未達の受け入れとして書ける決定の ID と問いの番号。undefined なら未達のまま出せない
  * （patch は合意を取り直す）
  */
 export function draftTableProblem(draft: string, criteria: string[], decided: string[] | undefined): string | undefined {
@@ -224,9 +224,9 @@ export function draftTableProblem(draft: string, criteria: string[], decided: st
   if (rows.length < 3) return `下書きに「受け入れ基準ごとの確認」の表がありません。build criteria ${unit} --check で記録を確かめ、pr body ${unit} --draft で入れてください`;
   const missing = criteria.filter((id) => rowsOf(id).length === 0);
   if (missing.length > 0) return `下書きの「受け入れ基準ごとの確認」の表に行の無い基準があります: ${missing.join(", ")}`;
-  const unmet = criteria.filter((id) => rowsOf(id).some((row) => row.includes("未達") && !(decided ?? []).some((item) => row.includes(item))));
+  const unmet = criteria.filter((id) => rowsOf(id).some((row) => row.includes("未達") && !(decided ?? []).some((item) => new RegExp(`(?<![\\w-])${item.replaceAll(".", "\\.")}(?![\\w-])`).test(row))));
   if (unmet.length === 0) return undefined;
   return decided === undefined
     ? `合意した挙動を満たしていません: ${unmet.join(", ")}。直すか、下書きの合意を変えて scope を done で報告し直し、P1 で合意を取り直してください`
-    : `未達の基準に、ユーザーの決定がありません: ${unmet.join(", ")}。ユーザーに尋ねて ledger open / ledger decide で記録し、build criteria through --record でその ID を書いてから、pr body through --draft をやり直してください`;
+    : `未達の基準に、ユーザーの決定がありません: ${unmet.join(", ")}。ユーザーに尋ねて questions.md に答えと「失うもの」を書き、build criteria through --record でその番号（Q14 など）を書いてから、pr body through --draft をやり直してください`;
 }

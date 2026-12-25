@@ -8,7 +8,10 @@ import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { gitSync } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
 import { addGitExclude } from "../lib/progress.mts";
+import { syncAnswers } from "../lib/question-answers.mts";
 import { register } from "../lib/registry.mts";
+import { CURRENT_SESSION_VARIABLE } from "../lib/session.mts";
+import { pluginVersion } from "../lib/paths.mts";
 import { splitList } from "../lib/rules.mts";
 import { requirePhase, resolvePrBase, scopeFor, type Scope } from "../lib/stack.mts";
 import { readStdin } from "../lib/stdin.mts";
@@ -65,7 +68,10 @@ register({
     if (flagBoolean(args, "resume") || answer !== undefined) {
       if (saved === undefined) throw new HikyakuError("起動したビルドの入力の控えがありません", "build input --tests … --continuing で、作業ツリーの続きから始めてください。");
       const run: BuildRun = { args: saved.args, answers: { ...saved.answers, ...(answer === undefined ? {} : parseAnswers(answer)) } };
-      if (answer !== undefined && !dryRun) writeBuildRun(repoRoot, unit, run);
+      if (answer !== undefined && !dryRun) {
+        writeBuildRun(repoRoot, unit, run);
+        if (phase === "through" && scope.context !== undefined) syncAnswers(scope.context.directory, { step: "build", session: process.env[CURRENT_SESSION_VARIABLE], hikyaku: pluginVersion() });
+      }
       const runId = findRunId(run);
       const input = { ...run.args, ...(Object.keys(run.answers).length === 0 ? {} : { answers: run.answers }) };
       emit({ workflow: "hikyaku:build", resumeFromRunId: runId ?? null, args: input, dryRun }, () => [

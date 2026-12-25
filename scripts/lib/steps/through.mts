@@ -137,7 +137,7 @@ export const THROUGH_STEPS: SkillSteps = {
       produces: ["planning/user-stories.md"],
       accepts: (ctx) => (ctx.cycle === undefined ? undefined : storiesProblem(ctx.cycle)),
       commands: (ctx) => [
-        `HK ledger open through ${cycleOf(ctx)} … --when now   いま決まらない事項は now の代わりに、決める時を gate:G4 | gate:G10 | merge | close で書く（来たら示される）`,
+        `HK ledger open through ${cycleOf(ctx)} … --when gate:G4 | gate:G10 | merge | close   いま決まらない事項だけ。決める時が来たら示される`,
       ],
     },
     {

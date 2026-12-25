@@ -76,7 +76,7 @@
 - handoff.md と retrospective.md の「永続化すること」「役に立たなかった記述」は、`scripts/lib/promotions.mts` が見出しと行頭を読みます。見出し・宛先・理由の語を変えるときは、テンプレート（`skills/builder/references/templates.md`・`skills/retrospective/steps/write.md`）と `persistence.md` とスクリプトを同じ PR で直してください
 - ゲートの承認の種類・条件や、directive の args の値の意味を変えたら、`scripts/commands/config.mts` のゲートの説明行と、`skills/`・`docs/` 全体でその値名・ゲート ID を検索し、前提にしている説明を同じ PR で直してください（直し漏れはテストも lint も通ったまま、誤った説明として残ります）
 - 次のものは唯一の正が決まっています。片方だけを変えると、記録や候補が黙って読めなくなるので、組になっているものは同じ PR で直してください
-  - `decisions.jsonl` を書くのは `hikyaku ledger` だけで、期限の判定は `scripts/lib/ledger.mts` の `timingOf` だけに置きます
+  - ユーザーの決定の一覧の正は `decisions.jsonl` で、書くのは CLI だけです（`hikyaku ledger` と、通し実行では `question-answers.mts`）。通し実行の問いの答えは `questions.md` に、同意は `step report` の `--input` に1回だけ書かせ、CLI が写します。同じ決定を2か所に書かせる手順を足さないでください。`questions.md` の形（`### Q3:`・`**回答**`・`**失うもの**`）は `planner/SKILL.md` と `parseQuestions` が組です。期限の判定は `scripts/lib/ledger.mts` の `timingOf` だけに置きます
   - ADR・constraints の「受け入れたこと」の行の書式（1件1行、行末の `（拠り所: \`<参照>\`）`）は、テンプレートと `premises.mts` の `parseAcceptedSection` が組です
   - 行き詰まりの報告の3つの節（試したこと / 問題を変える選択肢と `失うもの:` / 推奨）は、`scripts/lib/escalation.mts` と、テンプレート（`skills/builder/references/templates.md` の return.md・`skills/builder/references/retry-policy.md`）が組です
   - 基準の理由の行末 `（防ぐ: … / 立つ: … / 重要度: 高|中）` と「レビューの記録」の行は、`persistence.md`・テンプレート（builder の templates.md・retrospective の write.md）と、`promotions.mts` の `parseCriterionReasons`・`review-records.mts` の `parseReviewRecord` が組です

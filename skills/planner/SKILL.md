@@ -39,13 +39,16 @@ argument-hint: "[{cycle} | チケットの内容]"
 作業にかかる時間は、根拠が無いので見積もって書かない。尋ねられたら、終えた段に実際にかかった時間（コミットの時刻）と、残りの段の数を答える。
 問いは最後のメッセージの終わりに置き、「a か b で答えてください」のように答え方で締める。
 
-問いと答えは、どの段階のものも `planning/questions.md` に `### Q3: <問い>` と `**回答**: <答え>` の形で足す（基準の出所として、スクリプトが番号を引く）。
-推奨と違う選択・受け入れたリスク・要件の変更は、決定としても記録する。`open` が出す ID を `decide` に渡す。
+問いと答えは、どの段階のものも `planning/questions.md` にこの形で足す。`step report` と `build input --answer` が、答えと同意のゲートの承認を
+決定の記録（`decisions.jsonl`）に写すので、同じ決定を `ledger` で書き直さない。
 
-```bash
-HK ledger open through C --type question|risk --who user --when now --summary "<何を決めるか>" [--loses "<失うもの>"]
-HK ledger decide through <ID>[,<ID>…] C --decision decided|consented --by user --input "<ユーザーの答え>"
+```markdown
+### Q3: <問い。示した値と、対象の基準の番号も書く>
+**回答**: <答え>
+**失うもの**: <推奨と違う選択・リスクの受け入れ・未達のときだけ。受け入れたことになる中身>
 ```
+
+あとの段で決めることだけ、`HK ledger open through C --type question --who user --when gate:G10|merge|close --summary "<何を決めるか>"` で残す。
 
 directive の「異議」に当たる答え（ユーザー自身の宣言や記録と食い違う）には、その案内に沿って根拠と失うものを示す。
 
@@ -70,7 +73,7 @@ directive の「異議」に当たる答え（ユーザー自身の宣言や記�
 `step next` と `step report` は、次に判断が要る点までのまとまりを1つ返す。その「指示」が、段階の手順書（plan / design / build / close.md）の節を指すので、
 その段階に入ったときにその1ファイルを読む。
 文脈が圧縮されたあとは、`HK step next through C` で現在地と指す節を取り戻して読み直す。ビルドの途中なら `HK build input U --resume` が、起動した入力・答え・
-Run ID を返す。決まったことは questions.md・design-delta.md と `HK ledger list C` にある。ほかのスキルの手順書は、この経路では使わない。
+Run ID を返す。決まったことは design-delta.md と `HK ledger list C --all` にある。ほかのスキルの手順書は、この経路では使わない。
 
 ## 進め方
 

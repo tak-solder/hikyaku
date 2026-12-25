@@ -1,6 +1,6 @@
 /** ledger open / decide / object / list / show / consent-list / pr-section / return-draft —未決事項と決定の記録（decisions.jsonl） */
 
-import { flagString, type ParsedArgs } from "../lib/args.mts";
+import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { relative } from "node:path";
 import {
@@ -458,18 +458,22 @@ function loadCycleLedger(args: ParsedArgs, key: string | undefined): { context: 
 register({
   name: "ledger list",
   summary: "サイクルの未決事項（期限が来た・過ぎたもの）と未解決の退けを一覧する",
-  usage: "hikyaku ledger list [<cycle>] [--json]",
+  usage: "hikyaku ledger list [<cycle>] [--all] [--json]",
   details: [
     "サイクルの全作業単位の decisions.jsonl を読み、事項と決定を ID で結びます。",
     "期限は progress.jsonl の記録から導きます。merge の事項は、同意ゲートか PR の手前に来たら「期限が来た」になり、",
     "ここではマージ済みかを導かないので、決まるまで「期限が来た」のままです（マージ済みのビルドで過ぎたとするのは cycle status）。",
     "別のブランチの事項は、マージまで見えません。",
+    "",
+    "--all は、決まった事項も、ユーザーの答えと一緒に並べます（何に同意したかを1か所で確かめるとき）。",
   ].join("\n"),
-  options: [],
+  options: ["all"],
   maxOperands: 1,
   run: ({ args, operands }) => {
     const { context, ledger, timeline } = loadCycleLedger(args, operands[0]);
     const summary = summarize(ledger, timeline);
+    const all = flagBoolean(args, "all");
+    const decided = ledger.items.filter((item) => item.latest !== undefined && item.latest.decision !== "rejected");
     emit(
       {
         cycle: context.name,
@@ -477,12 +481,14 @@ register({
         open: summary.open.map(itemJson),
         rejected: summary.rejected.map(itemJson),
         orphans: ledger.orphans,
+        ...(all ? { decided: decided.map(itemJson) } : {}),
       },
       () => {
         if (ledger.items.length === 0) return `サイクル ${context.name} に未決事項の記録はありません。`;
         const lines = [`サイクル ${context.name}: 未決 ${summary.open.length} 件（期限が来た・過ぎた ${summary.due.length} 件）`];
         for (const item of summary.open) lines.push(`  ${itemLine(item)}`);
         for (const item of summary.rejected) lines.push(`  未解決の退け ${item.open.id}: ${item.open.summary}`);
+        if (all) lines.push("", `決まったこと ${decided.length} 件`, ...decided.map((item) => `  ${item.open.ask ?? item.open.id} ${item.open.summary}: ${(item.latest?.input ?? item.latest?.reason ?? "").replace(/\s*\n\s*/g, " ")}`));
         if (ledger.orphans.length > 0) {
           lines.push(`  ! 事項がこのツリーに無い決定: ${ledger.orphans.map((record) => record.id).join(", ")}`);
         }

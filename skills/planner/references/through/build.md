@@ -33,8 +33,8 @@ HK build input U --answer "<answerKey>=fix|accept:<結論の1文（Q13）>" && g
 結果が使い回され、`args` のほかの値を変えるとやり直しになる。手元に `args` が無ければ（文脈の圧縮のあとなど）`HK build input U --resume` が全体を出す。
 
 - `fix` は答えに沿って直す・続ける、`accept` はこのまま受け入れる。答えは `Q13` のように番号で指し、全文を書き写さない（作業役が questions.md を読む）
-- 満たせない基準を受け入れるなら `--type risk --loses` で記録し、その ID を PR の表に入れる
-  （`echo "US-1.2: 未達。<ID>: 受け入れた理由" | HK build criteria U --record`）。patch には未達のまま出す受け入れは無い
+- 満たせない基準を受け入れるなら questions.md の答えに「失うもの」を書き、その番号を PR の表に入れる
+  （`echo "US-1.2: 未達。Q14: 受け入れた理由" | HK build criteria U --record`）。patch には未達のまま出す受け入れは無い
 - 答えが設計や基準を変えるなら、先に design-delta.md を直して `design` を `done` で報告し直し（patch は下書きを直して `scope` から）、コミットしてから、
   同じ `args` で再開する。ビルドの分け方が変わるときと、別のセッションで `nothing to resume` と出たときは、`HK build input … --continuing` の `args` で始める
   （作業ツリーの続きから進む）

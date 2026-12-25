@@ -14,7 +14,7 @@
 ## G10
 
 `decisions`・`constraints` に書く文面（追加・変更・削除）と、値の `userItems`（未決の事項）に番号を付け、1件ずつ答えられる形で示す。
-値の `written` は同意の前に書いてしまった差分なので、その中身も示す。未決の事項の答えは `ledger decide` で記録する。
+値の `written` は同意の前に書いてしまった差分なので、その中身も示す。未決の事項の答えは `HK ledger decide through <ID> C --decision decided|consented --by user --input "<答え>"` で記録する。
 `overview` などの確認で済むものは、ここではなく PR に書く。
 
 ## pr
@@ -54,7 +54,7 @@ PR の本文:
 ```
 
 「見てほしいところ」には、`pr body` が出した「確かめていない基準」も入れる。表の行を直すなら、`HK build criteria through C --record` に `US-1.1: …` の行を渡して
-`--draft` をやり直す。`done` の報告で、どの基準にも行があること、`未達` の行に決定の ID があること、「ビルドの実行:」の行が検査される。
+`--draft` をやり直す。`done` の報告で、どの基準にも行があること、`未達` の行に決定の番号（`Q14` か ID）があること、「ビルドの実行:」の行が検査される。
 
 ## publish
 

@@ -71,18 +71,47 @@ test("through: 設計から PR までを通し、確認だけの回では止ま�
   draft(directory, "| US-1.1 | t |\n| US-1.2 | 未達 |");
   assert.match(cli(directory, "step", "report", "through", "pr", "001", "--result", "done").stderr, /未達の基準.*US-1\.2/);
 
-  const id = (JSON.parse(succeeds(directory, "ledger", "open", "through", "001", "--type", "risk", "--who", "user", "--when", "now", "--summary", "消せない", "--loses", "x", "--json")) as { record?: { id: string }; id?: string });
-  const itemId = id.record?.id ?? id.id ?? "";
-  assert.match(itemId, /^through\./);
-  draft(directory, `| US-1.1 | t |\n| US-1.2 | 未達。${itemId} |`);
-  assert.match(cli(directory, "step", "report", "through", "pr", "001", "--result", "done").stderr, /ユーザーの決定がありません/);
-  succeeds(directory, "ledger", "decide", "through", itemId, "001", "--decision", "consented", "--by", "user", "--input", "後でよい", "--accepts", "消せないまま出す");
+  draft(directory, "| US-1.1 | t |\n| US-1.2 | 未達。Q1: 後でよい |");
+  write(directory, `${CYCLE}/planning/questions.md`, "### Q1: 消せないまま出してよいか（US-1.2）\n**回答**: （未回答）\n\n### Q11: 別の問い\n**回答**: はい\n");
+  assert.match(cli(directory, "step", "report", "through", "pr", "001", "--result", "done").stderr, /ユーザーの決定がありません/, "Q11 の答えを Q1 の決定と読まない");
+  write(directory, `${CYCLE}/planning/questions.md`, "### Q1: 消せないまま出してよいか（US-1.2）\n**回答**: 後でよい\n**失うもの**: 間違えて登録したものが残る\n\n### Q11: 別の問い\n**回答**: はい\n");
   write(directory, `${CYCLE}/build-01/plan.md`);
   assert.match(cli(directory, "step", "report", "through", "pr", "001", "--result", "done").stderr, /残さない文書.*: build-01\/plan\.md。/, "planner で企画した planning/ の記録は挙げない");
   rmSync(join(directory, CYCLE, "build-01"), { recursive: true });
   commit(directory);
   assert.equal(report(directory, "pr", "done").step, "publish");
   assert.equal(report(directory, "publish", "done").kind, "done");
+});
+
+test("through: 問いの答えと同意のゲートを、decisions.jsonl に1回だけ写す", (t) => {
+  const directory = planned(t);
+  start(directory);
+  const questions = `${CYCLE}/planning/questions.md`;
+  write(directory, questions, "# 問いと答え\n\n### Q1: 上限は\n案: 50\n**回答**: 次のとおり\n- 50 件\n- 超えたら断る\n\n### Q2: 消せなくてよいか\n**回答**: よい\n**失うもの**: 間違えた登録が残る\n\n### Q3: まだ\n**回答**:\n");
+  write(directory, DELTA, "# 設計差分\n\n## 運用する人の行動を変えること\n\n- 年に1回、証明書を更新する\n");
+  succeeds(directory, "step", "report", "through", "design", "001", "--result", "done", "--peak", "200k", "--harm", "中", "--paths", "src/a.ts", "--dry-run");
+  assert.equal(existsSync(join(directory, CYCLE, "decisions.jsonl")), false, "--dry-run では書かない");
+  design(directory);
+  report(directory, "G4", "approved", "--input", "手順の変更に同意する");
+  type Row = { type: string; summary: string; loses?: string; ask?: string; latest: { decision: string; input: string } };
+  const decided = () => (JSON.parse(succeeds(directory, "ledger", "list", "001", "--all", "--json")) as { decided: Row[] }).decided;
+  assert.deepEqual(decided().map((row) => [row.type, row.latest.decision, row.latest.input]), [
+    ["question", "decided", "次のとおり\n- 50 件\n- 超えたら断る"],
+    ["risk", "consented", "よい"],
+    ["consent", "consented", "手順の変更に同意する"],
+  ]);
+  assert.match(decided()[2]?.summary ?? "", /設計の同意（.*運用する人/, "何への同意かを残す");
+  assert.match(succeeds(directory, "ledger", "list", "001", "--all"), /G4 設計の同意.*手順の変更に同意する/);
+
+  // 答えを直したら書き足し、変わらなければ書かない
+  writeFileSync(join(directory, questions), readFileSync(join(directory, questions), "utf8").replace("**回答**: よい", "**回答**: 消せるようにする"));
+  report(directory, "build", "done");
+  report(directory, "candidates", "skipped", "--reason", "なし");
+  assert.equal(decided().length, 3);
+  assert.equal(decided()[1]?.latest.input, "消せるようにする");
+  const lines = readFileSync(join(directory, CYCLE, "decisions.jsonl"), "utf8").trim().split("\n");
+  assert.equal(lines.length, 7);
+  assert.match(cli(directory, "ledger", "open", "through", "001", "--type", "consent", "--who", "user", "--when", "now", "--summary", "x").stderr, /--type の値が不正/);
 });
 
 test("through: 手順書の節と報告の案内がテキストで読める", (t) => {
