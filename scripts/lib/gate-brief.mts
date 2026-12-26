@@ -171,13 +171,37 @@ export function unaskedRisks(designDirectory: string): string[] {
 /** design-delta.md の、決めたことの節（形は skills/cycle/references/design.md の雛形と組） */
 export const DECISIONS_HEADING = "決めたこと";
 
+/** 行頭の印。箇条書きの記号と太字は読み飛ばす（`- ADR: …`・`  - **ADR**: …`） */
+const ADR_MARK = /^(?:[-*]\s+)?\**ADR\**\s*[:：]\s*/;
+
 /**
- * 設計で「ADR」と付けた判断のうち、ユーザーの答え（`Q3` など）を指していないもの。ADR に残す判断は、実装のあとの G10 で
- * 初めて示すと、退けたときに実装からやり直しになるので、実装の前に示す
+ * 設計で行頭に `ADR:` と付けた判断のうち、ユーザーの答え（`Q3` など）を指していないもの。ADR に残す判断は、実装のあとの G10 で
+ * 初めて示すと、退けたときに実装からやり直しになるので、実装の前に示す。
+ * 「決めたこと」の節の中は、小見出しの下も入れ子の箇条書きも読む（書き方の違いで、止まるべき回を通さない）。
+ * 行頭の印だけを見る（「ADR にはしない」「ADR … に従う」のような、ADR に触れただけの行で止めない）
  */
 export function unaskedDecisions(designDirectory: string): string[] {
-  return sectionItems(readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "", DECISIONS_HEADING)
-    .filter((item) => /ADR/.test(item) && !/Q\d+/.test(item));
+  const items: string[] = [];
+  let level: number | undefined;
+  let fenced = false;
+  for (const raw of (readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "").split("\n")) {
+    if (/^\s*(```|~~~)/.test(raw)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const head = /^(#{1,6})\s+(.*)$/.exec(raw.trimEnd());
+    if (head) {
+      const depth = (head[1] as string).length;
+      if ((head[2] as string).trim() === DECISIONS_HEADING) level = depth;
+      else if (level !== undefined && depth <= level) level = undefined;
+      continue;
+    }
+    if (level === undefined) continue;
+    const line = raw.trim();
+    if (ADR_MARK.test(line) && !/Q\d+/.test(line)) items.push(line.replace(/^[-*]\s+/, ""));
+  }
+  return items;
 }
 
 export interface G1Brief {

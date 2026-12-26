@@ -18,12 +18,8 @@ import { consentDecided, readLedger } from "./ledger.mts";
 import { isLegacyCycle, LEGACY_NOTICE } from "./phase.mts";
 import { readProgress, RESTART, type ProgressEvent } from "./progress.mts";
 import { overlaps, repositoryFiles, touchedPaths } from "./risk.mts";
-import { measureCurrent } from "./session.mts";
 import { formatK } from "./tokens.mts";
 import type { CycleContext } from "./workspace.mts";
-
-/** 始めから PR までに、メインの文脈が増える見込み（ビルドはサブエージェントなので入らない） */
-export const MAIN_GROWTH = 80_000;
 
 const DESIGN_DOCUMENTS = ["design-delta.md", "contracts.md"];
 
@@ -75,11 +71,8 @@ export function cycleFit(config: ResolvedConfig, cycle: CycleContext): CycleFit 
   const depends = new Set(cycle.record.dependsOn.map((value) => dependencyTarget(records, value)?.id ?? value));
   const waits = records.filter((record) => record.status === "active" && depends.has(record.id));
   if (waits.length > 0) reasons.push(`依存しているサイクルが終わっていません（${waits.map(cycleDirName).join(", ")}）`);
-  // 足りなくなっても、新しいセッションで続きから再開できるので止めない
-  const tokens = measureCurrent(process.env).tokens;
-  if (tokens !== undefined && tokens + MAIN_GROWTH > config.context.limit) {
-    notices.push(`このセッションの文脈（${formatK(tokens)}）は、PR までに上限（${formatK(config.context.limit)}）を超える見込みです。新しいセッションで始めるほうが安く済みます`);
-  }
+  // メインの文脈の大きさは見ない。[context] limit はビルド1つを受け持つサブエージェントの上限で、メインの上限ではない。
+  // メインが足りなくなっても、新しいセッションで続きから再開できる
   return { fit: reasons.length === 0, reasons, notices };
 }
 

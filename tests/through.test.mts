@@ -195,6 +195,18 @@ test("through: ADR に残す判断は、ユーザーの答えを指していな�
   assert.equal(design(directory).step, "build");
 });
 
+test("through: ADR に残す判断は、小見出しの下と入れ子も読み、ADR に触れただけの行では止めない", (t) => {
+  const directory = planned(t);
+  start(directory);
+  // 小見出しの下、入れ子、太字の印
+  write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n### 集計\n\n- 方式\n  - **ADR**: 夜間のバッチで行う\n\n## 受け入れる危険\n\nなし\n");
+  assert.equal(design(directory).step, "G4");
+  assert.match(succeeds(directory, "gate", "brief", "G4", "through", "001"), /## ADR に残す判断[^\n]*\n\n- \*\*ADR\*\*: 夜間のバッチで行う\n/);
+  // 印の無い行、節の外、コードブロックの中は拾わない
+  write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n- 並び順は名前順にする（ADR にはしない）\n- 既存の ADR `20261225-x.md` に従う\n\n```\n- ADR: 例\n```\n\n## 永続ドキュメントの更新予定\n\n- ADR: ここは決めたことの外\n");
+  assert.equal(design(directory).step, "build");
+});
+
 test("gate brief G4 through: 契約は要点とパスだけを出し、--full で全文を出す", (t) => {
   const directory = planned(t);
   start(directory);
