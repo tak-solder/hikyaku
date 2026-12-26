@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
-import { ASK_KEYS, EXTERNAL_TARGETS, PROFILE_NAMES } from "../lib/config.mts";
+import { ASK_KEYS, EXTERNAL_TARGETS } from "../lib/config.mts";
 import { LOCAL_FILE } from "../lib/local.mts";
 import { cyclesPath, renderCyclesFile } from "../lib/cycles.mts";
 import { guidePath } from "../lib/docs.mts";
@@ -41,8 +41,6 @@ register({
     "既存の設計ドキュメントを検出して document-guide.md へ登録するのは",
     "/hikyaku:init スキルの役割です（対話が必要なため）。",
     "",
-    "予測ピークの見積もりのガイド（token-guide/guide.md）は生成しません。無ければプラグインの",
-    "標準のガイドで見積もり、補正するとき（/hikyaku:token-guide）に作られます。",
     "",
     "設定を置ける場所はリポジトリルートとサイクルディレクトリの2箇所だけです。",
     "{HIKYAKU_ROOT}/.hikyaku.config は作りません（読み込まれません）。",
@@ -276,15 +274,10 @@ function renderRepoConfig(hikyakuRoot: string): string {
     "",
     `hikyaku_root = "${hikyakuRoot}"`,
     "",
-    "# サイクル作成時に create-cycle が尋ねるキー。答えはそのサイクルの",
-    "# .hikyaku.config に記録されます。下に書いた値は、尋ねるときの既定として",
-    "# 提示されます（profile と同じで、config は推奨、決めるのは作成時）。",
+    "# サイクルを作るときに尋ねるキー。答えはそのサイクルの",
+    "# .hikyaku.config に記録されます。下に書いた値は、尋ねるときの既定として提示されます。",
     `# 指定できるキー: ${ASK_KEYS.join(" | ")}`,
     '# ask = ["base_branch", "external.target"]',
-    "",
-    "# サイクル作成時に提示する profile の既定値。",
-    "# 無条件には採用されず、create-cycle が必ず明示的な選択を求めます。",
-    `# profile = "standard"   # ${PROFILE_NAMES.join(" | ")}`,
     "",
     "# PR のベースブランチ（未設定ならリポジトリのデフォルトブランチを自動検出）",
     '# base_branch = "main"',
@@ -296,7 +289,7 @@ function renderRepoConfig(hikyakuRoot: string): string {
     '# separator = "/"        # 空文字は不可（解析できなくなるため）',
     "",
     "# PR タイトルは表示専用なので自由に組み立てられます。",
-    "# 使える変数: {cycle} {cycle_id} {cycle_name} {phase} {build_id} {title}",
+    "# 使える変数: {cycle} {cycle_id} {cycle_name} {phase} {title}",
     "[pr]",
     '# title = "[hikyaku] {cycle}: {phase} {title}"',
     "",
@@ -305,7 +298,7 @@ function renderRepoConfig(hikyakuRoot: string): string {
     "[session]",
     '# title = "{cycle} {phase} {title}"',
     "",
-    "# security_review を推奨する判定基準。設定すると既定値を丸ごと置き換えます。",
+    "# セキュリティ専任のレビューを足すかを AI が見るときの判定基準。設定すると既定値を丸ごと置き換えます。",
     "# 機微情報の定義はプロダクトごとに異なるため、自然言語で記述します。",
     "[review.security]",
     "# triggers = \"\"\"",
@@ -314,18 +307,15 @@ function renderRepoConfig(hikyakuRoot: string): string {
     "# - 決済",
     "# \"\"\"",
     "",
-    "# サイクルごとに GitHub issue を1つ起票し、CLOSE の PR で閉じます。マスターは常にファイル側です。",
+    "# サイクルごとに GitHub issue を1つ起票し、サイクルの PR のマージで閉じます。マスターは常にファイル側です。",
     "[external]",
     `# target = "none"        # ${EXTERNAL_TARGETS.join(" | ")}`,
     '# github_repo = "owner/repo"',
     "",
-    "# メインセッションのコンテキストの上限です。予測ピークが見積もりの上限（limit × estimate_ratio）を",
-    "# 超えたら分割を検討し、limit × merge_ratio 未満なら統合を検討します。",
-    "# builder の区切り（G8・実装開始前・レビュー前）では、完了時点の見込みを limit と比べます。",
+    "# ビルド1つを受け持つサブエージェントの文脈の上限です。設計のときの見込みがこれを超えたら、",
+    "# ビルドを分け直します。",
     "[context]",
     '# limit = "600k"',
-    '# estimate_ratio = "90%"',
-    '# merge_ratio = "66.7%"  # 既定は 2/3',
     "",
   ].join("\n");
 }

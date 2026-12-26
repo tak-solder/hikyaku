@@ -354,14 +354,14 @@ test("CLI: 進行中のサイクルの設定に残った廃止キーは、extern
     assert.match(result.stderr, /Asana への投影は v3 で廃止/, args.join(" "));
   }
 
-  // 黙って claude で動かさない
-  write(directory, cycleConfig, '[review.provider_for]\nclaude = "codex"\n');
+  // v3 で廃止したキーは、読み飛ばさずに移行先を示して止める
+  write(directory, cycleConfig, "bp_max = 8\n");
   const ref = cli(directory, "external", "ref", "through", "001");
   assert.equal(ref.status, 1);
-  assert.match(ref.stderr, /provider_for は v3 で廃止/);
+  assert.match(ref.stderr, /bp_max は v3 で廃止/);
   const directive = JSON.parse(succeeds(directory, "step", "next", "through", "001", "--json")).directive;
   assert.equal(directive.kind, "stop");
-  assert.match(directive.message, /provider_for は v3 で廃止/);
+  assert.match(directive.message, /bp_max は v3 で廃止/);
   // 読むだけの操作は止めない
   assert.equal(cli(directory, "cycle", "status", "001").status, 0);
 });

@@ -40,7 +40,7 @@ export interface DocDefinition {
  * ここに並べるのは「選んで読む文書」だけ。置き場は読み込まれ方で決める:
  * 一部のファイルにしか効かない知見はパス指定の rule、決まった手順はスキル、
  * 機械で防げるものはコード（lint・テスト・ヘルパー・その場のコメント）に置く。
- * 判定の基準は skills/close-cycle/references/persistence.md が正。
+ * 判定の基準は skills/init/references/persistence.md が正。
  */
 export const DOC_DEFINITIONS: DocDefinition[] = [
   {

@@ -12,14 +12,11 @@
  * 「どの規則で解析するか」はサイクルごとに引ける（cycleBranchNaming）。
  * 解析する側はサイクルを1件ずつ、そのサイクル自身の規則で照合する。
  *
- * profile は cycles.md が唯一の正。サイクル設定に書けるようにすると同じ状態が
- * 2箇所に載り、必ず食い違う。
+ * ルート設定の ask に並べたキーは、サイクルを作るときに尋ねる（→ ASK_KEYS）。
+ * 値そのものは既定の提示として残るので、「config は推奨、作成時に明示的に決める」形になる。
  *
- * profile は承認ゲートとレビューの既定値をまとめて与える。個別キーで上書きできる。
- *
- * ルート設定の ask に並べたキーは、create-cycle がサイクルごとに尋ねる（→ ASK_KEYS）。
- * 値そのものは既定の提示として残るので、profile と同じ「config は推奨、
- * 作成時に明示的に決める」形になる。
+ * 廃止した設定（プロファイル・[review] など）は、読む前に config-migrate.mts の withoutRetired が取り除き、
+ * 止めずに警告する（ignored）。
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -33,15 +30,12 @@ import {
   DEFAULT_TEST_DECLARATIONS,
 } from "./diff-stats.mts";
 import type { BranchNaming } from "./branch.mts";
-import { withoutConductor } from "./config-migrate.mts";
+import { withoutRetired } from "./config-migrate.mts";
 import { HikyakuError } from "./errors.mts";
 import { repoRoot } from "./paths.mts";
 import { parseToml, TomlError, type TomlTable, type TomlValue } from "./toml.mts";
 
-export type ProfileName = "express" | "economy" | "standard" | "thorough";
 export type SecurityReviewMode = "off" | "recommended" | "on";
-export type RetrospectiveMode = "skip" | "prompt" | "auto";
-export type ValidateMode = "manual" | "phase" | "step";
 export const EXTERNAL_TARGETS = ["none", "github"] as const;
 export type ExternalTarget = (typeof EXTERNAL_TARGETS)[number];
 
@@ -53,258 +47,27 @@ export function checkExternalTarget(value: string, where: string): ExternalTarge
   return value as ExternalTarget;
 }
 
-export const PROFILE_NAMES: ProfileName[] = ["express", "economy", "standard", "thorough"];
-
-/**
- * 確認ゲートのオン・オフ。ここに無いゲートは profile の管轄外で、常に有効:
- *   G1  user-stories 承認（planner。要件の合意なので常に同意で、設定で外せない）
- *   G6  tasklist / issue 変更承認（build-manager）
- *   G8  plan + test-spec 承認（builder）
- *   G10 永続ドキュメント昇格の承認（close-cycle）
- * profile で外せるのは「確認」であって「同意」ではない。同意の回（差し戻しからの再設計の
- * G3・G4 など）は、ここが false でもステップ定義の consent が手順に残す。
- */
-export interface Gates {
-  /** G2 architect: codebase-survey 確認 */
-  codebaseSurvey: boolean;
-  /**
-   * G3 architect: 設計案の選択。
-   * off にすると AI が推奨案をそのまま採用する。express だけが off で、
-   * 要件（G1）をユーザーが握っているなら、その先の trade-off は推奨に委ねても
-   * 引き返せる、という判断による。採用理由と退けた案は ADR に残る。
-   */
-  designChoice: boolean;
-  /** G4 architect: 設計ドキュメント承認 */
-  architecture: boolean;
-  /** G7 builder: plan 単独の承認（thorough のみ。他は G8 に統合） */
-  plan: boolean;
-  /**
-   * G10 close-cycle: 永続ドキュメントへの昇格の承認のうち、確認の回（同意が要る変更が無い回）。
-   * express だけ off。decisions・constraints の変更か、ユーザーが決める未決の事項がある回は同意で、ここに関わらず手順に残る
-   */
-  promotion: boolean;
-}
-
-export interface Reviews {
-  userStories: boolean;
-  architecture: boolean;
-  tasklist: boolean;
-  plan: boolean;
-  code: boolean;
-  security: SecurityReviewMode;
-  retrospective: RetrospectiveMode;
-  validate: ValidateMode;
-}
-
-/**
- * レビューを実行するプロバイダ。auto はメインのセッションと同じもの（claude）を使う。
- * メインのセッションは常に Claude Code で、Codex はレビューの実行先としてだけ使う
- */
-export type ReviewProvider = "claude" | "codex";
-export const MAIN_PROVIDER: ReviewProvider = "claude";
-export const REVIEW_PROVIDERS: ReviewProvider[] = ["claude", "codex"];
-export type ReviewProviderChoice = "auto" | ReviewProvider;
-
-/** プロバイダを選べるレビューの種類。doc は doc-reviewer エージェント */
-export type ReviewKind = "code" | "security" | "doc";
-export const REVIEW_KINDS: ReviewKind[] = ["code", "security", "doc"];
-
-/** Claude の effort。ultra はクラウドのレビューになるので受け付けない */
-export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-
-/** 空なら各プロバイダの既定に任せる */
 /** [user] 承認するユーザーについての宣言 */
 export interface UserConfig {
-  /**
-   * コードや技術の選択を判断できるか（既定 true）。false なら、技術だけの確認ゲート（G2・G3・G7 と、確認の回の G10）を
-   * 既定で外し、推奨で進めて報告に回す。同意の回は外れない。個別のキーで明示した値が優先する
-   */
+  /** コードや技術の選択を判断できるか（既定 true）。false なら、問いとゲートの提示を平易な言葉で行うよう案内する */
   engineer: boolean;
 }
 
-/** [agents] サブエージェントのモデル。未指定ならエージェントの定義（agents/*.md）に従う */
+/** [agents] */
 export interface AgentsConfig {
-  cycleScanner: string | undefined;
-  /** 通し実行と patch のビルドで、使いうるエージェントがこの数を超えるなら始める前に尋ねる。undefined は上限なし */
+  /** サイクルと patch のビルドで、使いうるエージェントがこの数を超えるなら始める前に尋ねる。undefined は上限なし */
   buildLimit: number | undefined;
 }
 
-export interface ReviewModelSettings {
-  model?: string;
-  effort?: string;
-}
-
-/** provider の値がどこから来たか。設定ファイルと違う結果になったときに理由を示すため */
-export type ReviewProviderSource = "cloud" | "env" | "kind" | "review" | "default";
-
-/**
- * 設定から決まった provider と、その出所。
- * クラウド環境 → 環境変数 → [review.<kind>] → [review] → 既定（auto）の順に、最初に値があったもの
- */
-export type ReviewProviderSetting =
-  | { source: "cloud"; provider: ReviewProvider }
-  | { source: "env" | "kind" | "review" | "default"; provider: ReviewProviderChoice };
-
-export interface ReviewKindSettings {
-  provider: ReviewProviderSetting;
-  /** 1 = 1回だけ / n = パスするまで最大 n 回 / 0 = 無制限 */
-  maxRounds: number;
-  /** 無制限の2ラウンド目以降、指摘への対応を確認せずに直すか */
-  autoFix: boolean;
-  /** [review.<kind>.<provider>] → [review.<provider>] の順に重ねた値 */
-  models: Record<ReviewProvider, ReviewModelSettings>;
-}
-
-export interface ReviewSettings {
-  /** レビューのプロセス1回あたりの上限（分） */
-  timeoutMinutes: number;
-  code: ReviewKindSettings;
-  security: ReviewKindSettings;
-  doc: ReviewKindSettings;
-}
-
-export const DEFAULT_REVIEW_TIMEOUT_MINUTES = 30;
-
-/**
- * provider を全種類まとめて上書きする環境変数。設定ファイルより優先する。
- * クラウド環境のように、設定したプロバイダの CLI が使えない場所でリポジトリの設定を変えずに済ませるため
- */
-export const REVIEW_PROVIDER_ENV = "HIKYAKU_REVIEW_PROVIDER";
-
-/**
- * クラウド環境を示す環境変数。Claude Code のクラウド環境には codex の CLI が無いので、
- * claude に固定する。HIKYAKU_REVIEW_PROVIDER と設定ファイルより優先する
- */
-export const REVIEW_CLOUD_ENVS: { provider: ReviewProvider; variable: string; matches: (value: string) => boolean }[] = [
-  { provider: "claude", variable: "CLAUDE_CODE_REMOTE", matches: (value) => value === "true" },
-];
-
-/** いま動いているクラウド環境。クラウド環境でなければ undefined */
-export function detectCloudEnv(env: NodeJS.ProcessEnv): (typeof REVIEW_CLOUD_ENVS)[number] | undefined {
-  return REVIEW_CLOUD_ENVS.find(({ variable, matches }) => {
-    const value = env[variable]?.trim();
-    return value !== undefined && matches(value);
-  });
-}
-
-/** クラウド環境の出所の表示名（例: 「クラウド環境（CLAUDE_CODE_REMOTE）」） */
-export function cloudEnvLabel(provider: ReviewProvider): string {
-  const variable = REVIEW_CLOUD_ENVS.find((entry) => entry.provider === provider)?.variable;
-  return `クラウド環境（${variable}）`;
-}
-
-interface ProfileDefinition {
-  gates: Gates;
-  reviews: Reviews;
-  /** code / security の max_rounds の既定 */
-  reviewRounds: number;
-}
-
-const PROFILES: Record<ProfileName, ProfileDefinition> = {
-  // ユーザーの時間を節約する。承認は減らすが AI には見させる。
-  // ユーザーが握るのは要件（G1）だけで、その先の設計判断は AI の推奨に委ねる。
-  // 委ねるぶん、security と retrospective は AI 側で回して担保を戻す
-  express: {
-    gates: {
-      codebaseSurvey: false,
-      designChoice: false,
-      architecture: false,
-      plan: false,
-      promotion: false,
-    },
-    reviews: {
-      userStories: true,
-      architecture: true,
-      tasklist: true,
-      plan: true,
-      code: true,
-      security: "recommended",
-      retrospective: "auto",
-      validate: "manual",
-    },
-    reviewRounds: 1,
-  },
-  // AI 実行コストを節約する。中間成果物のレビューを起動しないがユーザーは見る。
-  // code だけは全プロファイルで残す（コードの差分は承認ゲートが拾える粒度を超えるため）。
-  // security も落とさない（節約の対象にしてよい観点ではないため、既定は recommended）
-  economy: {
-    gates: {
-      codebaseSurvey: false,
-      designChoice: true,
-      architecture: true,
-      plan: false,
-      promotion: true,
-    },
-    reviews: {
-      userStories: false,
-      architecture: false,
-      tasklist: false,
-      plan: false,
-      code: true,
-      security: "recommended",
-      retrospective: "skip",
-      validate: "manual",
-    },
-    reviewRounds: 1,
-  },
-  // 完成した成果物の単位で、ユーザーも AI も見る
-  standard: {
-    gates: {
-      codebaseSurvey: false,
-      designChoice: true,
-      architecture: true,
-      plan: false,
-      promotion: true,
-    },
-    reviews: {
-      userStories: true,
-      architecture: true,
-      tasklist: true,
-      plan: true,
-      code: true,
-      security: "recommended",
-      retrospective: "auto",
-      validate: "phase",
-    },
-    reviewRounds: 2,
-  },
-  // 判定基準が厳しくなるのではなく、チェックポイントが細かくなる。
-  // 完成前の中間状態（codebase-survey だけ / plan だけ / 各ステップ）でも止まり、
-  // 条件付きの security も該当判定を挟まず常に実行する
-  thorough: {
-    gates: {
-      codebaseSurvey: true,
-      designChoice: true,
-      architecture: true,
-      plan: true,
-      promotion: true,
-    },
-    reviews: {
-      userStories: true,
-      architecture: true,
-      tasklist: true,
-      plan: true,
-      code: true,
-      security: "on",
-      retrospective: "auto",
-      validate: "step",
-    },
-    reviewRounds: 3,
-  },
-};
-
-/** security_review を推奨する既定の判定基準。config で丸ごと置き換えられる */
+/** セキュリティ専任のレビューを足すかを AI が見るときの、既定の判定基準。config で丸ごと置き換えられる */
 export const DEFAULT_SECURITY_TRIGGERS = `- 個人情報・秘密情報を扱う（氏名/住所/連絡先/生年月日、パスワード、トークン、APIキー）
 - 認証・認可（ログイン、セッション、権限判定、アクセス制御）
 - 決済（支払い、カード情報、請求、返金）`;
 
 export const DEFAULT_PR_TITLE = "[hikyaku] {cycle}: {phase} {title}";
 
-/**
- * レビュアーのアサインをオフにできる単位。PR を作るスキルに対応する。
- * build は build-NN の全て
- */
-export const REVIEWER_SKIP_TARGETS = ["init", "token-guide", "create", "plan", "architect", "build", "close", "through", "patch"] as const;
+/** レビュアーのアサインをオフにできる単位。PR を作るスキルに対応する（through はサイクル） */
+export const REVIEWER_SKIP_TARGETS = ["init", "through", "patch"] as const;
 export type ReviewerSkipTarget = (typeof REVIEWER_SKIP_TARGETS)[number];
 /** セッション名の既定。空文字にするとセッション名を変更しない */
 export const DEFAULT_SESSION_TITLE = "{cycle} {phase} {title}";
@@ -317,9 +80,9 @@ const DEFAULT_NAMING: BranchNaming = {
 };
 
 /**
- * create-cycle 時に決められるキー。表示順もこの並び。
+ * サイクルを作るときに決められるキー。表示順もこの並び。
  *
- * ルート設定の ask にこの名前を並べると、create-cycle がその値を尋ねる。
+ * ルート設定の ask にこの名前を並べると、サイクルを作るときにその値を尋ねる。
  * 値の側を番兵（"ask" など）にしないのは、base_branch = "ask" のように
  * 本物の値と区別できない組み合わせがあるため。宣言を分けたことで、
  * キーの値は「尋ねるときに提示する既定」として使えるようにもなっている。
@@ -344,42 +107,31 @@ export const ASK_KEYS: AskKey[] = [
 export interface ResolvedConfig {
   repoRoot: string;
   hikyakuRoot: string;
-  profile: ProfileName;
   /** 未設定ならリポジトリのデフォルトブランチを自動検出する（スキル側の責務） */
   baseBranch: string | undefined;
-  gates: Gates;
-  reviews: Reviews;
+  /** セキュリティ専任のレビュー（off / recommended / on） */
+  securityReview: SecurityReviewMode;
   branch: BranchNaming;
   pr: { title: string; reviewers: string[]; reviewersSkip: ReviewerSkipTarget[]; autoReady: boolean };
   /** セッション名のテンプレート。空文字なら変更しない */
   session: { title: string };
   security: { triggers: string };
-  /** [review] — 各レビューのプロバイダ・モデル・回数 */
-  review: ReviewSettings;
   external: { target: ExternalTarget; githubRepo?: string };
-  /** [data_integrity] — ビルドのマージで本番データを壊さないための宣言 */
-  dataIntegrity: DataIntegrityConfig;
   /** [app] と [[app.areas]]（作業ツリーの宣言）。無ければ undefined（上限を設けない）。基準側との比較は risk.mts */
   app: AppDeclaration | undefined;
   /** [boundaries]。照合は gate brief（build-12） */
   boundaries: Boundaries;
-  /** [consent]（サイクル設定の素の値）。有効の判定は deferred-consent.mts（git を読むのでここでは計算しない） */
-  consent: ConsentConfig;
-  /** [diff] — ビルドの差分の集計（tokens history build-NN）が数えない生成物と、テストとして分けるパス */
+  /** [diff] — 差分の事実が数えない生成物と、テストとして分けるパス・印 */
   diff: DiffPatterns;
-  /** [context] — メインセッションのコンテキストの上限と割合 */
+  /** [context] — ビルド1つを受け持つサブエージェントの文脈の上限 */
   context: ContextLimits;
-  /** [rules] — rule を機械の検査やリファクタへ移す候補を出す感度 */
-  rules: RulesConfig;
   /** [areas] — 領域が休眠しているとみなす期間 */
   areas: AreasConfig;
-  /** [metrics] — 基準を消した PR のマージ前後の指標の比較 */
-  metrics: MetricsConfig;
   agents: AgentsConfig;
   user: UserConfig;
   /**
    * ルート設定の ask に並んでいて、まだ答えが記録されていないキー。
-   * create-cycle が尋ねる対象。サイクルを重ねた結果ここに残っていれば、
+   * サイクルを作るときに尋ねる対象。サイクルを重ねた結果ここに残っていれば、
    * そのサイクルは未回答でルート設定の値のまま動いている
    */
   askAtCreate: AskKey[];
@@ -390,58 +142,26 @@ export interface ResolvedConfig {
    * 読むだけの操作では無視し、v3 の作業に使うときに assertCurrentConfig で止める
    */
   retired: HikyakuError[];
-  /** 読み飛ばした、効かない設定（廃止した [conductor] など）。止めずに警告する */
+  /** 読み飛ばした、効かない設定（config-migrate.mts の廃止した設定）。止めずに警告する */
   ignored: string[];
 }
 
 /**
- * [context] — メインセッションのコンテキストの上限と、そこから求める予測ピークの判定の帯。
- *
- * ユーザーが決めるのは上限（limit）だけで、見積もりの上限（plan と build-manager の予測ピークと比べる）と
- * 統合の目安は上限に対する割合で求める。割合は見積もりの誤差のための余裕なので、ほとんどの人は変えない。
- * ビルドの途中の区切り（G8・実装開始前・レビュー前）は、完了までの見込みを上限と比べる（forecast.mts）。
- * 既定値は 1M のウィンドウを前提にした値
+ * [context] — ビルド1つを受け持つサブエージェントの文脈の上限。設計の報告に添える見込み（--peak）がこれを超えたら、
+ * ビルドを分け直すまで先へ進めない。どこまでを1体に任せるかは品質と費用の方針なので、ユーザーが決める
  */
 export interface ContextLimits {
-  /** 1セッションのピークの上限（トークン） */
   limit: number;
-  /** 見積もりの上限 = limit × この割合 */
-  estimateRatio: number;
-  /** 統合の目安 = limit × この割合 */
-  mergeRatio: number;
 }
 
-export const DEFAULT_CONTEXT_LIMITS: ContextLimits = { limit: 600_000, estimateRatio: 0.9, mergeRatio: 2 / 3 };
-
-export interface RulesConfig {
-  /** レビューの記録で、同じ rule がこの回数以上引かれたら移す候補にする（サイクルをまたいで数える） */
-  hitThreshold: number;
-}
+export const DEFAULT_CONTEXT_LIMITS: ContextLimits = { limit: 600_000 };
 
 export interface AreasConfig {
   /** 最終変更からこの日数を超えた領域を休眠とみなす */
   dormantDays: number;
 }
 
-export const DEFAULT_RULES: RulesConfig = { hitThreshold: 3 };
 export const DEFAULT_AREAS: AreasConfig = { dormantDays: 180 };
-
-export interface MetricsConfig {
-  /** 基準を消した PR のマージ前後で、それぞれ何サイクルを比べるか */
-  window: number;
-}
-
-export const DEFAULT_METRICS: MetricsConfig = { window: 2 };
-
-export interface DataIntegrityConfig {
-  /**
-   * リリースされるブランチのパターン（glob）。ルート設定でのみ宣言できる。
-   * デフォルトブランチは書かなくても暗黙に含まれる（判定は integrity.mts）
-   */
-  releaseBranches: string[];
-  /** マージ時点で本番データの安全を保てないビルド分割を許すか。既定は false */
-  allowUnsafeSplit: boolean;
-}
 
 /** アプリケーションの状況の3軸（ADR risk-ceiling-table）。並びは軽い段から重い段 */
 export const EXPOSURES = ["personal", "internal", "public"] as const;
@@ -487,8 +207,6 @@ export interface Boundaries {
 export interface LoadOptions {
   /** --root で明示指定された HIKYAKU_ROOT */
   root?: string | undefined;
-  /** cycles.md のサイクル属性など、config より優先する profile */
-  profileOverride?: string | undefined;
   /** サイクル固有設定を重ねる場合、そのサイクルのディレクトリ */
   cycleDir?: string | undefined;
   /** 設定ファイルや HIKYAKU_ROOT が無くてもエラーにしない（init / doctor 用） */
@@ -507,7 +225,6 @@ export interface LoadOptions {
  * いなければならない。サイクルごとに動かせるようにすると、そのサイクル設定を
  * どこから読むかが決まらない（自己参照になる）。
  *
- * profile は別メッセージで案内するため含めない。
  */
 const CYCLE_LOCKED_KEYS = ["hikyaku_root"];
 
@@ -533,7 +250,7 @@ function get<T extends TomlValue>(table: TomlTable | undefined, key: string): T 
 // これに照らして検査し（知らないキー・型の誤り・範囲外で止める）、読み込み関数は検査済みの値を
 // 変換するだけにする。hikyaku config validate も同じ宣言で、設定ファイル全体の問題をまとめて示す。
 //
-// ここに置かないもの: キー同士の関係（merge_ratio < estimate_ratio、[app] の3軸がそろっているか、
+// ここに置かないもの: キー同士の関係（[app] の3軸がそろっているか、
 // [[app.areas]] の name の重複など）は読み込み関数に、
 // どちらの設定ファイルに書けるかは cycleOverrideErrors / cycleOnlyErrors に、廃止したキーは
 // retiredKeyErrors に置く。廃止したキーは移行先を案内するので、知らないキーとしては扱わない
@@ -586,24 +303,10 @@ const STRING = valueSpec((value) =>
 
 const BOOLEAN = valueSpec((value) => (typeof value === "boolean" ? undefined : { message: "は true / false で指定してください" }));
 
-function nonEmptyString(hint: string): ValueSpec {
-  return valueSpec((value) => {
-    if (typeof value !== "string") return STRING.check(value);
-    return value.trim() === "" ? { message: "に空文字は指定できません", hint } : undefined;
-  });
-}
-
 function integerAtLeast(min: number, range: string): ValueSpec {
   return valueSpec((value) => {
     if (typeof value !== "number" || !Number.isInteger(value)) return { message: "は整数で指定してください" };
     return value < min ? { message: `${range}（現在: ${value}）` } : undefined;
-  });
-}
-
-function numberWhere(accepts: (value: number) => boolean, range: string): ValueSpec {
-  return valueSpec((value) => {
-    if (typeof value !== "number" || !Number.isFinite(value)) return { message: "は数値で指定してください" };
-    return accepts(value) ? undefined : { message: `${range}（現在: ${value}）` };
   });
 }
 
@@ -664,23 +367,6 @@ const TOKEN_COUNT = valueSpec((value) =>
     : undefined,
 );
 
-const RATIO = valueSpec((value) =>
-  parseRatio(value) === undefined
-    ? {
-        message: `は 0 より大きく 1 より小さい割合で指定してください（現在: ${JSON.stringify(value)}）`,
-        hint: '"90%" か 0.9 のように書いてください。',
-      }
-    : undefined,
-);
-
-/** Claude の effort。空文字はキーが無いのと同じ（既定に戻す） */
-const CLAUDE_EFFORT = valueSpec((value) => {
-  if (typeof value !== "string") return STRING.check(value);
-  return value.trim() === "" || CLAUDE_EFFORTS.includes(value.trim())
-    ? undefined
-    : { message: `の値が不正です: ${value}`, hint: `使用できる値: ${CLAUDE_EFFORTS.join(" | ")}` };
-});
-
 /**
  * ルート設定の ask。知らないキーを捨てると「尋ねるはずのキーが尋ねられない」という、
  * 起きてから気づけない壊れ方になる
@@ -694,17 +380,6 @@ const ASK = valueSpec((value) => {
     ? undefined
     : { message: `に指定できないキーがあります: ${String(unknown)}`, hint: `使用できるキー: ${ASK_KEYS.join(" | ")}` };
 });
-
-/** [review.claude] / [review.codex]。Codex の effort はモデルによって使える値が変わるので検査しない */
-const REVIEW_MODEL_SPECS: Record<string, KeySpec> = Object.fromEntries(
-  REVIEW_PROVIDERS.map((provider) => [
-    provider,
-    tableSpec({ model: STRING, effort: provider === "claude" ? CLAUDE_EFFORT : STRING }),
-  ]),
-);
-
-const REVIEW_PROVIDER = oneOf(["auto", ...REVIEW_PROVIDERS]);
-const MAX_ROUNDS = integerAtLeast(0, "は 0 以上の整数で指定してください（0 は無制限）");
 
 const BRANCH_SPEC = tableSpec({
   prefix: STRING,
@@ -727,8 +402,6 @@ const APP_SPEC = tableSpec({
 
 const BOUNDARIES_SPEC = tableSpec({ external: PATHS, internal: PATHS });
 
-const CONSENT_SPEC = tableSpec({ deferred: BOOLEAN });
-
 let schema: TableSpec | undefined;
 
 /**
@@ -745,41 +418,17 @@ function buildConfigSchema(): TableSpec {
     hikyaku_root: STRING,
     /** v1 の名前。hikyaku_root として読み替える */
     doc_root: STRING,
-    profile: oneOf(PROFILE_NAMES),
     base_branch: STRING,
     ask: ASK,
-    codebase_survey_gate: BOOLEAN,
-    design_choice_gate: BOOLEAN,
-    architecture_gate: BOOLEAN,
-    plan_gate: BOOLEAN,
-    promotion_gate: BOOLEAN,
-    user_stories_review: BOOLEAN,
-    architecture_review: BOOLEAN,
-    tasklist_review: BOOLEAN,
-    plan_review: BOOLEAN,
-    code_review: BOOLEAN,
     security_review: oneOf(["off", "recommended", "on"]),
-    retrospective: oneOf(["skip", "prompt", "auto"]),
-    validate: oneOf(["manual", "phase", "step"]),
     branch: BRANCH_SPEC,
     pr: tableSpec({ title: STRING, reviewers: REVIEWERS, reviewers_skip: listOf(REVIEWER_SKIP_TARGETS), auto_ready: BOOLEAN }),
     session: tableSpec({ title: STRING }),
-    review: tableSpec({
-      provider: REVIEW_PROVIDER,
-      max_rounds: MAX_ROUNDS,
-      auto_fix: BOOLEAN,
-      timeout: numberWhere((value) => value > 0, "は 0 より大きい分数で指定してください"),
-      ...REVIEW_MODEL_SPECS,
-      code: tableSpec({ provider: REVIEW_PROVIDER, max_rounds: MAX_ROUNDS, auto_fix: BOOLEAN, ...REVIEW_MODEL_SPECS }),
-      security: tableSpec({ provider: REVIEW_PROVIDER, max_rounds: MAX_ROUNDS, auto_fix: BOOLEAN, triggers: STRING, ...REVIEW_MODEL_SPECS }),
-      // doc は1回だけのレビューで、回数の設定は持たない（指摘への対応は各フェーズの承認で決める）
-      doc: tableSpec({ provider: REVIEW_PROVIDER, ...REVIEW_MODEL_SPECS }, { unknownNote: "（ドキュメントのレビューは1回だけで、回数は設定できません）" }),
-    }),
+    // 残っているのは、セキュリティ専任のレビューを足すかを AI が見るときの基準だけ
+    review: tableSpec({ security: tableSpec({ triggers: STRING }) }),
     external: tableSpec({ target: oneOf(EXTERNAL_TARGETS), github_repo: STRING }),
-    data_integrity: tableSpec({ release_branches: PATTERNS, allow_unsafe_split: BOOLEAN }),
     app: APP_SPEC,
     boundaries: BOUNDARIES_SPEC,
-    consent: CONSENT_SPEC,
     diff: tableSpec({
       exclude: PATTERNS,
       tests: PATTERNS,
@@ -787,13 +436,10 @@ function buildConfigSchema(): TableSpec {
       skip_markers: PATTERNS,
       assertion_markers: PATTERNS,
     }),
-    context: tableSpec({ limit: TOKEN_COUNT, estimate_ratio: RATIO, merge_ratio: RATIO }),
-    rules: tableSpec({ hit_threshold: POSITIVE_INTEGER }),
+    context: tableSpec({ limit: TOKEN_COUNT }),
     areas: tableSpec({ dormant_days: POSITIVE_INTEGER }),
-    metrics: tableSpec({ window: POSITIVE_INTEGER }),
     user: tableSpec({ engineer: BOOLEAN }),
     agents: tableSpec({
-      cycle_scanner: nonEmptyString("エージェントの定義のモデルを使うなら、キーごと消してください。"),
       build_limit: integerAtLeast(1, "は 1 以上で指定してください。上限を設けないなら、キーごと消してください"),
     }),
   });
@@ -921,112 +567,6 @@ function deleteAt(table: TomlTable, path: (string | number)[]): void {
   else delete (current as TomlTable)[String(last)];
 }
 
-/** [...claude] / [...codex] を fallback に重ねる。空文字はキーが無いのと同じ（各プロバイダの既定に任せる） */
-function readReviewModel(table: TomlTable | undefined, fallback: ReviewModelSettings): ReviewModelSettings {
-  const out: ReviewModelSettings = { ...fallback };
-  for (const key of ["model", "effort"] as const) {
-    const value = get<string>(table, key)?.trim();
-    if (value === undefined) continue;
-    if (value === "") delete out[key];
-    else out[key] = value;
-  }
-  return out;
-}
-
-/**
- * [review] を読む。
- *
- * 値は「[review.<kind>.<provider>] → [review.<kind>] → [review.<provider>] / [review] → profile」
- * の順に重ねる。モデルとエフォートをプロバイダごとに分けるのは、provider だけを切り替えたときに
- * 互換性のないモデル名やエフォートが渡らないようにするため。
- */
-function readReview(
-  table: TomlTable | undefined,
-  reviewRounds: number,
-  env: NodeJS.ProcessEnv = process.env,
-): ReviewSettings {
-  const providers: ReviewProviderChoice[] = ["auto", ...REVIEW_PROVIDERS];
-  const rawEnv = env[REVIEW_PROVIDER_ENV]?.trim();
-  // 不正な値を黙って捨てると、設定ファイルのプロバイダに戻って同じように失敗する
-  const envProvider =
-    rawEnv === undefined || rawEnv === "" ? undefined : checkEnum(rawEnv, providers, `環境変数 ${REVIEW_PROVIDER_ENV}`);
-  const cloud = detectCloudEnv(env);
-  const baseRounds = get<number>(table, "max_rounds") ?? reviewRounds;
-  const baseAutoFix = get<boolean>(table, "auto_fix") ?? false;
-  const baseModels = Object.fromEntries(
-    REVIEW_PROVIDERS.map((provider) => [provider, readReviewModel(readTable(table ?? {}, provider), {})]),
-  ) as Record<ReviewProvider, ReviewModelSettings>;
-
-  const kind = (name: ReviewKind): ReviewKindSettings => {
-    const kindTable = readTable(table ?? {}, name);
-    return {
-      provider: firstProvider([
-        cloud === undefined ? undefined : { source: "cloud", provider: cloud.provider },
-        envProvider === undefined ? undefined : { source: "env", provider: envProvider },
-        settingOf("kind", get<ReviewProviderChoice>(kindTable, "provider")),
-        settingOf("review", get<ReviewProviderChoice>(table, "provider")),
-      ]),
-      // doc は1回だけのレビューで、回数の設定は持たない（宣言にも無い）
-      maxRounds: name === "doc" ? 1 : (get<number>(kindTable, "max_rounds") ?? baseRounds),
-      autoFix: name === "doc" ? false : (get<boolean>(kindTable, "auto_fix") ?? baseAutoFix),
-      models: Object.fromEntries(
-        REVIEW_PROVIDERS.map((provider) => [
-          provider,
-          readReviewModel(readTable(kindTable ?? {}, provider), baseModels[provider]),
-        ]),
-      ) as Record<ReviewProvider, ReviewModelSettings>,
-    };
-  };
-
-  return {
-    timeoutMinutes: get<number>(table, "timeout") ?? DEFAULT_REVIEW_TIMEOUT_MINUTES,
-    code: kind("code"),
-    security: kind("security"),
-    doc: kind("doc"),
-  };
-}
-
-function settingOf(source: "kind" | "review", provider: ReviewProviderChoice | undefined): ReviewProviderSetting | undefined {
-  return provider === undefined ? undefined : { source, provider };
-}
-
-/** 優先順に並べた候補のうち、最初に値があったもの。どれも無ければ既定の auto */
-function firstProvider(candidates: (ReviewProviderSetting | undefined)[]): ReviewProviderSetting {
-  return candidates.find((candidate) => candidate !== undefined) ?? { source: "default", provider: "auto" };
-}
-
-/** provider を1行で表す（config の表示用）。設定ファイル以外から来たときは出所を添える */
-export function describeProvider(setting: ReviewProviderSetting): string {
-  if (setting.source === "cloud") return `${setting.provider}（${cloudEnvLabel(setting.provider)}）`;
-  return setting.source === "env" ? `${setting.provider}（環境変数 ${REVIEW_PROVIDER_ENV}）` : setting.provider;
-}
-
-export interface ResolvedReviewProvider {
-  provider: ReviewProvider;
-  source: ReviewProviderSource;
-}
-
-/** auto をメインのセッションのプロバイダ（claude）に解決する */
-export function resolveReviewProvider(settings: ReviewKindSettings): ResolvedReviewProvider {
-  const { provider, source } = settings.provider;
-  return { provider: provider === "auto" ? MAIN_PROVIDER : provider, source };
-}
-
-function checkEnum<T extends string>(
-  value: string | undefined,
-  allowed: T[],
-  where: string,
-): T | undefined {
-  if (value === undefined) return undefined;
-  if (!(allowed as string[]).includes(value)) {
-    throw new HikyakuError(
-      `${where} の値が不正です: ${value}`,
-      `使用できる値: ${allowed.join(" | ")}`,
-    );
-  }
-  return value as T;
-}
-
 /** ルート設定の ask を、ASK_KEYS の並びで読む（値は宣言の ASK が検査済み） */
 function readAskKeys(table: TomlTable | undefined): AskKey[] {
   const keys = get<string[]>(table, "ask") ?? [];
@@ -1073,19 +613,6 @@ function legacyKeyErrors(table: TomlTable, path: string): HikyakuError[] {
       ].join("\n"),
     ),
   ];
-}
-
-/** マージ済みテーブルから profile を決める。override は cycles.md の値で、設定ファイルの宣言を通っていない */
-function resolveProfile(merged: TomlTable, override: string | undefined): ProfileName {
-  const raw = override ?? get<string>(merged, "profile");
-  if (raw === undefined) return "standard";
-  if (!(PROFILE_NAMES as string[]).includes(raw)) {
-    throw new HikyakuError(
-      `profile の値が不正です: ${raw}`,
-      `使用できる値: ${PROFILE_NAMES.join(" | ")}`,
-    );
-  }
-  return raw as ProfileName;
 }
 
 /** 2つのテーブルをキー単位でマージする（ネストしたテーブルは再帰的に） */
@@ -1138,47 +665,16 @@ export function parseTokenCount(value: unknown): number | undefined {
   return Number.isInteger(tokens) && tokens > 0 ? tokens : undefined;
 }
 
-/** 割合の指定。"90%" か 0〜1 の小数（0.9）で書ける */
-export function parseRatio(value: unknown): number | undefined {
-  let ratio: number | undefined;
-  if (typeof value === "number") ratio = value;
-  else if (typeof value === "string") {
-    const match = /^\s*(\d+(?:\.\d+)?)\s*%\s*$/.exec(value);
-    if (match !== null) ratio = Number(match[1]) / 100;
-  }
-  return ratio !== undefined && ratio > 0 && ratio < 1 ? ratio : undefined;
-}
-
 function readContextLimits(table: TomlTable | undefined): ContextLimits {
-  const where = "[context]";
-  const limits = {
-    limit: parseTokenCount(table?.["limit"]) ?? DEFAULT_CONTEXT_LIMITS.limit,
-    estimateRatio: parseRatio(table?.["estimate_ratio"]) ?? DEFAULT_CONTEXT_LIMITS.estimateRatio,
-    mergeRatio: parseRatio(table?.["merge_ratio"]) ?? DEFAULT_CONTEXT_LIMITS.mergeRatio,
-  };
-  if (limits.mergeRatio >= limits.estimateRatio) {
-    throw new HikyakuError(
-      `${where}.merge_ratio（${limits.mergeRatio}）は estimate_ratio（${limits.estimateRatio}）より小さくしてください`,
-      "予測ピークが limit × merge_ratio 未満なら統合を検討、limit × estimate_ratio（見積もりの上限）超なら分割を検討します。",
-    );
-  }
-  return limits;
-}
-
-function readRulesConfig(table: TomlTable | undefined): RulesConfig {
-  return { hitThreshold: get<number>(table, "hit_threshold") ?? DEFAULT_RULES.hitThreshold };
+  return { limit: parseTokenCount(table?.["limit"]) ?? DEFAULT_CONTEXT_LIMITS.limit };
 }
 
 function readAreasConfig(table: TomlTable | undefined): AreasConfig {
   return { dormantDays: get<number>(table, "dormant_days") ?? DEFAULT_AREAS.dormantDays };
 }
 
-function readMetricsConfig(table: TomlTable | undefined): MetricsConfig {
-  return { window: get<number>(table, "window") ?? DEFAULT_METRICS.window };
-}
-
 /** v3 以降で廃止したキー */
-const RETIRED_KEYS = ["bp_max", "bp_actual", "user_stories_gate", "test_spec_review"] as const;
+const RETIRED_KEYS = ["bp_max", "bp_actual"] as const;
 
 /** v3 で廃止した [context] のキー（limit と割合に置き換えた） */
 const RETIRED_CONTEXT_KEYS = ["merge_below", "split_above", "approval", "implement", "review"] as const;
@@ -1193,8 +689,8 @@ function retiredKeyErrors(table: TomlTable, where: string): HikyakuError[] {
     errors.push(new HikyakuError(
       `${where}: bp_max は v3 で廃止しました`,
       [
-        "ビルドの大きさは BP ではなく、メインセッションのコンテキストの予測ピーク（トークン）で判定します。",
-        '上限は [context] limit（既定 "600k"）で、予測ピークが見積もりの上限（limit の 90%）を超えたら分割を検討します。',
+        "ビルドの大きさは BP ではなく、ビルド1つを受け持つサブエージェントの文脈の見込み（トークン）で判定します。",
+        '上限は [context] limit（既定 "600k"）で、見込みが超えたらビルドを分け直します。',
         "bp_max を削除してください（docs/migration/v2-to-v3.md）。",
       ].join("\n"),
     ));
@@ -1205,24 +701,6 @@ function retiredKeyErrors(table: TomlTable, where: string): HikyakuError[] {
       "exclude / tests の書き方は同じです。テーブル名を [diff] に変えてください。",
     ));
   }
-  if (table["user_stories_gate"] !== undefined) {
-    errors.push(new HikyakuError(
-      `${where}: user_stories_gate は v3 で廃止しました`,
-      [
-        "G1（user-stories の承認）は要件の合意なので同意として扱い、どのプロファイル・設定でも外せません。",
-        "user_stories_gate を削除してください（docs/configuration/profiles.md）。",
-      ].join("\n"),
-    ));
-  }
-  if (table["test_spec_review"] !== undefined) {
-    errors.push(new HikyakuError(
-      `${where}: test_spec_review は v4 で廃止しました`,
-      [
-        "test-spec.md は plan.md と一緒に、1回のレビュー（plan_review）で見ます。",
-        "test_spec_review を削除し、レビューを外すなら plan_review = false を書いてください（docs/configuration/config-file.md）。",
-      ].join("\n"),
-    ));
-  }
   const context = table["context"];
   const retiredContext = isTable(context) ? RETIRED_CONTEXT_KEYS.filter((key) => context[key] !== undefined) : [];
   if (retiredContext.length > 0) {
@@ -1230,20 +708,7 @@ function retiredKeyErrors(table: TomlTable, where: string): HikyakuError[] {
       `${where}: [context] ${retiredContext.join(" / ")} は v3 で廃止しました`,
       [
         "[context] は上限（limit、既定 \"600k\"）だけを決める形になりました。",
-        "見積もりの上限（分割を検討する境目）は limit × estimate_ratio（既定 90%）、統合の目安は limit × merge_ratio（既定 2/3）で求めます。",
-        "区切り（G8・実装開始前・レビュー前）の目安は、完了までの見込みを limit と比べる判定に置き換わりました。",
-        "split_above を変えていたなら limit = split_above ÷ 0.9 を目安に書き換え、ほかのキーは削除してください（docs/migration/v2-to-v3.md）。",
-      ].join("\n"),
-    ));
-  }
-  const review = table["review"];
-  if (isTable(review) && hasProviderFor(review)) {
-    errors.push(new HikyakuError(
-      `${where}: [review] provider_for は v3 で廃止しました`,
-      [
-        "メインのセッションは常に Claude Code になったので、メインのプロバイダごとに実行先を分ける必要がなくなりました。",
-        'claude = "codex" と書いていたなら、[review] provider = "codex"（種類ごとなら [review.<種類>] provider）に書き換えてください。',
-        "codex の行だけなら削除してください（docs/migration/v2-to-v3.md）。",
+        "split_above を変えていたなら limit に書き換え、ほかのキーは削除してください（docs/migration/v2-to-v3.md）。",
       ].join("\n"),
     ));
   }
@@ -1264,27 +729,11 @@ function isTable(value: unknown): value is TomlTable {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** [review] と [review.<種類>] のどこかに provider_for があるか */
-function hasProviderFor(review: TomlTable): boolean {
-  return review["provider_for"] !== undefined || REVIEW_KINDS.some((kind) => {
-    const table = review[kind];
-    return isTable(table) && table["provider_for"] !== undefined;
-  });
-}
-
 /** 廃止したキーを取り除く。閉じたサイクルの設定に残っていても、読むだけの操作は止めない */
 function stripRetiredKeys(table: TomlTable): void {
   for (const key of RETIRED_KEYS) delete table[key];
   const context = table["context"];
   if (isTable(context)) for (const key of RETIRED_CONTEXT_KEYS) delete context[key];
-  const review = table["review"];
-  if (isTable(review)) {
-    delete review["provider_for"];
-    for (const kind of REVIEW_KINDS) {
-      const kindTable = review[kind];
-      if (isTable(kindTable)) delete kindTable["provider_for"];
-    }
-  }
   const external = table["external"];
   if (isTable(external)) {
     if (external["target"] === "asana") delete external["target"];
@@ -1300,13 +749,6 @@ function stripRetiredKeys(table: TomlTable): void {
 export function assertCurrentConfig(config: ResolvedConfig): void {
   const [first] = config.retired;
   if (first !== undefined) throw first;
-}
-
-function readDataIntegrity(table: TomlTable | undefined): DataIntegrityConfig {
-  return {
-    releaseBranches: get<string[]>(table, "release_branches") ?? [],
-    allowUnsafeSplit: get<boolean>(table, "allow_unsafe_split") ?? false,
-  };
 }
 
 /**
@@ -1345,39 +787,6 @@ export function readAppDeclaration(table: TomlTable | undefined, where = "[app]"
   return { axes: { exposure, data, impact }, mergeGate: get<"user">(table, "merge_gate"), areas };
 }
 
-/** [consent]（サイクル設定でだけ書ける）。deferred は書いた素の値で、有効かは deferred-consent.mts が判定する */
-export interface ConsentConfig {
-  deferred: boolean | undefined;
-}
-
-/**
- * [consent] を読む。作業ツリーのサイクル設定と、基準（merge-base）のサイクル設定の両方で使う。
- * 事後同意は緩める向きの設定なので、知らないキー・真偽値でない値は黙って捨てずにエラーにする
- */
-export function readConsent(table: TomlTable | undefined, where = "[consent]"): ConsentConfig {
-  if (table === undefined) return { deferred: undefined };
-  assertSpec(table, CONSENT_SPEC, where, ["consent"]);
-  return { deferred: get<boolean>(table, "deferred") };
-}
-
-/** サイクル設定でだけ書けるテーブル（ルートに書くと全サイクルに効き、G1 の合意を経ずに緩められる） */
-const CYCLE_ONLY_TABLES = ["consent"] as const;
-
-/** ルート設定に、サイクル設定でだけ書けるテーブルがあればエラーを返す */
-function cycleOnlyErrors(table: TomlTable, path: string): HikyakuError[] {
-  const found = CYCLE_ONLY_TABLES.filter((key) => table[key] !== undefined);
-  if (found.length === 0) return [];
-  return [
-    new HikyakuError(
-      `${path}: ${found.map((key) => `[${key}]`).join("・")} はリポジトリルートの設定では指定できません`,
-      [
-        "事後同意（[consent] deferred）はサイクルごとに G1 でユーザーが合意して選ぶ設定なので、",
-        "サイクルの .hikyaku.config にだけ書けます（docs/configuration/config-file.md）。",
-      ].join("\n"),
-    ),
-  ];
-}
-
 /** [boundaries] を読む。作業ツリーのルート設定と、基準（merge-base）のルート設定の両方で使う */
 export function readBoundaries(table: TomlTable | undefined): Boundaries {
   if (table === undefined) return { external: [], internal: [] };
@@ -1393,37 +802,14 @@ export function readBoundaries(table: TomlTable | undefined): Boundaries {
  */
 function cycleOverrideErrors(table: TomlTable, path: string): HikyakuError[] {
   const errors: HikyakuError[] = [];
-  if (table["profile"] !== undefined) {
-    errors.push(new HikyakuError(
-      `${path}: profile はサイクル設定では指定できません`,
-      [
-        "profile はサイクルの属性で、cycles.md が唯一の正です。",
-        "同じ状態を2箇所に持つと必ず食い違うため、cycles.md 側で変更してください。",
-      ].join("\n"),
-    ));
-  }
-
   // ask は「作成時に決める」の宣言。サイクルが存在する時点で尋ねる相手も
   // タイミングも無いので、書いても効かない
   if (table["ask"] !== undefined) {
     errors.push(new HikyakuError(
       `${path}: ask はサイクル設定では指定できません`,
       [
-        "ask は「create-cycle 時に決める」という宣言なので、リポジトリルートの",
+        "ask は「サイクルを作るときに決める」という宣言なので、リポジトリルートの",
         ".hikyaku.config でのみ意味を持ちます。サイクル設定には決まった値を書いてください。",
-      ].join("\n"),
-    ));
-  }
-
-  // リリースされるブランチはリポジトリの運用で決まる。サイクルが自分の base_branch を
-  // 外せると、緩和を許すかどうかの判断をサイクル自身が下せてしまう
-  const integrity = readTable(table, "data_integrity");
-  if (integrity?.["release_branches"] !== undefined) {
-    errors.push(new HikyakuError(
-      `${path}: data_integrity.release_branches はサイクル設定では指定できません`,
-      [
-        "リリースされるブランチはリポジトリのブランチ運用で決まるので、リポジトリルートの",
-        ".hikyaku.config でのみ宣言できます。サイクルで決められるのは allow_unsafe_split だけです。",
       ].join("\n"),
     ));
   }
@@ -1461,7 +847,7 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
 
   const repoConfigPath = join(root, ".hikyaku.config");
   const loaded = loadFile(repoConfigPath);
-  const current = loaded === undefined ? undefined : withoutConductor(loaded);
+  const current = loaded === undefined ? undefined : withoutRetired(loaded);
   const repoConfig = current?.table;
   const ignored = (current?.removed ?? []).map((name) => `${repoConfigPath}: ${name}`);
   if (repoConfig) {
@@ -1479,7 +865,6 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
   if (repoConfig) {
     // ルート設定は全サイクルに効くので、読んだ時点で止める
     const [misplaced] = [
-      ...cycleOnlyErrors(repoConfig, repoConfigPath),
       ...legacyKeyErrors(repoConfig, repoConfigPath),
       ...retiredKeyErrors(repoConfig, repoConfigPath),
     ];
@@ -1494,7 +879,7 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
 
   if (candidate === undefined) {
     if (options.allowMissingRoot) {
-      return { ...finalize(repoConfig ?? {}, root, "", sources, options.profileOverride, askDeclared), ignored };
+      return { ...finalize(repoConfig ?? {}, root, "", sources, askDeclared), ignored };
     }
     throw new HikyakuError("HIKYAKU_ROOT を解決できませんでした", [
       "次のいずれかを指定してください:",
@@ -1539,7 +924,7 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
     const cycleConfigPath = join(options.cycleDir, ".hikyaku.config");
     const cycleLoaded = loadFile(cycleConfigPath);
     if (cycleLoaded) {
-      const { table: cycleConfig, removed } = withoutConductor(cycleLoaded);
+      const { table: cycleConfig, removed } = withoutRetired(cycleLoaded);
       ignored.push(...removed.map((name) => `${cycleConfigPath}: ${name}`));
       sources.push(cycleConfigPath);
       const [legacyError] = legacyKeyErrors(cycleConfig, cycleConfigPath);
@@ -1562,7 +947,7 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
     }
   }
 
-  return { ...finalize(merged, root, hikyakuRoot, sources, options.profileOverride, askAtCreate), retired, ignored };
+  return { ...finalize(merged, root, hikyakuRoot, sources, askAtCreate), retired, ignored };
 }
 
 /** 効かない設定の消し方 */
@@ -1584,7 +969,7 @@ export interface ConfigFileProblem {
 /**
  * 設定ファイル1つを、読み込みと同じ検査に照らして、問題をすべて返す（loadConfig は最初の1件で止まる）。
  * scope は置き場所（root = リポジトリルート / cycle = サイクルのディレクトリ）。キー同士の関係
- * （merge_ratio < estimate_ratio など）は読み込み関数が見るので、呼び出し側が loadConfig で確かめる。
+ * （[app] の3軸など）は読み込み関数が見るので、呼び出し側が loadConfig で確かめる。
  * table は読めたときの中身（HIKYAKU_ROOT を引くため）
  */
 export function inspectConfigFile(path: string, scope: "root" | "cycle"): { table: TomlTable | undefined; problems: ConfigFileProblem[] } {
@@ -1605,10 +990,10 @@ export function inspectConfigFile(path: string, scope: "root" | "cycle"): { tabl
   const problems: ConfigFileProblem[] = [
     ...legacyKeyErrors(table, path).map(of("legacy")),
     ...retiredKeyErrors(table, path).map(of("retired")),
-    ...(scope === "root" ? cycleOnlyErrors(table, path) : cycleOverrideErrors(table, path)).map(of("placement")),
+    ...(scope === "root" ? [] : cycleOverrideErrors(table, path)).map(of("placement")),
   ];
   // 廃止したキーは移行先の案内で示したので、知らないキーとしては重ねない
-  const { table: current, removed } = withoutConductor(structuredClone(table));
+  const { table: current, removed } = withoutRetired(structuredClone(table));
   problems.push(...removed.map((name): ConfigFileProblem => ({ kind: "ignored", message: `${name} は廃止したので効きません`, hint: IGNORED_HINT })));
   stripRetiredKeys(current);
   delete current["issue_backend"];
@@ -1644,33 +1029,9 @@ function finalize(
   root: string,
   hikyakuRoot: string,
   sources: string[],
-  profileOverride: string | undefined,
   askAtCreate: AskKey[],
 ): ResolvedConfig {
-  const profile = resolveProfile(merged, profileOverride);
-  const preset = PROFILES[profile];
-
-  const flag = (key: string): boolean | undefined => get<boolean>(merged, key);
   const engineer = get<boolean>(readTable(merged, "user"), "engineer") ?? true;
-  const gates: Gates = {
-    codebaseSurvey: flag("codebase_survey_gate") ?? (engineer && preset.gates.codebaseSurvey),
-    designChoice: flag("design_choice_gate") ?? (engineer && preset.gates.designChoice),
-    architecture: flag("architecture_gate") ?? preset.gates.architecture,
-    plan: flag("plan_gate") ?? (engineer && preset.gates.plan),
-    promotion: flag("promotion_gate") ?? (engineer && preset.gates.promotion),
-  };
-
-  const reviews: Reviews = {
-    userStories: flag("user_stories_review") ?? preset.reviews.userStories,
-    architecture: flag("architecture_review") ?? preset.reviews.architecture,
-    tasklist: flag("tasklist_review") ?? preset.reviews.tasklist,
-    plan: flag("plan_review") ?? preset.reviews.plan,
-    code: flag("code_review") ?? preset.reviews.code,
-    security: get<SecurityReviewMode>(merged, "security_review") ?? preset.reviews.security,
-    retrospective: get<RetrospectiveMode>(merged, "retrospective") ?? preset.reviews.retrospective,
-    validate: get<ValidateMode>(merged, "validate") ?? preset.reviews.validate,
-  };
-
   const reviewTable = readTable(merged, "review");
   const contextLimits = readContextLimits(readTable(merged, "context"));
   const prTable = readTable(merged, "pr");
@@ -1679,10 +1040,8 @@ function finalize(
   return {
     repoRoot: root,
     hikyakuRoot,
-    profile,
     baseBranch: get<string>(merged, "base_branch"),
-    gates,
-    reviews,
+    securityReview: get<SecurityReviewMode>(merged, "security_review") ?? "recommended",
     branch: readBranchNaming(readTable(merged, "branch"), DEFAULT_NAMING),
     pr: {
       title: get<string>(prTable, "title") ?? DEFAULT_PR_TITLE,
@@ -1696,23 +1055,18 @@ function finalize(
     security: {
       triggers: get<string>(readTable(reviewTable ?? {}, "security"), "triggers") ?? DEFAULT_SECURITY_TRIGGERS,
     },
-    review: readReview(reviewTable, preset.reviewRounds),
     external: {
       target: get<ExternalTarget>(externalTable, "target") ?? "none",
       githubRepo: get<string>(externalTable, "github_repo"),
     },
 
-    dataIntegrity: readDataIntegrity(readTable(merged, "data_integrity")),
     app: readAppDeclaration(readTable(merged, "app")),
     boundaries: readBoundaries(readTable(merged, "boundaries")),
-    consent: readConsent(readTable(merged, "consent")),
     diff: readDiffPatterns(readTable(merged, "diff")),
     context: contextLimits,
-    rules: readRulesConfig(readTable(merged, "rules")),
     areas: readAreasConfig(readTable(merged, "areas")),
-    metrics: readMetricsConfig(readTable(merged, "metrics")),
     user: { engineer },
-    agents: { cycleScanner: get<string>(readTable(merged, "agents"), "cycle_scanner")?.trim(), buildLimit: get<number>(readTable(merged, "agents"), "build_limit") },
+    agents: { buildLimit: get<number>(readTable(merged, "agents"), "build_limit") },
     askAtCreate,
     sources,
     retired: [],

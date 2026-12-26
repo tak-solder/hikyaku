@@ -5,14 +5,13 @@
  * モデルが途中で報告を終えたつもりになると、ループが黙って切れる。止めるのは次のときだけ。
  *
  *   - このセッションが Hikyaku の手順を進めている（progress.jsonl に自分のセッション ID がある）
- *   - その作業単位の次の1手が run か call（gate・done・stop なら止まってよい）
+ *   - その作業単位の次の1手が run（gate・done・stop なら止まってよい）
  *   - 同じターンでまだ止めていない（stop_hook_active）。ステップの途中でユーザーに
  *     尋ねる箇所があるので、2回目は止めない
  *   - 最後の出力がユーザーへの問いで終わっていない（asksUser）。止めると、同じ問いの要約をもう一度出すことになり、
  *     言い直しが前のメッセージを参照して、最後のメッセージだけでは答えられなくなる
  *   - バックグラウンドで動いている作業（サブエージェント・Bash）が無い。待っているあいだに
  *     ターンを終えるのは、完了の通知を待つ正しい止まり方
- *   - このセッションが最後に記録したのが、セッションの切り替え（handover）ではない
  *
  * どこかで判定できなければ止めない。フックはプラグインを入れた全てのセッションで動くので、
  * Hikyaku を使っていないリポジトリや壊れた記録で、作業を妨げないため。
@@ -24,7 +23,7 @@ import { loadConfig, type ResolvedConfig } from "../config.mts";
 import { currentPatchPhase, patchUnitDirectory } from "../patch.mts";
 import { cyclesPath, loadCycles } from "../cycles.mts";
 import { repoRoot } from "../paths.mts";
-import { nextCommand, type Directive } from "./directive.mts";
+import { nextCommand } from "./directive.mts";
 import { directiveOf, locateSession } from "./locate.mts";
 
 /** Claude Code が Stop フックに渡す入力のうち、使うもの */
@@ -37,7 +36,7 @@ export interface StopInput {
   background_tasks?: unknown;
 }
 
-const CONTINUING: Directive["kind"][] = ["run", "call"];
+
 
 /** 止めるなら、モデルに渡す理由。止めないなら undefined */
 export function stopReason(input: StopInput): string | undefined {
@@ -56,10 +55,7 @@ export function stopReason(input: StopInput): string | undefined {
   if (position === undefined) return undefined;
 
   const { opened, directive } = directiveOf(position.unit);
-  if (!CONTINUING.includes(directive.kind)) return undefined;
-  // セッションを切り替えた（handover）なら、このセッションは終えてよい。続きは新しいセッションが同じステップから進める
-  const own = opened.ctx.events.filter((event) => event.session === input.session_id);
-  if (own.at(-1)?.result === "handover") return undefined;
+  if (directive.kind !== "run") return undefined;
 
   const where = `${directive.skill} ${directive.unit}${directive.cycle === null ? "" : ` ${directive.cycle}`}`;
   return [

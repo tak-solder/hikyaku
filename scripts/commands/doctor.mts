@@ -112,8 +112,8 @@ register({
         status: "ok",
         detail:
           config.sources.length > 0
-            ? `${config.sources.join(", ")}（profile: ${config.profile}）`
-            : `設定ファイルなし・既定値のみ（profile: ${config.profile}）`,
+            ? config.sources.join(", ")
+            : "設定ファイルなし・既定値のみ",
       });
     } catch (error) {
       checks.push({

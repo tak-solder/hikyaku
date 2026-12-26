@@ -10,7 +10,6 @@ import {
   loadConfig,
   type AskKey,
   type ExternalTarget,
-  type ProfileName,
   type ResolvedConfig,
 } from "../lib/config.mts";
 import {
@@ -224,9 +223,6 @@ register({
       throw new HikyakuError("slug を指定してください", "例: hikyaku cycle new billing");
     }
 
-    // profile は廃止した。以前の版の呼び出しが渡しても読まない（cycles.md の列は、以前のサイクルを読むために残す）
-    const profile: ProfileName = "standard";
-
     const decided = readDecided(args);
     const slug = normalizeSlug(rawSlug);
     const records = loadCycles(config.hikyakuRoot);
@@ -244,7 +240,8 @@ register({
       id: nextCycleId(records),
       slug,
       status: "active",
-      profile,
+      // profile は廃止した（cycles.md の列は、以前のサイクルを読むために残す）
+      profile: "",
       hikyaku: pluginVersion(),
       ticket: flagString(args, "ticket") ?? "",
       external: "",

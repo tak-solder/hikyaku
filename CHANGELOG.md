@@ -8,101 +8,69 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [4.0.0]
 
-実際の開発での検証をもとに、同じ品質を少ないトークンで得られるように手順を組み直しました。更新の手順は [v3 → v4 移行ガイド](docs/migration/v3-to-v4.md) にあります。
+実際の開発での検証をもとに、同じ品質を少ないトークンで得られるように、サイクルを1つのセッションで進める形に一本化しました。フェーズごとにセッションを分ける進め方と conductor は無くなりました。更新の手順は [v3 → v4 移行ガイド](docs/migration/v3-to-v4.md) にあります。
 
 ### Added
 
-- **`hikyaku docs review`**: 今回の変更で古くなりうる既存の ADR と `constraints` を、指すファイル・再評価条件の語・指す ADR から並べる。通し実行と close-cycle は、1件ずつ「直す・置き換える・そのまま（理由）」を決め、直すと決めた文書が変わるまで完了しない。決めたことは PR に並ぶ
+- **`/hikyaku:cycle`**: チケットから、企画・要件の合意・設計・ビルド・レビュー・永続化までを1つのセッションで進め、PR を1本だけ作る。途中のサイクルの再開にも使う（`/hikyaku:cycle <cycle>`）。止まるのは、ユーザーへの問いと同意が要る回（G1・G4・G10）だけ。サイクルに残すのは `user-stories.md`・`questions.md`・`design-delta.md`・`contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけ（[docs](docs/workflow/cycle.md)）
+- **Workflow `hikyaku:build`**: サイクルと patch のビルド（実装 → 検証 → レビュー → 直し → 必要なら2回目のレビュー）を、Claude Code の Dynamic Workflow で進める。複数のビルドも、依存と触るファイルの重なりから段を決めて進める。Workflow を使えない環境では、同じ順序を Agent ツールで進める。入力は `hikyaku build input` が作る
+- **`build-worker`・`build-checker`・`change-reviewer`・`security-reviewer` エージェント**: ビルド1つの実装と、差分のレビュー（合意・正しさ・テストの効き目・セキュリティを1回で）を受け持つ。セキュリティに関わる差分では、専任のレビューを並行に1回起動する。当たるかは `diff facts` が設計の宣言と差分から判定する
+- **設計の段の実験**: 方式を実測で比べないと決められないとき、サブエージェントが作業ツリーの一時コピーの中で実験のコードを書いて測り、結果だけを設計に残す。スパイクのサイクルの代わり
+- **消す候補と Hikyaku への報告**: 永続化のときに、今回読み込まれた rule・`conventions` のうち役に立たなかったものを消すか効く範囲を狭め、Hikyaku の手順そのものへの改善の提案を PR の本文の「Hikyaku への報告」に並べる
+- **`hikyaku docs review`**: 今回の変更で古くなりうる既存の ADR と `constraints` を、指すファイル・再評価条件の語・前提の種類・指す ADR から並べる。1件ずつ「直す・置き換える・そのまま（理由）」を決め、直すと決めた文書が変わるまで完了しない。決めたことは PR に並ぶ
 - **`hikyaku patch start`**: patch の対象・ブランチ・記録・セッション名をまとめて用意する。再開にも使う
-- **通し実行**: 1つのセッションに収まるサイクルは、`/hikyaku:planner` が企画から設計・ビルド・レビュー・CLOSE までを同じセッションで進め、PR を1本だけ作る。フェーズごとの経路で企画を終えたサイクルも `/hikyaku:planner <cycle>` で設計から入れる。止まるのは、ユーザーへの問いと同意が要る回（G1・G4・G10）だけ。サイクルに残すのは `user-stories.md`・`questions.md`・`design-delta.md`・`contracts.md`（外との契約を変えるときだけ）と、サイクル直下の `progress.jsonl`・`decisions.jsonl` だけ（[docs](docs/workflow/through.md)）
-- **Workflow `hikyaku:build`**: 通し実行のビルド（実装 → 検証 → レビュー → 直し → 必要なら2回目のレビュー）を、Claude Code の Dynamic Workflow で進める。複数のビルドも、依存と触るファイルの重なりから段を決めて進める。Workflow を使えない環境では、同じ順序を Agent ツールで進める。入力は `hikyaku build input` が作る
-- **`diff facts through --since` / `--format security`**: ビルドの段ごとの差分と、セキュリティ専任のレビューが要るかの判定を出す
-- **`start through`・フェーズ `through`**: 通し実行にできるかをスクリプトが判定し、できなければ理由を返す。`step`・`gate brief G1` / `G4`・`diff facts`・`pr body`・`pr create`・`ledger` なども `through` を受け付ける。`[pr] reviewers_skip` にも書ける
-- **`build-worker`・`build-checker`・`change-reviewer`・`security-reviewer` エージェント**: 通し実行で、ビルド1つの実装と、差分のレビュー（合意・正しさ・テストの効き目・セキュリティを1回で）を受け持つ。セキュリティに関わる差分では、専任のレビューを並行に1回起動する。当たるかは `diff facts through` が設計の宣言と差分から判定する。`effort` は定義で指定する（build-worker は medium、build-checker は low、レビュアーは high）
-- **`implementer` エージェント**: builder が `plan.md` の「実装の単位」（モジュールとそのテスト）ごとに実装を任せる。メインのセッションは計画・統合・検証を受け持つ
-- **`tasklist add --from <JSON>`**: 複数のビルドを1回で追加する。新しいビルド同士の依存や、既存のビルドの更新（`id` を書いた件）を含む一覧とグラフを、書き込む前に `--dry-run` で確かめられる
-- **直列だけの鎖**: `tasklist add` / `update` が、分けても並行して進められるビルドが増えない並びを示す（JSON の `serialChains`）
-- **`plan.md` の節**: 「このビルドで備えない障害・場面」と「実装の単位」
-- **`[agents] cycle_scanner`**: cycle-scanner を動かすモデル
-
+- **`hikyaku build input` / `build criteria`**、**`diff facts --since` / `--format security`**、**`start through`**
 - **`gate brief G1`**: チケットにも回答にも無く AI が補った要件を抜き出す。受け入れ基準の行末に出所（`（出所: チケット | Q2 | 補完）`）を書く
-- **`[user] engineer = false`**: 承認する人がエンジニアでないと宣言する。技術だけの確認（G2・G3・G7 と、確認の回の G10）を既定で外し、推奨で進めて PR に並べる。問いと G10 は平易な言葉で示す
-- **`hikyaku revisits` と、再評価条件の期日**（`（期日: YYYY-MM-DD）`・`（期日: YYYY-MM）`）: 過ぎたものと 60 日以内のものを、`start plan` と navigator が示す
-- **`design-delta.md` の「運用する人の行動を変えること」**: 項目があれば G4 は同意になり、どのプロファイルでも承認の前にユーザーへ示す
+- **`[user] engineer = false`**: 承認する人がエンジニアでないと宣言する。問いとゲートの提示を平易な言葉で行う
+- **`hikyaku revisits` と、再評価条件の期日**（`（期日: YYYY-MM-DD）`・`（期日: YYYY-MM）`）: 過ぎたものと 60 日以内のものを、サイクルを始めるときに示す
+- **`design-delta.md` の「運用する人の行動を変えること」と「受け入れる危険」**: 項目があれば（危険は、ユーザーの答えを指していなければ）G4 で止まる
+- **`[agents] build_limit`**: ビルドで使いうるエージェントの数の上限
 
 ### Changed
 
-- **既存の決まりの見直し（`docs review`）**: 使う人・使う場所と経路・量に触れた前提を、今回のユーザーの答えと種類で突き合わせて並べる。コードを指す文書を「そのまま」とするときは、決定の1文ごとに、いまのコードで確かめた場所（`照合: src/a.ts:12`）が要る
-- **ビルドの停止**: 直しで残った判断と、害が残る危険を1回の停止にまとめる（答えのキーは `B1:直し`。`B1:受け入れ` は廃止）。危険を残す答えには、同意した問いの番号が要る
-- **同意済みの危険の言い換え**: 欠けている守りと届く人・経路が同じなら、操作が増えただけでは止まらない。作業役が判断を求めたときも同じ
-- **後の段で直る指摘**: 止まらずに、その段のビルドとレビューへ渡す。直らなければその段で止まる
-- **答えの受け渡し**: Workflow の `answers` には動きと番号だけを載せ、本文は `.tmp/` の控えを作業役が読む
-- **途中経過の知らせ**: 問いの無い経過・時間・見込みを書かない
-- **docs**: 大きなサイクルで会話の自動圧縮の大きさを下げる方法を足した
-- **読む量**: `build-worker`・レビュアー・`code-explorer` は、検索で場所を決めて要る行だけを読む。レビューには関数ごと出した差分を渡し、patch は調べた場所を `build input --places` で作業役に渡す
-- **patch の調査**: メインが検索して要る行だけを読む。`code-explorer` は、検索で場所が決まらないときだけ使う（全部を読ませると、かえって高い）
-- **同意済みの危険**: レビューが、ユーザーの答え・同意した文面・`constraints` の「受け入れたこと」に同じ危険への同意を示せば、止まらずに PR に並べる
-- **通し実行で、段をまたいで積もる量**: Workflow は、前の実行で返した報告を繰り返さない。設計と違えた点と直さなかった指摘は `build-worker` が `build criteria --record` で記録し、メインは最後に `--notes` で1回だけ読む。止まった理由への答えは `build input --answer` で控え、`questions.md` の番号で指す
-- **文脈の圧縮のあとの再開**: `hikyaku build input --resume` が、起動した入力・答え・Run ID を返す。始めたビルドの入力を作り直そうとすると、最初からやり直しになるので止める
-- **所要時間**: 通し実行と patch は、作業にかかる時間を見積もって伝えない。尋ねられたら、終えた段の実際の時間と残りの段の数を答える
-- **通し実行のエージェントの数**: 目安を超えうるときも、止まって尋ねずに1行で示して進める。止めたいときは `[agents] build_limit` に上限を書く
-- **planner**: チケットの全文を、スキルの本文にもう一度載せない（引数は1語目だけを受け取る）
-- **通し実行の `step` の出力**: その段で使うコマンドの形（「使うコマンド」）と、設計が照らす宣言（`[app]`・`[boundaries]`）を示す
-- **`gate brief G4 through`**: `contracts.md` の全文の代わりに、契約ごとの互換性と移行の段階を並べる。全文はユーザーにファイルで渡す（`--full` で出せる。architect では変わらない）
-- **通し実行の `step` の出力**: 「異議」の案内の全文はセッションの最初のゲートでだけ出し（`step next --full` でもう一度出せる）、報告のコマンドは共通の部分を1回だけ出す
-- **受け入れ基準ごとの確認の表**: `build-worker` が `hikyaku build criteria --record` で記録し、`hikyaku pr body through --draft` が PR の本文に入れる。Workflow の返り値は、直さなかった指摘と違えた点の1行ずつだけになった
-- **通し実行の調査**: 企画と設計での既存コードの調査を `code-explorer` に任せ、結論だけを受け取る。チケットと食い違うこと・尋ねるべきことは全件返させる
-- **通し実行の指摘の直し**: 重要度が低の指摘も、数行で直せるものは `build-worker` が直す。メインのセッションはコードを直さない。レビューの指摘を直したあとは、コミットと全体のテストをもう1回通すまでビルドを終えない
-- **planner**: 先に通し実行にできるかを判定する。企画だけを行う手順は変えず、`references/phased.md` に移した
-- **navigator**: 設計がまだのサイクルには planner を勧める
-- **ビルドの分け方**: 分けるのは、予測ピークが見積もりの上限を超えるとき、並行に進められるとき、移行の段階を別々にリリースしないと本番データを守れないときに限る。直列に依存するだけのビルドは1つにまとめる
-- **`test-spec.md`**: Given/When/Then のシナリオをやめ、受け入れ基準ごとに確かめること1行ずつと、例外（テストで確かめないこと、既存テストの削除・スキップ・期待値の変更）だけにした。サブエージェントではなく builder が書く
-- **builder のレビュー**: `plan-review` が `plan.md` と `test-spec.md` を1回で見る。`test-spec-review` のステップと doc-reviewer の `context: test-spec` は無くなり、分割の検討（`split`）と G7 の位置も変わった（plan → G7 → test-spec → plan-review → split → G8）。レビューは永続ドキュメントの全文ではなく、指された節と見出しの一覧から選んだ節を読む
-- **`gate brief G8`**: テストの例外と、備えない障害・場面も示す
-- **コードレビューの指摘**: 重要度が高・中のものだけを直す。低は handoff の「レビューの記録」に `見送り` を付けて残し、`pr body` が PR の本文に並べる
-- **architect**: 既存の構造に沿えば決まる判断では設計案を立てず、`code-architect` は案ごとにコードを辿る必要があるときだけ起動する。設計のレビューは1つの回に1回だけで、G4 の差し戻しで直しても回し直さない
-- **見積もりのガイド（標準）**: 版を 3 に上げ、実装とテストはサブエージェントに任せる分を除いて数えるようにした
-
-- **G1**: プロファイルのままでよいかを尋ね直さない（サイクルを作るときに選んでいる）
-- **範囲を削る・先送りする提案**: 「今回やり切る」案を、所要と危険つきで並べる（planner・architect・行き詰まりの報告）
-- **設計案と ADR**: 案ごとに「壊れる量・条件」を書き、`constraints` の想定の量と突き合わせる
+- **patch**: サイクルと同じ形に組み直した。問い・内容の承認・進め方（patch かサイクルか）・`decisions` と `constraints` の文面を P1 の1回の提示にまとめ、示した選択肢から選ばれればそのまま作り始める。実装・検証・レビューはサイクルと同じ Workflow `hikyaku:build` が進める。P2 は、P1 で同意を得た文面の外に出たときだけ現れる。ステップは scope → P1 → pr → build → docs →（P2）→ publish（[docs](docs/workflow/patch.md)）
+- **`[context] limit`**: ビルド1つを受け持つサブエージェントの文脈の上限になった。設計の見込みがこれを超えると、ビルドを分け直すまで進まない。メインのセッションの文脈は、この値では止めない
+- **状態の導出**: サイクルの状態は `planning` / `designing` / `building` / `legacy`（v3 の経路で設計かビルドを始めた）/ `closed` / `abandoned`。`cycle list` と `cycle status` の出力から、ビルドの進み具合とスタックの表示が無くなった
+- **PR のマージ先**: サイクルも patch も、`base_branch`（無ければデフォルトブランチ）だけ。ほかのブランチには積まない
+- **サイクルの依存**: 依存先のサイクルが `closed` になるまで、依存を足したサイクルは始められない。並行するサイクルと触れるパスが重なったときに、相手を待つと決めると記録する
+- **`cycle new`**: 知らないオプションを拒む。`--profile` と `--spike` は無い
+- **`config`**: 知らないオプションを拒む。ゲートの表示は、同意で止まる G1・G4・G10 の説明になった
+- **init**: 既存文書の振り分けを、組み込みの読み取り専用のエージェントに任せる。登録する設計ドキュメントが無いリポジトリでは、確認を1回にまとめる
 - **`constraints`**: 実装の方式そのものは昇格させない（別の方式に作り替えても守る決まりに限る。方式は `overview`）
-- **patch**: 通し実行に合わせて組み直した。問い・内容の承認・進め方（patch かサイクルか）・`decisions` と `constraints` の文面を P1 の1回の提示にまとめ、示した選択肢から選ばれればそのまま作り始める。実装・検証・レビューは通し実行と同じ Workflow `hikyaku:build` が進め、セキュリティ専任のレビューは差分から判定して尋ねない。P2 は、P1 で同意を得た文面の外に出たときだけ現れる。ステップは scope → P1 → pr → build → docs →（P2・consent）→ publish になった（[docs](docs/workflow/patch.md)）
-- **init**: 登録する設計ドキュメントが無いリポジトリでは、確認を1回にまとめる
+- **範囲を削る・先送りする提案**: 「今回やり切る」案を、所要と危険つきで並べる
 
 ### Removed
 
-- **conductor**: `/hikyaku:conductor` と、監督・子セッション（`claude -p`）でサイクルを進める経路。`hikyaku conductor …` の全コマンド、設定 `[conductor]`、`[pr] reviewers_skip` の `conductor`、conductor ブランチの扱い、非対話の規約も無くなった。サイクルは通し実行か、フェーズごとのスキルで進める
-- **CLI**: `ledger conductor-answer`、`ledger answers`、`ledger object --answers`、`ledger pr-section` と `ledger consent-list` の `--all`、`pr ready --for-merge`、`next` の `waiting`・`waitingUnavailable`（JSON）、グローバルオプション `--cwd`、`config migrate --drop`、`doctor` の settings の ask / deny の照合、未決事項の「誰が」の `supervisor`（以前の記録は読める）
-- **patch の `review run`**: `review resolve` と `review run` の `code`・`security` は、ビルド（`build-NN`）だけを受け付ける
-- **patch の統合ブランチ**: サイクルに属す patch も、サイクルの `base_branch` から切る
+- **フェーズごとの進め方**: `/hikyaku:planner`（`/hikyaku:cycle` に改名）・`/hikyaku:architect`・`/hikyaku:builder`・`/hikyaku:close-cycle`・`/hikyaku:create-cycle`・`/hikyaku:navigator` と、内部スキルの build-manager・retrospective。フェーズ `plan`・`architect`・`build-NN`・`close`・`create` と、`tasklist.md`・`build-NN/` の文書（`issue.md`・`plan.md`・`test-spec.md`・`handoff.md`・`agreement.md`・`retrospective.md`）・`return.md`（差し戻し）
+- **conductor**: `/hikyaku:conductor` と、監督・子セッション（`claude -p`）でサイクルを進める経路。`hikyaku conductor …` の全コマンド、設定 `[conductor]`
+- **プロファイル**: `profile`・`--profile` と、確認のゲート（G2・G3・G6・G7・G8）、設定 `*_gate`・`*_review`（`security_review` は残る）・`retrospective`・`validate`
+- **Codex でのレビューと `[review]`**: `review resolve` / `run` / `action` / `findings` と、`[review]` の `provider`・`max_rounds`・`auto_fix`・`timeout`・モデルの指定、環境変数 `HIKYAKU_REVIEW_PROVIDER`。`[review.security] triggers` は残る
+- **事後同意**: `[consent] deferred`、`ledger object --defer`、`step report --loses`
+- **安全でない分割とスタック**: `[data_integrity]`、`pr base`・`branch verify` の `stackedOn`
+- **スパイクのサイクル**: `cycle new --spike`、`spike record`
+- **予測ピークの見積もりのガイド**: `/hikyaku:token-guide`、`tokens guide` / `stamp` / `estimate` / `history` / `session`、`{HIKYAKU_ROOT}/token-guide/`、`[context] estimate_ratio`・`merge_ratio`
+- **振り返りと、記録から候補を集める仕組み**: `promotions`、`rules candidates`、`[rules]`、`[metrics]`、`feedback export` の upstream の節
+- **サイクルに属す patch**: `patch start` / `patch resolve` の `--cycle`、patch の同意ゲートと `handoff.md`
+- **エージェント**: `doc-reviewer`・`code-architect`・`cycle-scanner`・`implementer`・`doc-triager`、設定 `[agents] cycle_scanner`
+- **CLI**: `next`、`tasklist`、`gate brief G8`、`ledger return-draft`・`ledger conductor-answer`・`ledger answers`、`ledger pr-section` と `ledger consent-list` の `--all`、`pr ready --for-merge`、`step` の `--skill`・`--findings`・`--adopted`、`start plan|architect|build-NN|close`、グローバルオプション `--cwd`、`doctor` の settings の ask / deny の照合
 
 ### Fixed
 
-- **残る危険の受け入れ**: セキュリティの指摘を直さずに残すとき、重要度が中以下だと、ユーザーに尋ねずに PR に並べるだけになることがあった。設計に書いた「残る危険」が、レビューと実装で合意済みと読まれていた。残すと害が成果物に残る指摘は、重要度によらず直すか受け入れるかを尋ねる。設計に書いた残る危険も、ユーザーの答えを指していなければ G4 で尋ねる
 - **サブエージェントの後片付け**: 名前の一致で一時フォルダを一括で消し、別の作業のものまで消すことがあった。消す・止めるのは、その実行で自分が作ったものに限ると定義に書いた
-- **通し実行の決定の記録**: 問いへの答えと同意のゲートの承認を、CLI が `decisions.jsonl` に写す。以前は AI が別に記録した一部だけが載っていた。`ledger list --all` で、決まったことを答えと一緒に並べられる
-- **Stop フック**: 「答えていただければ始めます」のように終わる問いを、手順の途中と取り違えて引き止めることがあった
-- **通し実行のレビュー**: 後の段のビルドに割り当てた基準を、前の段の未達として指摘して止まることがあった。担当の外の基準をレビューに渡し、未達に数えない
-- **`gate brief G1`**: 問いの答えの一部を AI が補った基準を分けて示す。`（出所: Q2、推測: 上限の 100）` の形で書いたものに加えて、出所が問いの番号だけなのに、その問いにも答えにも無い数字がある基準を拾う。以前は、AI が決めた値がユーザーの答えのように読めることがあった
+- **Stop フック**: 最後のメッセージがユーザーへの問いで終わっていれば引き止めない。引き止めるときは、前のメッセージを参照せずに問いの全文を書くよう案内する
 - **`ledger decide`**: 1つの答えで決まる未決の事項を、ID をカンマで並べて1回で記録できる
 - **設定ファイル**: 同じテーブル（`[pr]` など）を2回書いたらエラーにする
-- **Stop フック**: 最後のメッセージがユーザーへの問いで終わっていれば引き止めない。引き止めるときは、前のメッセージを参照せずに問いの全文を書くよう案内する
-- **planner・create-cycle**: 引数にチケットの本文を渡しても、サイクルの指定や slug として読まない
+- **`pr create`**: いまの HEAD を含む PR がマージ済みなら、作らずに返す
 
 ### Migration
 
+- **設計かビルドを始めているサイクルは、更新する前に v3 のまま CLOSE まで終えてください。** v4 は、`tasklist.md`・`build-NN/`・`design/progress.jsonl`・`return.md` のあるサイクルを進められません。企画（G1）まで終えたサイクルは、更新したあと `/hikyaku:cycle <cycle>` で設計から続けられます
 - **進行中の patch は、更新する前に公開まで終えてください。** ステップが変わったので、途中から続けると対応方針の合意からやり直しになります
-- **小さなサイクルは、既定で通し実行になります。** これまでどおりフェーズごとに進めたいときは、`/hikyaku:planner` を始めるときにそう伝えてください。確認のゲート（標準のプロファイルの G3・G4・G8 など）では止まらなくなり、確かめることは PR に並びます。すべての確認で止まりたいサイクルは `thorough` を選んでください
-- **conductor で進めている途中のサイクルは、更新する前に conductor ブランチの PR をベースブランチへマージしてください。** 更新したあとは、残りのビルドを `/hikyaku:builder`、最後を `/hikyaku:close-cycle` で進めます。手順は [v3 → v4 移行ガイド](docs/migration/v3-to-v4.md) にあります
-- **`[conductor]` の設定は効きません。** 残っていても止まらず、`hikyaku config validate` と `doctor` が警告します。`hikyaku config migrate` で消せます
-- **Workflow の許可**: 初めてのビルドで、Claude Code が `hikyaku:build` の起動の許可を求めます。`permissions.allow` に `Workflow(hikyaku:build)` を足すと尋ねられません。使えない環境では自動で Agent ツールに切り替わります
-- **進行中のサイクル**: 設計をもう始めているサイクルは、これまでの経路のまま進みます
-- **進行中の企画**: 出所の無い受け入れ基準は、G1 で「出所を確かめられない」と並びます。行末に出所を足せば消えます。止まることはありません
+- **廃止した設定は、残っていても止まりません。** `hikyaku config validate` と `doctor` が警告し、ルートの設定は `hikyaku config migrate` で消せます。サイクルの設定は手で消してください
+- **`[context] limit` の意味が変わりました。** メインのセッションではなく、ビルド1つを受け持つサブエージェントの文脈の上限です。値を変えていたなら見直してください
 - **設定ファイルに同じテーブルが2回あると、エラーで止まります。** `hikyaku config validate` が行を示すので、1つにまとめてください
-- **`test_spec_review` を設定から削除してください。** 残っているとエラーで止まります。レビューを外すなら `plan_review = false` を書きます
-- **進行中のビルドは、更新する前に PR まで終えることを勧めます。** 以前の形式の `test-spec.md` は `gate brief G8` が読めず、受け入れ基準がすべて「どの行にも無い」と出ます。更新したあとに続けるなら、`test-spec` のステップを報告し直して新しい形で書き直してください
-- **プロジェクトの見積もりのガイド**（`token-guide/guide.md`）を置いているリポジトリでは、実装をメインで行う前提のままなので、予測が大きめに出ます。`/hikyaku:token-guide` で見直してください
+- **Workflow の許可**: 初めてのビルドで、Claude Code が `hikyaku:build` の起動の許可を求めます。`permissions.allow` に `Workflow(hikyaku:build)` を足すと尋ねられません。使えない環境では自動で Agent ツールに切り替わります
+- **CLI を自分のスクリプトから呼んでいる場合**は、無くなったコマンドとオプションを [移行ガイド](docs/migration/v3-to-v4.md#無くなったコマンド) で確かめてください
 
 ## [3.3.4]
 

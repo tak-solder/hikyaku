@@ -57,7 +57,7 @@ test("pr body: 同意の決定が足りなければ本文を出さずに止め�
 
   succeeds(directory, "ledger", "decide", "through", risk, "001", "--decision", "consented", "--by", "user", "--input", "同意する");
   const body = succeeds(directory, "pr", "body", "through", "001");
-  assert.match(body, /## 受け入れたリスク（事後同意）/);
+  assert.match(body, /## 受け入れたリスク（マージの前の同意）/);
   assert.match(body, /## マージの前に決める事項\n\n- .*表示の文言/);
   // ledger pr-section と同じ中身
   assert.ok(body.includes(succeeds(directory, "ledger", "pr-section", "through", "001").trim()));

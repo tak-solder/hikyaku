@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import { appendJsonl, parseJsonl, readJsonl } from "../scripts/lib/jsonl.mts";
 import {
   assertDecider,
@@ -52,14 +52,10 @@ test("readJsonl / appendJsonl: 無ければ空、追記でディレクトリを�
 
 const PATCH = "patch-202611-fix-typo";
 
-function refs(t: TestContext, opening = "through"): RefContext {
-  const cycleDirectory = temporaryDirectory(t);
-  mkdirSync(join(cycleDirectory, "patches", "202611", "fix-typo"), { recursive: true });
-  return { cycleDirectory, opening };
-}
+const refs = (): RefContext => ({ opening: "through" });
 
-test("parseWhen: 語彙の5種を受け付け、@unit を補って保存する", (t) => {
-  const ctx = refs(t);
+test("parseWhen: 語彙の5種を受け付け、@unit を補って保存する", () => {
+  const ctx = refs();
   assert.deepEqual(parseWhen("now", ctx), { kind: "now" });
   assert.deepEqual(parseWhen("phase:through", ctx), { kind: "phase", phase: "through" });
   assert.deepEqual(parseWhen("gate:G4", ctx), { kind: "gate", gate: "G4", unit: "through" });
@@ -68,23 +64,17 @@ test("parseWhen: 語彙の5種を受け付け、@unit を補って保存する",
   assert.equal(formatWhen(parseWhen("gate:G1", ctx)), "gate:G1@through");
   assert.equal(formatWhen(parseWhen("gate:G10", ctx)), "gate:G10@through");
   assert.equal(formatWhen(parseWhen("merge@through", ctx)), "merge@through");
-  // patch で記録する事項: サイクルのゲートは through を、patch のゲートと merge は記録する単位を補う
-  const patch = { ...ctx, opening: PATCH };
-  assert.equal(formatWhen(parseWhen("gate:G10", patch)), "gate:G10@through");
-  assert.equal(formatWhen(parseWhen("gate:P1", patch)), `gate:P1@${PATCH}`);
-  assert.equal(formatWhen(parseWhen("merge", patch)), `merge@${PATCH}`);
 });
 
-test("parseWhen: 語彙外・存在しないゲート・存在しない参照先・担わない単位を拒否する", (t) => {
-  const ctx = refs(t);
+test("parseWhen: 語彙外・存在しないゲート・サイクルに無い参照先・担わない単位を拒否する", () => {
+  const ctx = refs();
   for (const raw of ["2026-12-01", "来週", "after:through", "", "gate:G9", "gate:", "gate:G3", "gate:G8", "gate:G6", "phase:plan", "phase:architect",
     "phase:build-01", "phase:close", "merge@build-01", "merge@close", "merge@patch-202611-other", "gate:G4@patch-202611-fix-typo", "gate:P1",
-    "gate:P1@through", "gate:G1@architect", "phase:create", "phase:init", "merge@init"]) {
+    "gate:P1@through", "gate:G1@architect", "phase:create", "phase:init", "merge@init",
+    // patch はサイクルに属さないので、参照先にできない
+    `merge@${PATCH}`, `phase:${PATCH}`, `gate:P1@${PATCH}`]) {
     assert.throws(() => parseWhen(raw, ctx), Error, raw);
   }
-  assert.equal(formatWhen(parseWhen(`merge@${PATCH}`, ctx)), `merge@${PATCH}`);
-  assert.equal(formatWhen(parseWhen(`phase:${PATCH}`, ctx)), `phase:${PATCH}`);
-  assert.equal(formatWhen(parseWhen(`gate:P1@${PATCH}`, ctx)), `gate:P1@${PATCH}`);
   assert.equal(formatWhen(parseWhen("gate:G4@through", ctx)), "gate:G4@through");
 });
 
@@ -220,7 +210,6 @@ function timeline(
     active: options.active ?? true,
     events: new Map(Object.entries(events)),
     current: new Map(Object.entries(options.current ?? {})),
-    merged: undefined,
   };
 }
 
@@ -355,7 +344,7 @@ test("ledger open: 記録して欄が show で読め、--dry-run は書き込ま
   assert.equal(typeof shown.open.hikyaku, "string");
 });
 
-test("ledger open: 語彙外・存在しない参照先・書式外を拒否し、ASKS とゲートの ID は受け付ける", (t) => {
+test("ledger open: 語彙外・存在しない参照先・書式外を拒否し、--ask はゲートの ID だけを受け付ける", (t) => {
   const directory = workspace(t, true);
   const base = ["ledger", "open", "through", "001", "--type", "question", "--summary", "s"];
   for (const extra of [
@@ -369,6 +358,8 @@ test("ledger open: 語彙外・存在しない参照先・書式外を拒否し�
     ["--when", "now", "--who", "user", "--harm", "低"],
     ["--when", "now", "--who", "user", "--ask", "nonexistent"],
     ["--when", "now", "--who", "user", "--ask", "G8"],
+    // v3 の builder の割り込みゲートの印は、もう受け付けない
+    ["--when", "now", "--who", "user", "--ask", "design-conflict"],
     ["--when", "phase:build-01", "--who", "user"],
     ["--when", "merge@create", "--who", "user"],
   ]) {
@@ -378,11 +369,9 @@ test("ledger open: 語彙外・存在しない参照先・書式外を拒否し�
   assert.match(cli(directory, ...base.slice(0, 4), "--type", "risk", "--summary", "s", "--when", "merge", "--who", "ai:through").stderr, /risk の事項の決める人は user だけ/);
   assert.match(cli(directory, ...base.slice(0, 4), "--type", "objection", "--summary", "s", "--when", "merge", "--who", "user").stderr, /異議の「いつ」に merge は指定できません/);
   assert.equal(existsSync(join(directory, LEDGER)), false);
-  const conflict = openId(directory, ...base.slice(2), "--when", "now", "--who", "user", "--ask", "design-conflict");
-  const gate = openId(directory, ...base.slice(2), "--when", "now", "--who", "user", "--ask", "P1");
-  assert.match(gate, /^through\.2-/);
-  assert.equal(json<{ open: OpenRecord }>(directory, "ledger", "show", conflict, "001").open.ask, "design-conflict");
-  assert.equal(json<{ open: OpenRecord }>(directory, "ledger", "show", gate, "001").open.ask, "P1");
+  const gate = openId(directory, ...base.slice(2), "--when", "now", "--who", "user", "--ask", "G4");
+  assert.match(gate, /^through\.1-/);
+  assert.equal(json<{ open: OpenRecord }>(directory, "ledger", "show", gate, "001").open.ask, "G4");
 });
 
 test("ledger open: サイクルに属さない patch は拒否する", (t) => {

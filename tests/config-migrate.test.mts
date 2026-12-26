@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { removeConductor } from "../scripts/lib/config-migrate.mts";
+import { removeRetired } from "../scripts/lib/config-migrate.mts";
 import { cli, succeeds, workspace, write } from "./helpers.mts";
 
 const FULL = `# 先頭のコメント
@@ -28,8 +28,8 @@ builder = "sonnet"
 limit = "600k"
 `;
 
-test("removeConductor: [conductor] だけを消し、ほかの行とコメントを変えない", () => {
-  const result = removeConductor(FULL);
+test("removeRetired: [conductor] だけを消し、ほかの行とコメントを変えない", () => {
+  const result = removeRetired(FULL);
   assert.deepEqual(result.removed, ["[conductor] model / worktree_setup / models", '[pr] reviewers_skip の "conductor"']);
   assert.equal(result.content, `# 先頭のコメント
 hikyaku_root = "docs/hikyaku"
@@ -42,17 +42,17 @@ reviewers_skip = ["through"]
 [context]
 limit = "600k"
 `);
-  assert.deepEqual(removeConductor(result.content), { changed: false, removed: [], content: result.content });
+  assert.deepEqual(removeRetired(result.content), { changed: false, removed: [], content: result.content });
 });
 
-test("removeConductor: 空の見出し・ドット記法・v2 の形も消す", () => {
-  assert.equal(removeConductor('a = 1\n\n[conductor]\n# worktree_setup = "npm ci"\n').content, "a = 1\n");
-  assert.equal(removeConductor('conductor.model = "x"\na = 1\n').content, "a = 1\n");
-  assert.equal(removeConductor('[conductor.claude]\nmodel = "x"\n\n[conductor.codex.models]\nbuilder = "y"\n\n[pr]\ntitle = "t"\n').content.trim(), '[pr]\ntitle = "t"');
+test("removeRetired: 空の見出し・ドット記法・v2 の形も消す", () => {
+  assert.equal(removeRetired('a = 1\n\n[conductor]\n# worktree_setup = "npm ci"\n').content, "a = 1\n");
+  assert.equal(removeRetired('conductor.model = "x"\na = 1\n').content, "a = 1\n");
+  assert.equal(removeRetired('[conductor.claude]\nmodel = "x"\n\n[conductor.codex.models]\nbuilder = "y"\n\n[pr]\ntitle = "t"\n').content.trim(), '[pr]\ntitle = "t"');
 });
 
-test("removeConductor: 安全に書き換えられなければ止める", () => {
-  assert.throws(() => removeConductor('a = 1\n[pr]\nreviewers_skip = [\n  "through", # 残す\n  "conductor", # 消す, ここも\n]\n[x]\nconductor = { a = 1 }\n'), Error);
+test("removeRetired: 安全に書き換えられなければ止める", () => {
+  assert.throws(() => removeRetired('a = 1\n[pr]\nreviewers_skip = [\n  "through", # 残す\n  "conductor", # 消す, ここも\n]\n[x]\nconductor = { a = 1 }\n'), Error);
 });
 
 test("CLI: [conductor] が残っていても止まらず、config validate・doctor・config が警告し、config migrate で消える", (t) => {

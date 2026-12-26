@@ -237,18 +237,18 @@ test("declarationConfigChanges: [[app.areas]] の paths 以外のキーの変更
   assert.match(changes[0]?.detail ?? "", /data: "low" → "high"/);
 });
 
-test("declarationConfigChanges: [boundaries] と [consent] の追加・削除", () => {
-  const changes = declarationConfigChanges(ROOT, "[consent]\npost_merge = true\n", '[boundaries]\nexternal = ["payments"]\n');
+test("declarationConfigChanges: [boundaries] の追加・削除を並べ、廃止した [consent] は宣言として並べない", () => {
+  const changes = declarationConfigChanges(ROOT, '[consent]\npost_merge = true\n\n[boundaries]\ninternal = ["core"]\n', '[boundaries]\nexternal = ["payments"]\n');
   assert.deepEqual(changes.map((change) => [change.ref, change.change]).sort(), [
     ["boundaries.external", "added"],
-    ["consent.post_merge", "removed"],
+    ["boundaries.internal", "removed"],
   ]);
 });
 
 test("declarationConfigChanges: 設定ファイルの新規作成（before が undefined）", () => {
   const file = "docs/hikyaku/cycles/001-test/.hikyaku.config";
-  assert.deepEqual(declarationConfigChanges(file, undefined, "[consent]\npost_merge = true\n").map((change) => [change.ref, change.change]), [
-    ["consent.post_merge", "added"],
+  assert.deepEqual(declarationConfigChanges(file, undefined, '[boundaries]\nexternal = ["payments"]\n').map((change) => [change.ref, change.change]), [
+    ["boundaries.external", "added"],
   ]);
   assert.deepEqual(declarationConfigChanges(file, undefined, undefined), []);
 });
@@ -275,8 +275,6 @@ function emptyFacts(overrides: Partial<DiffFacts> = {}): DiffFacts {
     assertionChanges: [],
     deletedTestFiles: [],
     configChanges: [],
-    issueChanged: false,
-    afterG8: { approvedAt: undefined, files: [] },
     notices: [],
     ...overrides,
   };
@@ -486,7 +484,7 @@ test("diff facts: テストからテストへのリネームは削除に並べ�
   assert.deepEqual(result.deletedTests, []);
 });
 
-test("diff facts: ルートとサイクルの設定の宣言の変更を並べる（サイクルの設定は一覧から除いても事実には出す）", (t) => {
+test("diff facts: ルートの設定の宣言の変更を並べ、サイクルの設定は変更ファイルの一覧に出さない", (t) => {
   const area = '\n[[app.areas]]\nname = "billing"\npaths = ["src/billing/**"]\n';
   let original = "";
   const directory = branched(t, (d) => {
@@ -496,11 +494,10 @@ test("diff facts: ルートとサイクルの設定の宣言の変更を並べ�
   });
   writeFileSync(join(directory, ".hikyaku.config"), original);
   const cycleConfig = join(directory, CYCLE, ".hikyaku.config");
-  writeFileSync(cycleConfig, `${existsSync(cycleConfig) ? readFileSync(cycleConfig, "utf8") : ""}\n[consent]\ndeferred = true\n`);
+  writeFileSync(cycleConfig, `${existsSync(cycleConfig) ? readFileSync(cycleConfig, "utf8") : ""}\n[pr]\ntitle = "{cycle}"\n`);
   const result = facts(directory);
   assert.deepEqual(result.configChanges.map((change) => [change.file, change.ref, change.change]), [
     [".hikyaku.config", "area:billing", "removed"],
-    [`${CYCLE}/.hikyaku.config`, "consent.deferred", "added"],
   ]);
   assert.ok(!result.files.some((file) => file.path === `${CYCLE}/.hikyaku.config`));
 });

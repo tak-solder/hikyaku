@@ -1,5 +1,5 @@
 /**
- * through（通し実行）のステップ。企画から PR までを、1つのセッションが進める。
+ * through（サイクル）のステップ。企画から PR までを、1つのセッションが進める。
  *
  * ステップは、次に判断が要る点（ユーザーへの問い・ゲート）までのまとまりで分ける。まとまりの中では報告しない
  * （報告のたびに全文脈を読み直すため）。手順書は段階ごとに1ファイル（manual）で、
@@ -7,7 +7,7 @@
  *
  *   - 確認だけの回では止まらない。G4・G10 は同意が要る回だけ手順に入り、確認の中身は PR に並べる
  *   - 記録（progress.jsonl・decisions.jsonl）はサイクルの直下に1つずつ置く。段階ごとに分けない
- *   - 企画を planner で終えたサイクルでは、設計から始める
+ *   - 企画を v3 の planner で終えたサイクルでは、設計から始める
  *   - 永続ドキュメントは pr のステップで、コードと同じ PR に書く。decisions・constraints に触れる差分は、
  *     G10 の同意が無ければ G10 が現れて pr を報告できない
  */
@@ -70,7 +70,7 @@ function pendingConsent(ctx: StepContext): Pending {
   const cached = pendingCache.get(ctx.events);
   if (cached !== undefined) return cached;
   const problems: string[] = [];
-  const changes = docChanges(ctx.config, ctx.unitDirectory, false, "through");
+  const changes = docChanges(ctx.config, ctx.unitDirectory, "through");
   if (typeof changes === "string") problems.push(changes);
   let items: string[] = [];
   if (ctx.cycle.record.status === "active") {
@@ -163,12 +163,13 @@ export const THROUGH_STEPS: SkillSteps = {
       id: "G4",
       kind: "gate",
       title: "設計の同意",
-      // 同意の条件は architect の G3・G4 と同じ。ビルドを終えたら見直さない（宣言や文書の変更で戻さない）
+      // 同意の条件は designConsent が決める。ビルドを終えたら見直さない（宣言や文書の変更で戻さない）
       consent: (ctx) => {
         if (own(ctx, "design").every((event) => event.result !== "done") || own(ctx, "build").some((event) => event.result === "done")) return false;
         const reason = designConsent(designContext(ctx));
         return reason === undefined ? false : { timing: "now", reason };
       },
+      // 確認だけの回では止まらない
       enabled: () => false,
       reworks: "design",
       ask: "G4",

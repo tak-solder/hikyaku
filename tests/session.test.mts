@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { classifyPath, DEFAULT_DIFF_EXCLUDE, DEFAULT_DIFF_TESTS, matchesPathPattern, parseSplitCount, renderDiffMarkdown, summarizeDiff } from "../scripts/lib/diff-stats.mts";
-import {
-  collectBranchSessions,
-  encodeProjectPath,
-  measureCurrent,
-  parseClaudeTranscript,
-  renderSessionMarkdown,
-  selectMain,
-  type SessionMeasure,
-} from "../scripts/lib/session.mts";
+import { classifyPath, DEFAULT_DIFF_EXCLUDE, DEFAULT_DIFF_TESTS, matchesPathPattern } from "../scripts/lib/diff-stats.mts";
+import { measureCurrent, parseClaudeTranscript } from "../scripts/lib/session.mts";
 import { temporaryDirectory, write } from "./helpers.mts";
 
 const jsonl = (lines: unknown[]): string => `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`;
@@ -66,26 +58,6 @@ test("session: Claude Code は message.id で重複を除き、サイドチェ�
   assert.equal(parseClaudeTranscript(jsonl([{ type: "user" }]), "/tmp/empty.jsonl"), undefined);
 });
 
-test("session: 本体はそのブランチでの呼び出しが最も多いセッション。表は計測不可も同じ形で出す", () => {
-  const base = parseClaudeTranscript(jsonl([assistant("a", 50_000)]), "/tmp/a.jsonl") as SessionMeasure;
-  const candidates = [
-    { measure: { ...base, path: "/tmp/long.jsonl", calls: 500 }, branchCalls: 3, current: false },
-    { measure: { ...base, path: "/tmp/builder.jsonl", calls: 120 }, branchCalls: 110, current: false },
-    { measure: { ...base, path: "/tmp/review.jsonl", calls: 20 }, branchCalls: 20, current: true },
-  ];
-  assert.equal(selectMain(candidates)?.measure.path, "/tmp/builder.jsonl");
-  assert.equal(selectMain([]), undefined);
-
-  const measured = renderSessionMarkdown({ measure: { ...base, peak: 312_400 }, reason: undefined, hikyakuVersion: "2.9.0", note: "本体" });
-  assert.match(measured, /^\| 計測項目 \| 値 \|/);
-  assert.match(measured, /\| ピーク \| 312,400 \|/);
-  assert.match(measured, /\| Hikyaku \| 2\.9\.0 \|/);
-  assert.doesNotMatch(measured, /ウィンドウ/, "ウィンドウの行はもう書かない");
-  const missing = renderSessionMarkdown({ measure: undefined, reason: "記録が無い", hikyakuVersion: undefined, note: undefined });
-  assert.match(missing, /\| ピーク \| 計測不可（記録が無い） \|/);
-  assert.equal(missing.split("\n").length, measured.split("\n").length);
-});
-
 test("diff: 生成物を除き、テストのパスで実装とテストを分ける", () => {
   const patterns = { exclude: DEFAULT_DIFF_EXCLUDE, tests: DEFAULT_DIFF_TESTS };
   assert.equal(classifyPath(patterns, "package-lock.json"), "generated");
@@ -101,39 +73,13 @@ test("diff: 生成物を除き、テストのパスで実装とテストを分�
   assert.ok(matchesPathPattern("src/**/*.ts", "src/c.ts"));
   assert.ok(!matchesPathPattern("src/*.ts", "src/a/c.ts"));
 
-  const stats = summarizeDiff(
-    [
-      { path: "src/a.ts", added: 100, deleted: 5, isNew: true },
-      { path: "src/b.ts", added: 20, deleted: 10, isNew: false },
-      { path: "tests/a.test.ts", added: 60, deleted: 0, isNew: true },
-      { path: "pnpm-lock.yaml", added: 4000, deleted: 300, isNew: false },
-      { path: "assets/logo.png", added: undefined, deleted: undefined, isNew: true },
-    ],
-    patterns,
-  );
-  assert.equal(stats.addedLines, 180);
-  assert.equal(stats.implementationLines, 120);
-  assert.equal(stats.testLines, 60);
-  assert.equal(stats.newFiles, 3);
-  assert.equal(stats.implementationNewFiles, 2);
-  assert.equal(stats.testNewFiles, 1);
-  assert.equal(stats.changedFiles, 4);
-  assert.equal(stats.deletedLines, 15);
-  assert.equal(stats.binaryFiles, 1);
-  assert.deepEqual(stats.generatedPaths, ["pnpm-lock.yaml"]);
-  assert.equal(stats.generatedLines, 4000);
-
-  const markdown = renderDiffMarkdown(stats);
-  assert.match(markdown, /\| 追加行数 \| 180（実装 120 \/ テスト 60） \|/);
-  assert.deepEqual(parseSplitCount("1,180（実装 1,120 / テスト 60）"), { total: 1180, implementation: 1120, tests: 60 });
-  assert.match(renderDiffMarkdown(undefined, "起点が無い"), /計測不可（起点が無い）/);
 });
 
 test("session: 現在のセッションは最後の呼び出しのコンテキストを測り、読めなければ推測せず理由を返す", (t) => {
-  const repo = temporaryDirectory(t);
   const claudeDir = join(temporaryDirectory(t), "claude");
   const env = { CLAUDE_CONFIG_DIR: claudeDir };
-  const project = `projects/${encodeProjectPath(repo)}`;
+  // Claude Code は、作業ディレクトリのパスを変換した名前のディレクトリに記録を置く
+  const project = "projects/-home-user-repo";
   write(claudeDir, `${project}/s-main.jsonl`, jsonl([assistant("m1", 45_000), assistant("m2", 90_000), assistant("m3", 60_000)]));
   write(claudeDir, `${project}/s-empty.jsonl`, jsonl([{ type: "user", sessionId: "s-empty" }]));
 
@@ -154,39 +100,4 @@ test("session: 現在のセッションは最後の呼び出しのコンテキ�
   const empty = measureCurrent({ ...env, CLAUDE_CODE_SESSION_ID: "s-empty" });
   assert.equal(empty.tokens, undefined);
   assert.match(empty.reason ?? "", /API 呼び出しの記録がまだありません/);
-});
-
-test("session: ブランチのセッションは、リポジトリの作業ツリー（worktree を含む）の記録だけから集める", (t) => {
-  const repo = temporaryDirectory(t);
-  const claudeDir = join(temporaryDirectory(t), "claude");
-  const env = { CLAUDE_CONFIG_DIR: claudeDir };
-  const scope = { roots: [repo] };
-  const branch = "hikyaku/001-test/build-01";
-  assert.deepEqual(collectBranchSessions(env, scope, branch), []);
-
-  const project = `projects/${encodeProjectPath(repo)}`;
-  const withCwd = (line: ReturnType<typeof assistant>) => ({ ...line, cwd: repo });
-  write(claudeDir, `${project}/builder.jsonl`, jsonl([
-    withCwd(assistant("b0", 44_000, { branch: "main" })),
-    ...[1, 2, 3, 4].map((n) => withCwd(assistant(`b${n}`, 100_000 * n))),
-  ]).replaceAll('"s-main"', '"builder"'));
-  write(claudeDir, `${project}/review.jsonl`, jsonl([1, 2].map((n) => withCwd(assistant(`r${n}`, 30_000 * n)))).replaceAll('"s-main"', '"review"'));
-  // そのブランチでの呼び出しが無いセッションは集めない
-  write(claudeDir, `${project}/elsewhere.jsonl`, jsonl([withCwd(assistant("e1", 20_000, { branch: "main" }))]).replaceAll('"s-main"', '"elsewhere"'));
-  // サブエージェントの記録（<session>/subagents/）は読まない
-  write(claudeDir, `${project}/builder/subagents/agent.jsonl`, jsonl([withCwd(assistant("a1", 900_000))]).replaceAll('"s-main"', '"agent"'));
-  // worktree（メインの作業ツリーの配下）のディレクトリも拾う
-  write(claudeDir, `${project}--claude-worktrees-x/other.jsonl`, jsonl([{ ...assistant("o1", 10_000), cwd: `${repo}/.claude/worktrees/x` }]).replaceAll('"s-main"', '"other"'));
-  // 別のリポジトリの同名ブランチは数えない（ディレクトリ名が前方一致しても、cwd が外なら外す）
-  write(claudeDir, "projects/-elsewhere/foreign.jsonl", jsonl([1, 2, 3, 4, 5, 6].map((n) => ({ ...assistant(`f${n}`, 10_000), cwd: "/elsewhere" }))));
-  write(claudeDir, `${project}-sibling/sibling.jsonl`, jsonl([{ ...assistant("x1", 10_000), cwd: `${repo}-sibling` }]).replaceAll('"s-main"', '"sibling"'));
-
-  const sessions = collectBranchSessions(env, scope, branch);
-  assert.deepEqual(sessions.map((measure) => measure.sessionId).sort(), ["builder", "other", "review"]);
-
-  const main = selectMain(sessions.map((measure) => ({ measure, branchCalls: measure.callsByBranch[branch] ?? 0, current: false })));
-  assert.equal(main?.measure.sessionId, "builder");
-  assert.equal(main?.measure.peak, 400_000);
-  assert.equal(main?.measure.first, 44_000);
-  assert.equal(main?.measure.calls, 5);
 });

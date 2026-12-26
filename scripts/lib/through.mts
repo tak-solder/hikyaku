@@ -140,7 +140,8 @@ const KEPT_DOCUMENTS = new Set([
 
 /**
  * 残すと決めたもの以外の文書がサイクルに無いか。読む人の決まっていない文書は、書く費用と、後の手順が読み直す費用だけが残る。
- * 企画をフェーズごとの経路で終えたサイクルの planning/ と、サイクルに属す patch の記録は、通し実行が書いたものではないので見ない
+ * v3 の planner で企画を終えたサイクルの planning/ と、以前の版がサイクルの下に置いた patch の記録（patches/）は、
+ * サイクルの手順が書いたものではないので見ない
  */
 export function extraDocumentsProblem(cycle: CycleContext): string | undefined {
   const planned = plannedBefore(cycle.directory);
@@ -149,7 +150,7 @@ export function extraDocumentsProblem(cycle: CycleContext): string | undefined {
     .map((entry) => relative(cycle.directory, join(entry.parentPath, entry.name)).split("\\").join("/"))
     .filter((path) => !KEPT_DOCUMENTS.has(path) && !path.startsWith("patches/") && !(planned && path.startsWith("planning/")));
   if (extra.length === 0) return undefined;
-  return `通し実行で残さない文書がサイクルにあります: ${extra.sort().join(", ")}。要る中身を PR の本文か design-delta.md に移して消してください`;
+  return `サイクルに残さない文書があります: ${extra.sort().join(", ")}。要る中身を PR の本文か design-delta.md に移して消してください`;
 }
 
 /** PR の本文の下書き（リポジトリルートからの相対パス） */

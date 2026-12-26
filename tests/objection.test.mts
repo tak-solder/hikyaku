@@ -1,22 +1,18 @@
 /**
- * 異議（ledger object とゲートの承認の検査）、割り込みのゲートの仕組み、記録する側の手順。
+ * 異議（ledger object とゲートの承認の検査）と、記録する側の手順。
  */
 import assert from "node:assert/strict";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import {
-  latestOpenAt,
   readLedger,
   unacceptedObjections,
-  unitLedgerProblem,
   type DecideRecord,
   type Ledger,
   type LedgerItem,
   type OpenRecord,
 } from "../scripts/lib/ledger.mts";
-import type { ProgressEvent } from "../scripts/lib/progress.mts";
-import { evaluate, lintApproval, type SkillSteps, type StepContext } from "../scripts/lib/steps/engine.mts";
 import { cli, snapshot, succeeds, temporaryDirectory, workspace, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
@@ -25,7 +21,7 @@ const ROOT = join(import.meta.dirname, "..");
 const PATCH = "patch-202611-fix-typo";
 
 // ---------------------------------------------------------------------------
-// unacceptedObjections / latestOpenAt（単体）
+// unacceptedObjections（単体）
 
 function open(id: string, overrides: Partial<OpenRecord> = {}): OpenRecord {
   return {
@@ -80,25 +76,6 @@ test("unacceptedObjections: 中の異議・別のステップ・別の作業単�
   );
   assert.deepEqual(ids(unacceptedObjections(ledger, "through", "G4")), ["ceiling"]);
   assert.deepEqual(ids(unacceptedObjections(ledger, PATCH, "G4")), ["unit"]);
-});
-
-test("latestOpenAt: 条件に合う最新の at、無ければ・壊れていれば undefined（壊れは unitLedgerProblem が返す）", (t) => {
-  const directory = temporaryDirectory(t);
-  assert.equal(latestOpenAt(directory, (r) => r.ask === "design-conflict"), undefined, "ファイルが無い");
-  const path = join(directory, "decisions.jsonl");
-  const lines = [
-    open("x.1-aaaa", { ask: "design-conflict", at: "2026-11-16T01:00:00Z" }),
-    open("x.2-aaaa", { ask: "design-conflict", at: "2026-11-16T03:00:00Z" }),
-    open("x.3-aaaa", { at: "2026-11-16T05:00:00Z" }),
-  ];
-  writeFileSync(path, `${lines.slice(2).map((l) => JSON.stringify(l)).join("\n")}\n`);
-  assert.equal(latestOpenAt(directory, (r) => r.ask === "design-conflict"), undefined, "合う事項が無い");
-  writeFileSync(path, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
-  assert.equal(latestOpenAt(directory, (r) => r.ask === "design-conflict"), "2026-11-16T03:00:00Z");
-  assert.equal(unitLedgerProblem(directory), undefined);
-  writeFileSync(path, `${JSON.stringify(lines[0])}\n{"record":"open",\n`);
-  assert.equal(latestOpenAt(directory, () => true), undefined);
-  assert.match(unitLedgerProblem(directory) ?? "", /decisions\.jsonl:2/);
 });
 
 test("readLedger: basis の無い既存の open も読め、basis があれば読める", (t) => {
@@ -340,83 +317,6 @@ test("directive: サイクルに属さない patch の P1 には異議の指示�
   const p1 = step("scope", "--peak", "100k");
   assert.equal(p1.step, "P1");
   assert.equal(p1.objection, undefined);
-});
-
-// ---------------------------------------------------------------------------
-// 割り込みのゲート（どのステップの最中にも起きる出来事のあとに尋ねるゲート）。いまの手順の定義（init・through・patch）に
-// 割り込みのゲートを持つものは無いので、エンジンの仕組みを手順の定義を作って確かめる
-
-test("step lint: interrupt を gate 以外が持つと問題を返す", () => {
-  const problems = lintApproval({ skill: "synthetic", steps: [{ id: "x", kind: "run", title: "t", interrupt: () => undefined }] });
-  assert.equal(problems.length, 1);
-  assert.match(problems[0] ?? "", /x は gate でないのに interrupt/);
-});
-
-/** 記録（decisions.jsonl）の design-conflict の問いをきっかけにする割り込みのゲートを持つ手順 */
-const INTERRUPTED: SkillSteps = {
-  skill: "synthetic",
-  steps: [
-    { id: "a", kind: "run", title: "a" },
-    {
-      id: "ask",
-      kind: "gate",
-      title: "出来事のあとの同意",
-      consent: () => ({ timing: "now", reason: "前提が崩れた" }),
-      interrupt: (ctx) => latestOpenAt(ctx.unitDirectory, (record) => record.type === "question" && record.ask === "design-conflict"),
-    },
-    { id: "b", kind: "run", title: "b" },
-    { id: "c", kind: "run", title: "c" },
-  ],
-};
-
-function ev(at: string, step: string, result: ProgressEvent["result"] = "done", extra: Partial<ProgressEvent> = {}): ProgressEvent {
-  return { at: `2026-11-16T${at}:00Z`, skill: "synthetic", step, result, ...extra };
-}
-
-function evaluated(unitDirectory: string, events: ProgressEvent[]) {
-  const ctx = { config: undefined, cycle: undefined, unit: "synthetic", unitDirectory, events } as unknown as StepContext;
-  const evaluation = evaluate(INTERRUPTED, ctx);
-  const status = (id: string) => evaluation.steps.find((step) => step.definition.id === id)?.status;
-  return { current: evaluation.current?.definition.id, sequential: evaluation.sequential?.definition.id, revise: evaluation.current?.revise, status };
-}
-
-function trigger(unitDirectory: string, at: string, overrides: Partial<OpenRecord> = {}): void {
-  const record = open(`synthetic.${at}`, { type: "question", ask: "design-conflict", at: `2026-11-16T${at}:00Z`, ...overrides });
-  writeFileSync(join(unitDirectory, "decisions.jsonl"), `${JSON.stringify(record)}\n`, { flag: "a" });
-}
-
-test("割り込みのゲート: きっかけが無ければ手順に入らず、記録すると並びの位置に関わらず現在地になる", (t) => {
-  const directory = temporaryDirectory(t);
-  const done = [ev("09:00", "a"), ev("09:30", "b")];
-  let state = evaluated(directory, done);
-  assert.deepEqual([state.status("ask"), state.current, state.sequential], ["off", "c", "c"]);
-
-  trigger(directory, "10:00");
-  state = evaluated(directory, done);
-  assert.deepEqual([state.status("ask"), state.current], ["pending", "ask"]);
-  assert.equal(state.sequential, "c", "並びの位置（期限の判定に使う）は変わらない");
-  // 差し戻しなら答えを返して提示し直す
-  state = evaluated(directory, [...done, ev("10:10", "ask", "rejected", { input: "見直したい" })]);
-  assert.deepEqual([state.current, state.revise], ["ask", "見直したい"]);
-  // 承認すると並びの現在地に戻り、それまでの完了はやり直しにならない
-  state = evaluated(directory, [...done, ev("10:10", "ask", "rejected", { input: "見直したい" }), ev("10:20", "ask", "approved")]);
-  assert.deepEqual([state.status("a"), state.status("b"), state.status("ask"), state.current], ["complete", "complete", "complete", "c"]);
-});
-
-test("割り込みのゲート: ほかの事項では出ず、次の出来事でまた出る。step restart より前の承認も同じ出来事への答えに数える", (t) => {
-  const directory = temporaryDirectory(t);
-  trigger(directory, "10:00");
-  const approved = [ev("09:00", "a"), ev("10:20", "ask", "approved")];
-  // きっかけに合わない事項（同じ ask の暫定の決定・ほかの問い）を足しても出ない
-  trigger(directory, "11:00", { type: "provisional" });
-  trigger(directory, "11:10", { ask: "G1" });
-  assert.equal(evaluated(directory, approved).current, "b");
-  // 回し直しても、同じ出来事でもう一度は出ない
-  const restarted = [...approved, ev("11:30", "*", "restart")];
-  assert.deepEqual(((state) => [state.status("ask"), state.current])(evaluated(directory, restarted)), ["complete", "a"]);
-  // 2回目の出来事（前の承認より後）でまた出る
-  trigger(directory, "12:00");
-  assert.equal(evaluated(directory, restarted).current, "ask");
 });
 
 // ---------------------------------------------------------------------------

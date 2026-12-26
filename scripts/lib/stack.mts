@@ -5,13 +5,9 @@
  * 差分を測る。導出をここに1つだけ置くのはそのため。サイクルも patch も PR は1本で、ほかのブランチには積まない。
  */
 
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { flagString, type ParsedArgs } from "./args.mts";
 import { branchName, isCyclelessPhase, isPatchPhase, isPhase, parseBranch, type ParsedBranch, type Phase } from "./branch.mts";
 import { loadConfig, type ResolvedConfig } from "./config.mts";
-import { cycleDirName } from "./cycles.mts";
-import { patchCycleOf, patchUnitDirectory } from "./patch.mts";
 import { HikyakuError } from "./errors.mts";
 import { currentBranch, defaultBranch, isAncestor, localSha } from "./git.mts";
 import { openCycle, type CycleContext } from "./workspace.mts";
@@ -33,16 +29,16 @@ export function requirePhase(raw: string | undefined): Phase {
 }
 
 export interface Scope {
-  /** サイクル固有設定を重ねた設定。init ではリポジトリルートの設定 */
+  /** サイクル固有設定を重ねた設定。init と patch ではリポジトリルートの設定 */
   config: ResolvedConfig;
   cycle: string | undefined;
-  /** init 以外では対象サイクル */
+  /** through では対象サイクル */
   context: CycleContext | undefined;
 }
 
 /**
  * 対象サイクルと、そのサイクルの設定を決める。
- * init はサイクルに属さないのでリポジトリルートの設定だけを使う。
+ * init と patch はサイクルに属さないのでリポジトリルートの設定だけを使う。
  *
  * 明示指定があっても解決を通す。[branch] / [pr] / [session] はサイクル側で
  * 上書きできるため、サイクルディレクトリを特定しないと名前を組み立てられない。
@@ -50,8 +46,10 @@ export interface Scope {
  * 解決を通す副次的な効果（`002` から `002-billing` のブランチ名が出る）。
  */
 export function scopeFor(args: ParsedArgs, phase: Phase, operand: string | undefined): Scope {
-  if (isPatchPhase(phase)) return patchScope(args, phase, operand);
-  if (isCyclelessPhase(phase)) {
+  if (isPatchPhase(phase) && operand !== undefined) {
+    throw new HikyakuError(`${phase} にサイクル（${operand}）は指定できません`, "patch はサイクルに属しません。サイクルの指定を外してください。");
+  }
+  if (isPatchPhase(phase) || isCyclelessPhase(phase)) {
     return {
       config: loadConfig({ root: flagString(args, "root") }),
       cycle: undefined,
@@ -59,37 +57,6 @@ export function scopeFor(args: ParsedArgs, phase: Phase, operand: string | undef
     };
   }
   const opened = openCycle(args, operand);
-  return { config: opened.config, cycle: opened.context.name, context: opened.context };
-}
-
-/**
- * patch の対象。サイクルは推測しない（現在のブランチや .hikyaku.local から決めると、
- * サイクルに属さない patch が近くのサイクルに紛れ込む）。明示されたサイクルか、
- * そのディレクトリを持つ進行中のサイクルに属し、どちらも無ければサイクルに属さない
- */
-function patchScope(args: ParsedArgs, phase: Phase, operand: string | undefined): Scope {
-  const base = loadConfig({ root: flagString(args, "root") });
-  const recorded = patchCycleOf(base.hikyakuRoot, phase);
-  const unit = patchUnitDirectory(phase) as string;
-  const atRoot = existsSync(join(base.hikyakuRoot, unit));
-  if (operand === undefined) {
-    if (recorded === undefined) return { config: base, cycle: undefined, context: undefined };
-    return patchScope(args, phase, cycleDirName(recorded));
-  }
-  const opened = openCycle(args, operand);
-  // 記録が正。渡されたサイクルと記録の場所が食い違えば、どちらかの取り違えなので止める
-  if (atRoot || (recorded !== undefined && cycleDirName(recorded) !== opened.context.name)) {
-    throw new HikyakuError(
-      `${phase} の記録は ${atRoot ? "サイクルに属さない patch（HIKYAKU_ROOT の下）" : cycleDirName(recorded as NonNullable<typeof recorded>)} にあります`,
-      "サイクルの指定を外すか、記録のある場所に合わせて指定し直してください。",
-    );
-  }
-  if (opened.context.record.status !== "active") {
-    throw new HikyakuError(
-      `サイクル ${opened.context.name} は ${opened.context.record.status} です`,
-      "終えたサイクルの後の小さな変更は、サイクルを指定せずに patch として進めてください。",
-    );
-  }
   return { config: opened.config, cycle: opened.context.name, context: opened.context };
 }
 

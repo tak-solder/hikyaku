@@ -221,13 +221,12 @@ function openContext(args: ParsedArgs, ctx: CycleContext): OpenedCycle {
   const config = loadConfig({
     root: flagString(args, "root"),
     cycleDir: ctx.directory,
-    profileOverride: flagString(args, "profile") ?? (ctx.record.profile || undefined),
   });
   return { config, context: ctx };
 }
 
 /**
- * 設定表示などの任意選択。未選択と、サイクルを省略した profile 確認はルート設定を使う。
+ * 設定表示などの任意選択。未選択ならルート設定を使う。
  * --no-cycle なら、現在のブランチや .hikyaku.local からも選ばずにルート設定を使う
  * （サイクルに属さない patch が、近くのサイクルの設定で動かないため）
  */
@@ -237,7 +236,6 @@ export function openCycleIfAny(args: ParsedArgs, key: string | undefined): Opene
     return undefined;
   }
   if (key !== undefined) return openCycle(args, key);
-  if (flagString(args, "profile") !== undefined) return undefined;
   const base = loadConfig({ root: flagString(args, "root") });
   const path = cyclesPath(base.hikyakuRoot);
   if (!existsSync(path)) return undefined;

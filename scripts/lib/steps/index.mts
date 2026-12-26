@@ -1,8 +1,7 @@
 /**
  * スキルごとのステップ定義の一覧。
  *
- * 定義はスキルごとのファイル（steps/<skill>.mts）に分ける。並行して移すときに
- * 同じファイルを触らないため。移したスキルは SKILL_STEPS に1行足す。
+ * 定義はスキルごとのファイル（steps/<skill>.mts）に分ける。through は、スキル cycle が進めるサイクルの手順。
  */
 
 import { join } from "node:path";
@@ -23,7 +22,7 @@ export function stepsOf(skill: string): SkillSteps | undefined {
   return SKILL_STEPS.find((entry) => entry.skill === skill);
 }
 
-/** そのフェーズを担うスキル。未移行のフェーズは undefined */
+/** そのフェーズを担うスキル */
 export function ownerOf(phase: Phase): { skill: SkillSteps; directory: string } | undefined {
   for (const skill of SKILL_STEPS) {
     const directory = skill.unit?.(phase);

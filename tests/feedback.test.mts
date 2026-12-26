@@ -13,7 +13,6 @@ import {
   progressFiles,
   renderFeedback,
   summarizeProgress,
-  upstreamItems,
   type FeedbackEvent,
   type FeedbackSummary,
 } from "../scripts/lib/feedback.mts";
@@ -29,7 +28,7 @@ function event(at: string, skill: string, step: string, result: FeedbackEvent["r
   return { at, skill, step, result, ...extra };
 }
 
-const EMPTY: FeedbackSummary = { failed: [], gates: [], versions: [], upstream: [] };
+const EMPTY: FeedbackSummary = { failed: [], gates: [], versions: [] };
 
 test("progressFiles: サイクル（中の patch を含む）を再帰で集め、feedback/ とサイクルに属さない patches/ は集めない", (t) => {
   const root = temporaryDirectory(t);
@@ -149,19 +148,13 @@ test("pickFeedbackFields: input・reason・pr・session・round を写さない"
   });
 });
 
-test("upstreamItems: すべてのサイクルの upstream の本文だけを返し、どこから来たかを含めない", (t) => {
-  const directory = workspace(t);
-  succeeds(directory, "cycle", "new", "secret-billing", "--profile", "standard");
-  succeeds(directory, "cycle", "new", "acme-portal", "--profile", "standard");
-  write(directory, `${ROOT}/cycles/001-secret-billing/build-02/handoff.md`, [
-    "## 永続化すること",
-    "- `upstream`: tasklist add --dry-run が相互依存を評価できない",
-    "- `constraints` [高]: 請求 API は 1 分あたり 100 件まで（防ぐ: 超過 / 立つ: 契約）",
-    "",
-  ].join("\n"));
-  write(directory, `${ROOT}/cycles/002-acme-portal/build-01/retrospective.md`, "## 永続化すること\n- `upstream`: step next が restart を二重に数える\n");
-  const items = upstreamItems(join(directory, ROOT));
-  assert.deepEqual(items.sort(), ["step next が restart を二重に数える", "tasklist add --dry-run が相互依存を評価できない"]);
+test("feedback export: 記録の文書に書かれた自由文（宛先 upstream の行など）を集めない", (t) => {
+  const directory = sensitiveWorkspace(t);
+  write(directory, `${ROOT}/cycles/001-secret-billing/build-02/handoff.md`, "## 永続化すること\n- `upstream`: 請求 API の dry-run が相互依存を評価できない\n");
+  const output = JSON.parse(succeeds(directory, "feedback", "export", "--dry-run", "--json")) as { content: string };
+  assert.ok(!output.content.includes("請求 API"), "記録の文書の本文を書き出さない");
+  assert.doesNotMatch(output.content, /^## upstream$/m);
+  assert.match(output.content, /PR の本文の「Hikyaku への報告」/);
 });
 
 test("renderFeedback: 節がそろい、集計と注意と下書きの枠を書き、送る処理を含まない", () => {
@@ -169,13 +162,12 @@ test("renderFeedback: 節がそろい、集計と注意と下書きの枠を書�
     failed: [{ skill: "builder", step: "test", count: 3 }],
     gates: [{ skill: "planner", step: "G1", count: 2, medianMinutes: 30 }],
     versions: ["3.0.0"],
-    upstream: ["tasklist add --dry-run が相互依存を評価できない"],
   }, "20261117");
   const headings = text.split("\n").filter((line) => line.startsWith("## "));
-  assert.deepEqual(headings, ["## 使い方", "## 止まった手順", "## ゲートにかかった時間", "## upstream", "## 起票の下書き", "## 概要", "## 記録から"]);
+  assert.deepEqual(headings, ["## 使い方", "## 止まった手順", "## ゲートにかかった時間", "## 起票の下書き", "## 概要", "## 記録から"]);
   assert.match(text, /\| builder \| test \| 3 \|/);
   assert.match(text, /\| planner \| G1 \| 2 \| 30 \|/);
-  assert.match(text, /- tasklist add --dry-run が相互依存を評価できない/);
+  assert.match(text, /進め方の改善の提案は、サイクルと patch の PR の本文の「Hikyaku への報告」にあります/);
   assert.match(text, /送る前に全文を読んでください/);
   assert.match(text, /ユーザーが決め/);
   assert.match(text, /起票はユーザーが行います/);
@@ -186,10 +178,10 @@ test("renderFeedback: 節がそろい、集計と注意と下書きの枠を書�
 
 test("renderFeedback: 集計が空でも節は欠けず「なし」と書く", () => {
   const text = renderFeedback(EMPTY, "20261117");
-  for (const heading of ["## 使い方", "## 止まった手順", "## ゲートにかかった時間", "## upstream", "## 起票の下書き"]) {
+  for (const heading of ["## 使い方", "## 止まった手順", "## ゲートにかかった時間", "## 起票の下書き"]) {
     assert.ok(text.includes(heading), heading);
   }
-  assert.equal(text.split("\n").filter((line) => line === "なし").length, 3);
+  assert.equal(text.split("\n").filter((line) => line === "なし").length, 2);
 });
 
 test("feedbackPath・feedbackDate: HIKYAKU_ROOT の feedback/{YYYYMMDD}.md", () => {
@@ -210,7 +202,7 @@ test("isIgnored: まだ無い feedback/ でも書き出すファイルで判定�
 /** 中身になりうる値を散りばめたフィクスチャ */
 function sensitiveWorkspace(t: Parameters<typeof workspace>[0]): string {
   const directory = workspace(t);
-  succeeds(directory, "cycle", "new", "secret-billing", "--profile", "standard");
+  succeeds(directory, "cycle", "new", "secret-billing");
   const secret = { input: "顧客 ACME の要件で承認", reason: "請求テーブルの移行が失敗", pr: "https://github.com/acme/secret/pull/42", session: "sess-abc123" };
   write(directory, `${ROOT}/cycles/001-secret-billing/build-07/progress.jsonl`, jsonl([
     { at: "2026-11-01T10:00:00Z", skill: "builder", step: "plan", result: "done", ...secret },

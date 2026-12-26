@@ -98,13 +98,12 @@ register({
     const prBase = continuing ? (await resolvePrBase(scope)).ref : undefined;
     const base = prBase === undefined ? head : gitSync(scope.config.repoRoot, ["merge-base", "HEAD", prBase])?.trim();
     if (base === undefined || base === "") throw new HikyakuError("差分の基準のコミットを決められません", "企画と設計をコミットしてから実行してください。");
-    const security = flagBoolean(args, "security") || scope.config.reviews.security === "on";
-    if (flagBoolean(args, "security") && scope.config.reviews.security === "off") throw new HikyakuError("security_review = off のサイクルでは --security を使えません", "ユーザーの設定なので、専任のレビューが要ると思えばユーザーに尋ねてください。");
+    const security = flagBoolean(args, "security") || scope.config.securityReview === "on";
+    if (flagBoolean(args, "security") && scope.config.securityReview === "off") throw new HikyakuError("security_review = off のサイクルでは --security を使えません", "ユーザーの設定なので、専任のレビューが要ると思えばユーザーに尋ねてください。");
     const options = { cli: CLI, base, tests, rules: splitList(flagString(args, "rules") ?? ""), security, continuing };
     const { input, notices } = phase === "through"
       ? buildInput(scope.config, scope.context as CycleContext, options)
       : patchBuildInput(scope.config, phase, scope.context, "合意した変更を作る", { ...options, places: flagString(args, "places") });
-    if (scope.config.review.code.provider.provider === "codex") notices.push("コードレビューは [review] の codex ではなく、サブエージェントが行います");
     if (!dryRun) {
       addGitExclude(repoRoot, BUILD_RUN_EXCLUDE_LINE);
       writeBuildRun(repoRoot, unit, { args: input, answers: {} });

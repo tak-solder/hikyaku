@@ -36,7 +36,7 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 /** すべてのコマンドが受け付けるグローバルオプション */
-export const GLOBAL_FLAGS: ReadonlySet<string> = new Set(["json", "root", "profile", "help", "version", "dry-run"]);
+export const GLOBAL_FLAGS: ReadonlySet<string> = new Set(["json", "root", "help", "version", "dry-run"]);
 
 export interface ParsedArgs {
   positional: string[];

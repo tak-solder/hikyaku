@@ -1,155 +1,20 @@
 /**
- * G4・G8 の提示（gate brief。build-12・US-12）— test-spec の「（解釈）」の読み取り、G8 の未対応の受け入れ基準、
- * 提示の描画、CLI。G4 の境界の照合と同意は step-risk-gates.test.mts（基準のブランチを用意するため）
+ * G1・G4 の提示（gate brief。US-12）— 提示の描画、AI が補った受け入れ基準の読み取り、CLI。
+ * G4 の境界の照合と同意は step-risk-gates.test.mts（基準のブランチを用意するため）
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { test, type TestContext } from "node:test";
-import { g1Brief, g8Brief, operationChanges, renderG1Brief, NOT_COVERED_HEADING, renderG4Brief, renderG8Brief, type G4Brief, type G8Brief } from "../scripts/lib/gate-brief.mts";
-import { INTERPRETED_MARK, markdownSection, parseTestSpec, TEST_CHANGES_HEADING, TEST_CHECKS_HEADING, UNTESTED_HEADING } from "../scripts/lib/traceability.mts";
+import { test } from "node:test";
+import { g1Brief, operationChanges, renderG1Brief, renderG4Brief, type G4Brief } from "../scripts/lib/gate-brief.mts";
+import { markdownSection } from "../scripts/lib/traceability.mts";
 import { cli, succeeds, temporaryDirectory, workspace, write } from "./helpers.mts";
 
 const FENCE = "```";
-
-// ---------------------------------------------------------------------------
-// parseTestSpec
-
-/** test-spec.md を組み立てる */
-const spec = (checks: string[], untested: string[] = ["なし"], changes: string[] = ["なし"]): string => [
-  "# Build 03: x テスト仕様", "",
-  `## ${TEST_CHECKS_HEADING}`, "", ...checks.map((line) => `- ${line}`), "",
-  "## 例外", "",
-  `### ${UNTESTED_HEADING}`, "", ...untested.map((line) => `- ${line}`), "",
-  `### ${TEST_CHANGES_HEADING}`, "", ...changes.map((line) => `- ${line}`), "",
-].join("\n");
-
-test("parseTestSpec: 行頭の番号だけを対応として読み、本文の番号は数えない", () => {
-  const parsed = parseTestSpec(spec(["US-12.1: 外との境界に当たる", "US-12.2, US-12.4: US-9.9 と同じ順に並ぶ", "—: 補助"]));
-  assert.deepEqual(parsed.checks.map((check) => check.criteria), [["US-12.1"], ["US-12.2", "US-12.4"], []]);
-  assert.deepEqual(parsed.untested, []);
-  assert.deepEqual(parsed.testChanges, []);
-});
-
-test("parseTestSpec: 番号の後ろの「（解釈）」（半角も）だけを印と読み、字下げの続きを含める", () => {
-  const parsed = parseTestSpec(spec(["US-1.1（解釈）: 空行を区切りとみなす\n  基準に扱いが無い", "US-1.2 (解釈): y", "US-1.3: 本文の（解釈）は印ではない"]));
-  assert.deepEqual(parsed.checks.map((check) => check.interpreted), [true, true, false]);
-  assert.match(parsed.checks[0]?.text ?? "", /区切りとみなす 基準に扱いが無い/);
-  assert.equal(INTERPRETED_MARK, "（解釈）");
-});
-
-test("parseTestSpec: 例外の節を読み、コードブロックの中は読まない", () => {
-  const parsed = parseTestSpec(`${spec(["US-1.1: a"], ["US-1.2: 外部の画面なので手で確かめる"], ["`tests/a.test.ts`: 仕様の変更で期待値を変える"])}\n${FENCE}\n## ${TEST_CHECKS_HEADING}\n- US-9.9: 例\n${FENCE}\n`);
-  assert.equal(parsed.checks.length, 1);
-  assert.deepEqual(parsed.untested.map((check) => check.criteria), [["US-1.2"]]);
-  assert.deepEqual(parsed.testChanges, ["`tests/a.test.ts`: 仕様の変更で期待値を変える"]);
-});
-
-test("g8Brief: 「対応する受け入れ基準」の節に番号が1つも無ければ追跡できない扱いにする", (t) => {
-  const { cycle, build } = buildDirectory(t, {
-    stories: STORIES,
-    issue: "# Build 03\n\n## 対応する受け入れ基準\n\nなし\n\n## 受け入れ基準\n\n- [ ] 基準の文\n",
-    testSpec: spec(["—: 1"]),
-  });
-  const brief = g8Brief(cycle, build);
-  assert.equal(brief.uncovered, undefined);
-  assert.equal(brief.criteriaSection, "- [ ] 基準の文");
-});
 
 test("markdownSection: コードブロックの中の # の行で節を切らない", () => {
   const issue = ["## 受け入れ基準", "", "- [ ] a", FENCE + "bash", "# setup", FENCE, "- [ ] b", "", "## 次", "x"].join("\n");
   assert.equal(markdownSection(issue, "受け入れ基準"), ["- [ ] a", FENCE + "bash", "# setup", FENCE, "- [ ] b"].join("\n"));
   assert.equal(markdownSection(`${FENCE}\n## 受け入れ基準\n${FENCE}\n`, "受け入れ基準"), undefined);
-});
-
-// ---------------------------------------------------------------------------
-// g8Brief
-
-interface BuildFiles {
-  stories?: string;
-  issue?: string;
-  testSpec?: string;
-  plan?: string;
-}
-
-/** サイクルのディレクトリと through を作る */
-function buildDirectory(t: TestContext, files: BuildFiles): { cycle: string; build: string } {
-  const cycle = temporaryDirectory(t);
-  const build = join(cycle, "through");
-  mkdirSync(join(cycle, "planning"), { recursive: true });
-  mkdirSync(build, { recursive: true });
-  if (files.stories !== undefined) writeFileSync(join(cycle, "planning", "user-stories.md"), files.stories);
-  if (files.issue !== undefined) writeFileSync(join(build, "issue.md"), files.issue);
-  if (files.testSpec !== undefined) writeFileSync(join(build, "test-spec.md"), files.testSpec);
-  if (files.plan !== undefined) writeFileSync(join(build, "plan.md"), files.plan);
-  return { cycle, build };
-}
-
-const STORIES = "# ストーリー\n\n- [ ] US-3.1: a\n- [ ] US-3.2: b\n- [ ] US-3.3: c\n";
-const ISSUE = "# Build 03\n\n## 対応する受け入れ基準\n\n- US-3.1, US-3.2, US-3.3\n\n## 受け入れ基準\n\n- [ ] 基準の文\n";
-
-test("g8Brief: 解釈の行・例外・備えない場面を返す", (t) => {
-  const { cycle, build } = buildDirectory(t, {
-    stories: STORIES,
-    issue: ISSUE,
-    testSpec: spec(
-      ["US-3.1: 1", "US-3.2（解釈）: 空行を区切りとみなす"],
-      ["US-3.3: 外部の画面なので手で確かめる"],
-      ["`tests/a.test.ts`: 期待値を変える"],
-    ),
-    plan: `# plan\n\n## ${NOT_COVERED_HEADING}\n\n- 停電\n\n## 実装の単位\n`,
-  });
-  const brief = g8Brief(cycle, build);
-  assert.equal(brief.testSpec, true);
-  assert.deepEqual(brief.interpreted, ["US-3.2（解釈）: 空行を区切りとみなす"]);
-  assert.deepEqual(brief.untested, ["US-3.3: 外部の画面なので手で確かめる"]);
-  assert.deepEqual(brief.testChanges, ["`tests/a.test.ts`: 期待値を変える"]);
-  assert.equal(brief.notCovered, "- 停電");
-  assert.deepEqual(brief.uncovered, [], "確かめないと書いた基準は、書き漏れとは分ける");
-});
-
-test("g8Brief: どの行にも無い受け入れ基準を返す", (t) => {
-  const { cycle, build } = buildDirectory(t, {
-    stories: STORIES,
-    issue: ISSUE,
-    testSpec: spec(["US-3.1: 1", "US-3.3: 2"]),
-  });
-  const brief = g8Brief(cycle, build);
-  assert.deepEqual(brief.uncovered, ["US-3.2"]);
-  assert.equal(brief.criteriaSection, undefined);
-  assert.deepEqual(brief.interpreted, []);
-});
-
-test("g8Brief: user-stories.md に番号付きの基準が無ければ、受け入れ基準の節をそのまま返す", (t) => {
-  const { cycle, build } = buildDirectory(t, {
-    stories: "# ストーリー\n\n- [ ] ログインできる\n",
-    issue: "# Build 03\n\n## 受け入れ基準\n\n- [ ] ログインできる\n\n## 参照する設計ドキュメント\n\n- x\n",
-    testSpec: spec(["—: 1"]),
-  });
-  const brief = g8Brief(cycle, build);
-  assert.equal(brief.uncovered, undefined);
-  assert.equal(brief.criteriaSection, "- [ ] ログインできる");
-});
-
-test("g8Brief: issue.md に「対応する受け入れ基準」の節が無ければ追跡できない扱いにする", (t) => {
-  const { cycle, build } = buildDirectory(t, {
-    stories: STORIES,
-    issue: "# Build 03\n\n## 受け入れ基準\n\n- [ ] 基準の文\n",
-    testSpec: spec(["US-3.1: 1"]),
-  });
-  const brief = g8Brief(cycle, build);
-  assert.equal(brief.uncovered, undefined);
-  assert.equal(brief.criteriaSection, "- [ ] 基準の文");
-});
-
-test("g8Brief: test-spec.md が無ければ未対応として並べず、受け入れ基準の節を残す", (t) => {
-  const { cycle, build } = buildDirectory(t, { stories: STORIES, issue: ISSUE, plan: "# plan\n" });
-  const brief = g8Brief(cycle, build);
-  assert.equal(brief.testSpec, false);
-  assert.deepEqual(brief.interpreted, []);
-  assert.equal(brief.uncovered, undefined);
-  assert.equal(brief.criteriaSection, "- [ ] 基準の文");
 });
 
 // ---------------------------------------------------------------------------
@@ -179,10 +44,10 @@ test("renderG4Brief: 要約は外と内の境界を分けて示し、全文を�
   assert.doesNotMatch(text, /全文/);
 });
 
-test("renderG4Brief: 宣言が無ければ従来どおりの提示で、境界の節を出さない", () => {
+test("renderG4Brief: 宣言が無ければ照合していない旨を出し、境界の節を出さない", () => {
   const text = renderG4Brief({ operations: [], boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, NO_TEXTS);
   assert.doesNotMatch(text, /外との境界の変更/);
-  assert.match(text, /従来どおり/);
+  assert.match(text, /境界は照合していません/);
 });
 
 test("renderG4Brief: 境界の変更と、重い領域の裏取りを並べて示す", () => {
@@ -193,7 +58,7 @@ test("renderG4Brief: 境界の変更と、重い領域の裏取りを並べて�
     verified: true,
   }, NO_TEXTS);
   assert.match(text, /外との境界の変更/);
-  assert.match(text, /G3 の申告に無い重い領域/);
+  assert.match(text, /設計の申告（--paths）に無い重い領域/);
   assert.match(text, /billing: src\/billing\/invoice\.ts/);
 });
 
@@ -228,32 +93,6 @@ test("renderG4Brief: contracts.md は --full が無くても全文を添え、de
   assert.ok(full.indexOf("contracts.md（") < full.indexOf("design-delta.md（全文）"));
 });
 
-const G8_BASE: G8Brief = { testSpec: true, interpreted: [], untested: [], testChanges: [], notCovered: undefined, uncovered: [], criteriaSection: undefined };
-
-test("renderG8Brief: 解釈の行と未対応の基準、例外と備えない場面の節を示す", () => {
-  const text = renderG8Brief({
-    ...G8_BASE,
-    interpreted: ["US-3.1（解釈）: x"],
-    uncovered: ["US-3.2"],
-  }, undefined);
-  assert.match(text, /- US-3\.1（解釈）: x/);
-  assert.match(text, /- US-3\.2/);
-  assert.match(text, /テストで確かめないこと\n\nなし/);
-  assert.match(text, /plan\.md に節がありません/);
-});
-
-test("renderG8Brief: 追跡できないときは受け入れ基準の節を出す", () => {
-  const text = renderG8Brief({ ...G8_BASE, uncovered: undefined, criteriaSection: "- [ ] ログインできる" }, undefined);
-  assert.match(text, /番号で追跡できない/);
-  assert.match(text, /- \[ \] ログインできる/);
-});
-
-test("renderG8Brief: test-spec が無ければ plan.md を提示する旨を出し、未対応の一覧は出さない", () => {
-  const text = renderG8Brief({ ...G8_BASE, testSpec: false, uncovered: undefined, criteriaSection: "- [ ] a" }, undefined);
-  assert.match(text, /plan\.md を提示してください/);
-  assert.doesNotMatch(text, /どの行にも無い受け入れ基準/);
-});
-
 // ---------------------------------------------------------------------------
 // CLI（引数の検査。G4 は step-risk-gates.test.mts）
 
@@ -261,14 +100,14 @@ test("gate brief: phase と G の組み合わせが違えばエラー", (t) => {
   const directory = workspace(t, true);
   const g1 = cli(directory, "gate", "brief", "G1", "init");
   assert.notEqual(g1.status, 0);
-  assert.match(g1.stderr, /G1 は plan・through/);
+  assert.match(g1.stderr, /G1 はサイクル（through）でだけ/);
   const g4 = cli(directory, "gate", "brief", "G4", "init");
   assert.notEqual(g4.status, 0);
-  assert.match(g4.stderr, /G4 は architect・through/);
-  // G8 はビルドごとのフェーズのゲートだったので、サイクル（through）では出せない
+  assert.match(g4.stderr, /G4 はサイクル（through）でだけ/);
+  // G8 は v3 までのビルドごとのゲートで、いまは無い
   const g8 = cli(directory, "gate", "brief", "G8", "through", "001");
   assert.notEqual(g8.status, 0);
-  assert.match(g8.stderr, /G8 はビルド/);
+  assert.match(g8.stderr, /ゲートの値が不正です/);
   const other = cli(directory, "gate", "brief", "G5", "through", "001");
   assert.notEqual(other.status, 0);
   assert.match(other.stderr, /ゲートの値が不正です/);
@@ -280,7 +119,7 @@ test("gate brief: phase と G の組み合わせが違えばエラー", (t) => {
 test("gate brief G4: 宣言が無く design-delta.md が未作成でも止めずにその旨を出す", (t) => {
   const directory = workspace(t, true);
   const text = succeeds(directory, "gate", "brief", "G4", "through", "001");
-  assert.match(text, /従来どおり/);
+  assert.match(text, /境界は照合していません/);
   assert.match(text, /design-delta\.md がまだありません/);
 });
 

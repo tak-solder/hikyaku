@@ -12,7 +12,6 @@ import {
   consentItemsOf,
   isConsentItem,
   undecidedConsentItems,
-  unitHasConsentItems,
   type DecideRecord,
   type Ledger,
   type LedgerItem,
@@ -26,8 +25,6 @@ import { spawnSync } from "node:child_process";
 import { cli, snapshot, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
-const PATCH = "patch-202611-fix";
-const PATCH_DIR = "patches/202611/fix";
 
 // ---------------------------------------------------------------------------
 // 同意の対象（単体）
@@ -83,18 +80,6 @@ test("undecidedConsentItems: 害が高の異議は受け入れの言葉の無い
   assert.deepEqual(ids(undecidedConsentItems([item(open("m", { type: "objection", harm: "中" }), [decide("m")])])), []);
 });
 
-test("unitHasConsentItems: その単位のファイル1つだけを読み、読めなければ true（安全側）", (t) => {
-  const directory = temporaryDirectory(t);
-  assert.equal(unitHasConsentItems(directory, "through"), false, "ファイルが無い");
-  const path = join(directory, "decisions.jsonl");
-  writeFileSync(path, `${JSON.stringify(open("b.1", { when: "merge@patch-202611-fix" }))}\n${JSON.stringify(open("b.2", { type: "question" }))}\n`);
-  assert.equal(unitHasConsentItems(directory, "through"), false, "対象が無い");
-  writeFileSync(path, `${JSON.stringify(open("b.3"))}\n`);
-  assert.equal(unitHasConsentItems(directory, "through"), true);
-  writeFileSync(path, `${JSON.stringify(open("b.2", { type: "question" }))}\n{broken\n`);
-  assert.equal(unitHasConsentItems(directory, "through"), true, "壊れていれば手順に入れる");
-});
-
 // ---------------------------------------------------------------------------
 // 手順への配置（単体）
 
@@ -115,7 +100,7 @@ function context(t: TestContext, unit: string, records: Record<string, (OpenReco
     mkdirSync(join(cycleDirectory, relative), { recursive: true });
     writeFileSync(join(cycleDirectory, relative, "decisions.jsonl"), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
   }
-  const unitDirectory = join(cycleDirectory, unit === "through" ? "" : PATCH_DIR);
+  const unitDirectory = cycleDirectory;
   mkdirSync(unitDirectory, { recursive: true });
   return {
     config: {} as StepContext["config"],
@@ -123,9 +108,6 @@ function context(t: TestContext, unit: string, records: Record<string, (OpenReco
     unit, unitDirectory, events: [], ...overrides,
   };
 }
-
-/** サイクルの中の patch で記録した、その patch のマージの前に同意する項目 */
-const patchOpen = (id: string, overrides: Partial<OpenRecord> = {}) => open(id, { unit: PATCH, when: `merge@${PATCH}`, ...overrides });
 
 test("配置: サイクル（through）も patch も同意ゲートのステップを持たず、サイクルは pr の accepts が決定を確かめる", () => {
   assert.ok(!stepIds(THROUGH_STEPS).includes("consent"));
@@ -147,9 +129,9 @@ test("consentProblem: 決定が足りなければ ID と、その場で示す案
   assert.equal(consentProblem("through")({ ...ctx, cycle: undefined }), undefined, "サイクルに属さない");
   assert.equal(consentProblem("through")(context(t, "through", {})), undefined, "対象が無い");
 
-  // 別の作業単位で記録した対象も、その場で示す案内で止める
-  const cross = consentProblem("patch")(context(t, PATCH, { "": [patchOpen("through.1-aaaa", { unit: "through" })] })) ?? "";
-  assert.match(cross, /through\.1-aaaa/);
+  // 以前の版の作業単位（planning/ の plan）で記録した対象も、その場で示す案内で止める
+  const cross = consentProblem("through")(context(t, "through", { planning: [open("plan.1-aaaa", { unit: "plan" })] })) ?? "";
+  assert.match(cross, /plan\.1-aaaa/);
   assert.match(cross, /その場で/);
 });
 
@@ -350,7 +332,7 @@ test("ledger pr-section: 中身のある節だけを出し、どれも無けれ�
 
   const before = snapshot(directory);
   const text = succeeds(directory, "ledger", "pr-section", "through", "001");
-  const order = ["## 受け入れたリスク（事後同意）", "**同意の決定が無い項目**", "## 未解決の退け", "## マージの前に決める事項"].map((heading) => text.indexOf(heading));
+  const order = ["## 受け入れたリスク（マージの前の同意）", "**同意の決定が無い項目**", "## 未解決の退け", "## マージの前に決める事項"].map((heading) => text.indexOf(heading));
   assert.ok(order.every((index, i) => index !== -1 && (i === 0 || index > (order[i - 1] ?? 0))), text);
   const acceptedPart = text.slice(0, text.indexOf("**同意の決定が無い項目**"));
   assert.match(acceptedPart, escaped(accepted));

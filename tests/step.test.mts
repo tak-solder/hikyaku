@@ -323,11 +323,6 @@ test("step lint: gate に escalates を付けた定義を問題として返す",
   assert.deepEqual(problems, ["synthetic: ゲート G は escalates を持てません（failed を報告しないため）"]);
 });
 
-test("step lint: gate に countsFindings を付けた定義を問題として返す", () => {
-  const problems = lintApproval({ skill: "synthetic", steps: [{ id: "G", kind: "gate", title: "t", consent: false, countsFindings: true }] });
-  assert.deepEqual(problems, ["synthetic: ゲート G は countsFindings を持てません（done を報告しないため）"]);
-});
-
 test("step lint: 承認の種類の無い gate と、gate でないステップの consent・reworks を問題として返す", () => {
   const problems = lintApproval({ skill: "synthetic", steps: [
     { id: "a", kind: "run", title: "t", consent: false },
@@ -364,12 +359,13 @@ test("step: 予測ピークが必須のステップの done には --peak が要
   assert.match(misplaced.stderr, /build には --peak を添えられません/);
 });
 
-test("step: 件数を数えないステップには --findings を、申告を受けないステップには --harm を添えられない", (t) => {
+test("step: 廃止した --findings・--skill は受け付けず、申告を受けないステップには --harm を添えられない", (t) => {
   const directory = started(t);
   write(directory, STORIES, STORIES_BODY);
   const result = cli(directory, "step", "report", "through", "stories", "001", "--result", "done", "--findings", "1", "--adopted", "1");
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /stories には --findings/);
+  assert.match(result.stderr, /不明なオプションです: --findings/);
+  assert.match(cli(directory, "step", "next", "through", "001", "--skill", "retrospective").stderr, /不明なオプションです: --skill/);
   const harm = cli(directory, "step", "report", "through", "stories", "001", "--result", "done", "--harm", "中");
   assert.equal(harm.status, 1);
   assert.match(harm.stderr, /stories には --harm/);
@@ -473,21 +469,6 @@ test("step status: 手順の一覧と現在地を返す", (t) => {
   assert.match(text, /^ +G4 +対象外 /m);
 });
 
-test("engine: 内部スキルは、呼び出し元が最後に報告したあとの記録だけを今回の分として数える", () => {
-  const internal: SkillSteps = { skill: "helper", internal: true, steps: [{ id: "work", kind: "run", title: "作業" }] };
-  const at = "2026-10-23T00:00:00Z";
-  const ctx = (events: ProgressEvent[]): StepContext => ({
-    config: {} as StepContext["config"], cycle: undefined, unit: "build-01", unitDirectory: "/nonexistent", events,
-  });
-  const first: ProgressEvent[] = [
-    { at, skill: "builder", step: "plan", result: "done" },
-    { at, skill: "helper", step: "work", result: "done" },
-  ];
-  assert.equal(evaluate(internal, ctx(first)).current, undefined, "1回目の呼び出しは終わっている");
-  const second: ProgressEvent[] = [...first, { at, skill: "builder", step: "split", result: "done" }];
-  assert.equal(evaluate(internal, ctx(second)).current?.definition.id, "work", "2回目の呼び出しは最初から");
-});
-
 test("step: 作業単位のディレクトリがまだ無くても進められ、最初の報告で作られる", (t) => {
   const directory = workspace(t);
   assert.equal(existsSync(join(directory, PATCH_UNIT)), false);
@@ -511,21 +492,6 @@ test("step restart: 区切りより前の記録を使わず、手順を最初か
   assert.equal(events(directory).at(-1)?.["result"], "restart");
   assert.equal(events(directory).length, count + 1, "古い記録は消さない");
   assert.equal(report(directory, "stories", "--result", "done").step, "G1", "区切りより前の G1 の承認は数えない");
-});
-
-test("engine: 内部スキルは step restart で、呼び出し元の報告を挟まずに呼び直せる", () => {
-  const internal: SkillSteps = { skill: "helper", internal: true, steps: [{ id: "work", kind: "run", title: "作業" }] };
-  const at = "2026-10-23T00:00:00Z";
-  const ctx = (events: ProgressEvent[]): StepContext => ({
-    config: {} as StepContext["config"], cycle: undefined, unit: "build-01", unitDirectory: "/nonexistent", events,
-  });
-  const done: ProgressEvent[] = [
-    { at, skill: "builder", step: "implement", result: "failed", reason: "途中" },
-    { at, skill: "helper", step: "work", result: "done" },
-  ];
-  assert.equal(evaluate(internal, ctx(done)).current, undefined);
-  const again: ProgressEvent[] = [...done, { at, skill: "helper", step: "*", result: "restart", reason: "2回目" }];
-  assert.equal(evaluate(internal, ctx(again)).current?.definition.id, "work");
 });
 
 test("engine: step restart --round の回の種類は、そのスキルが定義した値だけを受け付けて記録する", (t) => {
@@ -569,18 +535,14 @@ test("engine: requires は完了の条件にだけ使い、記録の欠けの判
   assert.equal(evaluate(skill, ctx(events)).current?.definition.id, "b", "条件を満たさなくなれば未完了");
 });
 
-test("engine: セッションの切り替え（handover）は、それを持つステップだけが報告でき、完了にせず同じステップから続ける", (t) => {
+test("engine: 以前の版の記録の handover は、完了にも失敗にも数えず、同じステップから続ける。もう報告はできない", (t) => {
   const skill: SkillSteps = {
     skill: "helper",
     steps: [
       { id: "a", kind: "run", title: "前" },
-      { id: "b", kind: "run", title: "後", handover: true },
+      { id: "b", kind: "run", title: "後" },
     ],
   };
-  const [a, b] = skill.steps;
-  assert.ok(a !== undefined && b !== undefined);
-  assert.equal(allowedResults(a).includes("handover"), false);
-  assert.equal(allowedResults(b).includes("handover"), true);
   const at = "2026-10-24T00:00:00Z";
   const ctx: StepContext = {
     config: {} as StepContext["config"], cycle: undefined, unit: "init", unitDirectory: "/nonexistent",
@@ -588,12 +550,12 @@ test("engine: セッションの切り替え（handover）は、それを持つ�
   };
   const current = evaluate(skill, ctx).current;
   assert.equal(current?.definition.id, "b");
-  assert.match(current?.note ?? "", /セッションを切り替えました（見込みが上限を超える）/);
+  assert.equal(current?.note, undefined);
+  for (const step of skill.steps) assert.equal((allowedResults(step) as string[]).includes("handover"), false);
 
-  // いまの手順に handover を持つステップは無いので、CLI は受け付けない
   const directory = started(t);
   upToBuild(directory);
   const refused = cli(directory, "step", "report", "through", "build", "001", "--result", "handover", "--reason", "x");
   assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /build に handover は報告できません/);
+  assert.match(refused.stderr, /--result は done \| skipped \| approved \| rejected \| failed のどれか/);
 });

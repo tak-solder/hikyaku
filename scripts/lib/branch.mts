@@ -30,9 +30,8 @@ export function isCyclelessPhase(phase: string): boolean {
 /**
  * patch（/hikyaku:patch）の作業単位。patch-{YYYYMM}-{slug}。
  *
- * サイクルに属さないことも、進行中のサイクルに属すこともある。どちらでもブランチ名は
- * {prefix}{sep}patch{sep}{YYYYMM}{sep}{slug} で、記録は patches/{YYYYMM}/{slug}/ に置く
- * （サイクルに属すならサイクルのディレクトリの下、属さないなら HIKYAKU_ROOT の下）。
+ * サイクルに属さない。ブランチ名は {prefix}{sep}patch{sep}{YYYYMM}{sep}{slug} で、
+ * 記録は HIKYAKU_ROOT の patches/{YYYYMM}/{slug}/ に置く。
  * 年月を名前に含めるのは、記録の場所をブランチ名から一意に導くため（別の月の同じ slug と区別する）
  */
 const PATCH_PHASE = /^patch-(\d{4}(?:0[1-9]|1[0-2]))-([a-z0-9]+(?:-[a-z0-9]+)*)$/;
@@ -67,7 +66,7 @@ export interface BranchNaming {
 
 /**
  * init はサイクルに属さないので {prefix}{sep}{phase} になる。
- * patch はサイクルの有無に関わらず {prefix}{sep}patch{sep}{YYYYMM}{sep}{slug}
+ * patch もサイクルに属さず、{prefix}{sep}patch{sep}{YYYYMM}{sep}{slug} になる
  */
 export function branchName(naming: BranchNaming, phase: Phase, cycle?: string): string {
   const patch = parsePatchPhase(phase);
@@ -108,7 +107,7 @@ export function parseBranch(naming: BranchNaming, name: string): ParsedBranch | 
   }
 
   // patch はサイクルより先に見る。サイクル名は数字で始まるので patch とは重ならないが、
-  // slug が close などのフェーズ名で終わると、末尾から剥がす解析では取り違える
+  // slug が through で終わると、末尾から剥がす解析では取り違える
   const patchHead = `patch${separator}`;
   if (rest.startsWith(patchHead)) {
     const tail = rest.slice(patchHead.length);
@@ -172,9 +171,8 @@ export function renderPrTitle(
 }
 
 /**
- * {title} の既定値。--build-title（builder・patch の依頼の要約）が優先で、無ければ通し実行（through）に限り
- * サイクルの要約（cycles.md の summary）を使う。通し実行の PR はサイクル全体を表し、
- * ビルドのような個別の題を持たないため。ほかのフェーズには入れない
+ * {title} の既定値。--build-title（patch の依頼の要約）が優先で、無ければサイクル（through）に限り
+ * サイクルの要約（cycles.md の summary）を使う。ほかのフェーズには入れない
  */
 export function defaultTitleFor(phase: Phase, cycleSummary: string | undefined, buildTitle: string | undefined): string | undefined {
   if (buildTitle !== undefined) return buildTitle;

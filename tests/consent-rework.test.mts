@@ -25,7 +25,7 @@ const PATCH_DIR = "patches/202611/fix";
 // ---------------------------------------------------------------------------
 // 単体
 
-/** サイクルの ctx。unit が through ならサイクルの直下、patch ならサイクルの中の patch の作業単位 */
+/** 手順の ctx。unit が through ならサイクルの直下、patch なら patches/ の下の作業単位（reworkStepOf は場所を見ない） */
 function context(t: TestContext, unit = "through", overrides: Partial<StepContext> = {}): StepContext {
   const cycleDirectory = temporaryDirectory(t);
   const unitDirectory = join(cycleDirectory, unit === "through" ? "" : PATCH_DIR);
@@ -112,28 +112,6 @@ test("reworkStepOf: 手順に入っている run はそのまま、外れた run
   assert.equal(reworkStepOf(THROUGH_STEPS, "fit", { ...ctx, events: [done("fit", 1)] }), "fit");
 });
 
-test("reworkStepOf: 内部スキルのステップは、それを呼ぶ call として扱い、同じ ID は記録の時刻までに最後に記録を残した内部スキルで見分ける", (t) => {
-  // いまの定義に call は無いので、登録済みのスキル（through・patch。どちらも build を持つ）を呼ぶ合成の手順で確かめる
-  const skill: SkillSteps = {
-    skill: "synthetic",
-    steps: [
-      { id: "a", kind: "run", title: "t" },
-      { id: "first", kind: "call", title: "t", call: "through" },
-      { id: "b", kind: "run", title: "t" },
-      { id: "second", kind: "call", title: "t", call: "patch" },
-      { id: "off", kind: "call", title: "t", call: "init", when: () => false },
-    ],
-  };
-  const ctx = context(t);
-  assert.equal(reworkStepOf(skill, "G4", ctx), "first");
-  assert.equal(reworkStepOf(skill, "P1", ctx), "second");
-  assert.equal(reworkStepOf(skill, "register", ctx), "b", "call が手順から外れていれば前の run");
-  const events = [done("design", 3, "through"), done("scope", 5, "patch")];
-  assert.equal(reworkStepOf(skill, "build", { ...ctx, events }, at(6)), "second");
-  assert.equal(reworkStepOf(skill, "build", { ...ctx, events }, at(4)), "first");
-  assert.equal(reworkStepOf(skill, "build", ctx, at(4)), "first", "見分けられなければ手順で前の call");
-});
-
 test("lintApproval: ゲートの reworks は、それより前の run ステップでなければならない", () => {
   const bad: SkillSteps = {
     skill: "synthetic",
@@ -163,13 +141,15 @@ test("reworkStepOf: 記録の無い step・手順に無い step は最初の run
   assert.equal(reworkStepOf(throwing, "b", {} as StepContext), "b");
 });
 
-test("consentRejections: 同じ単位は戻り先を退けより後に done で報告し直したかで分け、別の単位は returns", (t) => {
+test("consentRejections: 戻り先を退けより後に done で報告し直したかで分け、以前の版の単位で記録した項目は最初の run へ戻す", (t) => {
   const same = rejected(open("through.1-aaaa", { step: "G4" }));
-  const other = rejected(open(`${PATCH}.1-bbbb`, { unit: PATCH, step: "build" }));
+  // 以前の版の作業単位の step（plan の G1 など）は、同じ名前でもこの手順のステップとして読まない
+  const other = rejected(open("plan.1-bbbb", { unit: "plan", step: "build" }));
   const before = consentRejections("through", [same, other], context(t, "through", { events: [done("design", 5)] }));
-  assert.deepEqual(before, { rework: [{ id: same.open.id, step: "design" }], reworked: [], returns: [other.open.id], resumed: [] }, "退けの前の報告は再開に数えない");
-  const resumed = consentRejections("through", [other], context(t, "through", { events: [done("design", 11)] }));
-  assert.deepEqual(resumed.resumed, [other.open.id], "退けのあとに報告がある（再開した）");
+  assert.deepEqual(before, { rework: [{ id: same.open.id, step: "design" }, { id: other.open.id, step: "stories" }], reworked: [] }, "退けの前の報告は作り直しに数えない");
+  const partly = consentRejections("through", [other], context(t, "through", { events: [done("design", 11)] }));
+  assert.deepEqual(partly.rework, [{ id: other.open.id, step: "stories" }], "最初の run を報告し直すまで作り直していない扱い");
+  assert.deepEqual(consentRejections("through", [other], context(t, "through", { events: [done("stories", 11)] })).reworked, [other.open.id]);
   // skippable な戻り先を作り直しで skipped にした回も作り直しに数える
   const late = rejected(open("through.2-cccc", { step: "pr" }));
   const skipped = consentRejections("through", [late], context(t, "through", { events: [{ at: at(11), skill: "through", step: "candidates", result: "skipped" as const, reason: "x" }] }));
@@ -177,14 +157,14 @@ test("consentRejections: 同じ単位は戻り先を退けより後に done で�
   const equal = consentRejections("through", [same], context(t, "through", { events: [done("design", 10)] }));
   assert.deepEqual(equal.reworked, [], "同じ時刻は作り直していない扱い");
   const after = consentRejections("through", [same], context(t, "through", { events: [done("design", 11)] }));
-  assert.deepEqual(after, { rework: [], reworked: [same.open.id], returns: [], resumed: [] });
+  assert.deepEqual(after, { rework: [], reworked: [same.open.id] });
   // step restart の区切りより前の報告し直しは数えない
   const restart = { at: at(12), skill: "through", step: "*", result: "restart" as const };
   const restarted = consentRejections("through", [same], context(t, "through", { events: [done("design", 11), restart] }));
   assert.deepEqual(restarted.reworked, []);
 });
 
-test("consentProblem: 作り直していない退けは戻り先、別の単位で記録した退けは resolved まで受け付けない。作り直せば resolved の前でも受け付ける", (t) => {
+test("consentProblem: 作り直していない退けは戻り先を示し、作り直せば resolved の前でも受け付ける", (t) => {
   const ctx = context(t);
   const a = open("through.1-aaaa", { step: "G4" });
   writeLedger(ctx, "", [a, ...rejected(a).decisions]);
@@ -200,19 +180,12 @@ test("consentProblem: 作り直していない退けは戻り先、別の単位�
   writeLedger(ctx, "", [a, b, ...rejected(a).decisions, ...rejected(b).decisions]);
   assert.match(consentProblem("through")(ctx) ?? "", /through\.1-aaaa → design, through\.2-bbbb → build）。戻り先のステップ（design）/);
 
-  // サイクルの中の patch で記録した項目は、サイクルの手順では作り直せない
-  const c = open(`${PATCH}.1-cccc`, { unit: PATCH });
-  writeLedger(ctx, PATCH_DIR, [c]);
+  // 以前の版の作業単位（planning/ の plan）で記録した項目は、最初の run から作り直す
+  const c = open("plan.1-cccc", { unit: "plan", step: "G1" });
+  writeLedger(ctx, "planning", [c]);
   writeLedger(ctx, "", [...rejected(c).decisions]);
-  const back = consentProblem("through")(ctx) ?? "";
-  assert.match(back, /patch-202611-fix\.1-cccc/);
-  assert.match(back, /記録した作業単位で作り直して/);
-  assert.match(back, /resolved/);
-  // 退けのあとに作業を再開していれば、作り直しが済んだかを尋ねる
-  const resumedProblem = consentProblem("through")({ ...ctx, events: [done("design", 20)] }) ?? "";
-  assert.doesNotMatch(resumedProblem, /記録した作業単位で作り直して/);
-  assert.match(resumedProblem, /作業を再開しています/);
-  assert.match(resumedProblem, /--decision resolved/);
+  assert.match(consentProblem("through")(ctx) ?? "", /plan\.1-cccc → stories/);
+  assert.equal(consentProblem("through")({ ...ctx, events: [done("stories", 20)] }), undefined);
   const resolved: DecideRecord = { record: "decide", at: at(30), id: c.id, unit: "through", decision: "resolved", by: "user", input: "作り直した" };
   writeLedger(ctx, "", [...rejected(c).decisions, resolved]);
   assert.equal(consentProblem("through")(ctx), undefined);

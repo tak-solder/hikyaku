@@ -19,15 +19,15 @@ register({
   details: [
     "  {prefix}{separator}{cycle}{separator}{phase}",
     "",
-    "init と token-guide はサイクルに属さないため {prefix}{separator}{phase} になります。",
-    "patch（patch-YYYYMM-slug）はサイクルの有無に関わらず {prefix}{separator}patch{separator}YYYYMM{separator}slug です。",
-
+    "サイクルのフェーズは through です（例: hikyaku/002-billing/through）。",
+    "init はサイクルに属さないため {prefix}{separator}{phase} になります。",
+    "patch（patch-YYYYMM-slug）もサイクルに属さず、{prefix}{separator}patch{separator}YYYYMM{separator}slug です。",
     "",
     "**生成と検証を兼ねます。** 不一致のときは期待するブランチ名と切り替えコマンドを",
     "返すので、ブランチの作成にもこのコマンドを使ってください。名前を生成するだけの",
     "コマンドを別に持つと、生成しただけで確認しないまま作業する余地が残ります。",
     "",
-    "各フェーズの冒頭と、成果物をコミットする直前に実行してください。冒頭では",
+    "手順の冒頭と、成果物をコミットする直前に実行してください。冒頭では",
     "**一致しないのが普通**です（まだそのブランチに居ないため）。",
     "",
     "  一致            終了コード 0",
@@ -63,10 +63,10 @@ register({
     "サイクルが残ります。",
     "",
     "[branch] はサイクル設定でも上書きできます。期待するブランチ名は対象サイクルの",
-    "設定で組み立てるため、サイクルごとに prefix が違っていても正しい名前が出ます。",
+    "設定で組み立てるため、サイクルごとに prefix が違っていても正しい名前が出ます（patch と init はルートの設定）。",
     "",
     "サイクルを省略すると通常の解決に委ねますが、現在のブランチも判断材料に",
-    "使うため、フェーズのサイクルが分かっている場合は明示してください。",
+    "使うため、サイクルが分かっている場合は明示してください。",
     "",
   ].join("\n"),
   run: async ({ args, operands }) => {
@@ -130,14 +130,6 @@ register({
           : `git switch ${expected} || git switch -c ${expected}`,
       );
 
-      if (parsed !== undefined && cycle !== undefined && parsed.cycle === cycle && actual !== undefined) {
-        lines.push(
-          "",
-          `同じサイクルの ${parsed.phase} のブランチに居ます。ここから ${expected} を切ると、`,
-          "先行フェーズの成果を取り込んだ**スタック**になります。デフォルトブランチへ",
-          `マージされていなくても着手できますが、PR の base は ${actual} になります。`,
-        );
-      }
       return lines.join("\n");
       },
     );
@@ -161,10 +153,11 @@ register({
     "  {cycle}       002-billing",
     "  {cycle_id}    002",
     "  {cycle_name}  billing",
-    "  {phase}       init / token-guide / create / plan / architect / build-01 / close / patch",
-    "  {build_id}    01（builder のみ）",
-    "  {title}       --build-title の値（builder と patch）。through は未指定ならサイクルの",
-    "                要約（cycles.md の要約）。他フェーズでは空",
+    "  {phase}       init / through / patch",
+    "  {title}       --build-title の値（patch の依頼の要約）。through は未指定ならサイクルの",
+    "                要約（cycles.md の要約）。init では空",
+    "",
+    "v3 までの {build_id} は、いつも空になります（前後の区切り文字ごと詰めます）。",
     "",
     "空になった変数は前後の区切り文字ごと詰めます。init のようにサイクルを持たない",
     "フェーズで \"[hikyaku] : init\" のような出力にならないようにするためです。",
@@ -177,7 +170,6 @@ register({
     const title = renderPrTitle(config.pr.title, {
       cycle,
       phase: phaseTitleLabel(phase),
-      buildId: /^build-(\d+)$/.exec(phase)?.[1],
       title: defaultTitleFor(phase, context?.record.summary, flagString(args, "build-title")),
     });
     emit({ title, phase, cycle }, () => title);
@@ -224,9 +216,9 @@ register({
   details: [
     "テンプレートは [session] title で設定します。変数は pr title と共通です:",
     "",
-    "  {cycle} {cycle_id} {cycle_name} {phase} {build_id} {title}",
+    "  {cycle} {cycle_id} {cycle_name} {phase} {title}",
     "",
-    "既定は \"{cycle} {phase} {title}\"（例: 002-billing build-01 請求テーブル）。",
+    "既定は \"{cycle} {phase} {title}\"（例: 002-billing through 請求の明細）。",
     "",
     "**空文字にするとセッション名を変更しません。** 有効・無効のフラグは別に持たず、",
     "テンプレートが空かどうかで決まります。",

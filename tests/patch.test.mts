@@ -65,7 +65,7 @@ test("CLI: patch resolve はサイクルを推測せず、patch start は --cycl
 
   const independent = json(directory, "patch", "resolve", "List Sort");
   assert.equal(independent["phase"], PHASE);
-  assert.equal(independent["cycle"], null, ".hikyaku.local の栞からサイクルを選ばない");
+  assert.equal(independent["cycle"], undefined, "patch はサイクルに属さない（.hikyaku.local の栞も見ない）");
   assert.equal(independent["branch"], `hikyaku/patch/${MONTH}/list-sort`);
   assert.equal(independent["startPoint"], "main");
   assert.equal(independent["unitDirectory"], ROOT_UNIT);
@@ -144,7 +144,7 @@ test("CLI: patch は、合意 → Draft PR → ビルド → 公開と進み、�
   const directory = committed(t);
   succeeds(directory, "patch", "start", "list-sort");
   const scope = json(directory, "step", "next", PHASE)["directive"];
-  assert.deepEqual([scope["step"], scope["args"]["draft"], scope["args"]["cycle"]], ["scope", DRAFT, "なし"]);
+  assert.deepEqual([scope["step"], scope["args"]["draft"], scope["cycle"]], ["scope", DRAFT, null]);
   assert.match(cli(directory, "step", "report", PHASE, "scope", "--result", "done", "--peak", "200k").stderr, /合意の下書き/);
   write(directory, DRAFT, "## 依頼\n");
   assert.match(cli(directory, "step", "report", PHASE, "scope", "--result", "done", "--peak", "200k").stderr, /P-1\.1/);

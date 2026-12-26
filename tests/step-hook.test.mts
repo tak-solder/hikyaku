@@ -177,16 +177,17 @@ test("step hook stop: バックグラウンドの作業が残っているあい�
   assert.equal(hook(directory, { session_id: SESSION, background_tasks: finished })?.decision, "block", "終わった作業だけなら従来どおり");
 });
 
-test("step hook stop: セッションの切り替え（handover）を最後に記録したセッションは止めない", (t) => {
+test("step hook stop: 以前の版の記録（セッションの切り替えの handover）が残っていても読め、引き止めは変わらない", (t) => {
   const directory = designing(t);
   assert.equal(hook(directory, { session_id: SESSION })?.decision, "block", "design の手前で終えようとすると引き止める");
 
-  // いまの手順に handover を報告できるステップは無いので、記録を直接足す
+  // handover はもう報告できない。以前の版が書いた記録は、完了にも失敗にも数えない
   const handover = { at: new Date().toISOString(), skill: "through", step: "design", result: "handover", reason: "見込みが上限を超える", session: SESSION };
   appendFileSync(join(directory, CYCLE, "progress.jsonl"), `${JSON.stringify(handover)}\n`);
-  assert.equal(hook(directory, { session_id: SESSION }), undefined);
-  // 続きを進める新しいセッションは、同じステップの途中として引き止める
+  assert.match(hook(directory, { session_id: SESSION })?.reason ?? "", /次は run design/);
+  // 別のセッションが続きを進めても、同じステップの途中として引き止める
   const env = { CLAUDE_CODE_SESSION_ID: "s-next", CLAUDE_CONFIG_DIR: temporaryDirectory(t) };
+  assert.match(cliWith(directory, env, "step", "report", "through", "design", "001", "--result", "handover", "--reason", "x").stderr, /--result は/);
   assert.equal(cliWith(directory, env, "step", "report", "through", "design", "001", "--result", "failed", "--reason", "調査中").status, 0);
   assert.match(hook(directory, { session_id: "s-next" })?.reason ?? "", /次は run design/);
 });
