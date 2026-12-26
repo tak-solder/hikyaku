@@ -1,47 +1,61 @@
 /**
  * patch（サイクルを要しない小さな変更）のステップ（#93）。
  *
- * 依頼の受け取りから PR までを1セッションで進める。Step 0（対象の決定・ブランチ・セッション名）は
- * セッションごとにやり直す準備なので SKILL.md に置く。進捗は patch のブランチ上の progress.jsonl に
- * あるので、ブランチを決めるまでは現在地を導出できない。
+ * 依頼の受け取りから PR までを1セッションで進める。ビルドは通し実行と同じ Workflow（workflows/build.js）と手順書を使う。
+ * ステップは、次に判断が要る点までのまとまりで分ける。対象の決定とブランチは patch start が行う（ブランチを決めるまでは、
+ * 進捗の場所を導けないため）。
  *
  * 作業単位は patches/{YYYYMM}/{slug}/。サイクルに属さなければ HIKYAKU_ROOT の下、進行中のサイクルに
  * 属せばそのサイクルのディレクトリの下に置く（どちらに属すかは lib/patch.mts が導く）。
  *
- *   - fit を理由付きで skipped にしたら、依頼をすべて通常のサイクルへ引き継いだということ。
- *     以後は手順に入らずに止まる（ブランチは PR にしない）
- *   - pr は合意の直後に置く。依頼と合意した挙動の置き場を PR の本文にするので、セッションが
- *     途中で落ちても合意が失われない。検証結果とドキュメントの更新は publish で本文に足す
- *   - 永続化の扱いは、サイクルに属すかで分かれる。属さなければ P2 の承認を得て、この PR で
- *     永続ドキュメントを直す（コードと一緒にマージされるので as-is が保たれる）。属せば書かずに
+ *   - P1 は1回で済むようにまとめる。内容の問い・進め方（patch かサイクルか）・decisions と constraints の文面を、同じ提示で尋ねる
+ *   - scope は、合意のあとでも skipped にできる（依頼をすべて通常のサイクルへ引き継いだ）。以後は手順に入らずに止まる
+ *   - pr は合意の直後に置く。合意の置き場を PR の本文にするので、セッションが途中で落ちても合意が失われない
+ *   - 永続化の扱いは、サイクルに属すかで分かれる。属さなければこの PR で永続ドキュメントを直す（コードと一緒にマージされるので
+ *     as-is が保たれる）。decisions・constraints の差分が P1 で同意を得た文面の外に出たときだけ、P2 で同意を取る。属せば書かずに
  *     handoff.md の「永続化すること」に残し、そのサイクルの close-cycle が昇格させる
- *   - persist を skipped にしたら、永続化するものが無い。P2 と write は手順に入らない
  */
 
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { agreedItems, agreedText, agreementProblem, draftPath, readDraft } from "../patch-agreement.mts";
 import { patchUnitDirectory } from "../patch.mts";
+import { patchConsent, type PromotionConsent } from "../promotions.mts";
 import { formatK } from "../tokens.mts";
+import { draftTableProblem } from "../through.mts";
 import { publicationStep } from "./publication.mts";
 import { consentProblem, consentStep } from "./consent.mts";
 import { declarationArgs } from "../premises.mts";
 import { currentEvents, latestPeak, type SkillSteps, type StepContext } from "./engine.mts";
+import type { ProgressEvent } from "../progress.mts";
 
 export const PATCH_HANDOFF = "handoff.md";
 
-function latestResult(ctx: StepContext, step: string): string | undefined {
-  const events = currentEvents(PATCH_STEPS, ctx.events).filter((event) => event.skill === "patch" && event.step === step);
-  return events[events.length - 1]?.result;
+function latest(ctx: StepContext, step: string): ProgressEvent | undefined {
+  return currentEvents(PATCH_STEPS, ctx.events).findLast((event) => event.skill === "patch" && event.step === step);
 }
 
-/** 依頼をすべて通常のサイクルへ引き継いだか（fit を skipped で報告した） */
+/** 依頼をすべて通常のサイクルへ引き継いだか。以前の版は fit のステップで記録した（patch prune が読む） */
 function handedOver(ctx: StepContext): boolean {
-  return latestResult(ctx, "fit") === "skipped";
+  return latest(ctx, "scope")?.result === "skipped" || latest(ctx, "fit")?.result === "skipped";
 }
 
-/** サイクルに属さず、永続化するものがある（persist を done で報告した） */
-function writesDocs(ctx: StepContext): boolean {
-  return ctx.cycle === undefined && latestResult(ctx, "persist") === "done";
+const docConsentCache = new WeakMap<object, PromotionConsent>();
+
+function docConsent(ctx: StepContext): PromotionConsent {
+  const cached = docConsentCache.get(ctx.events);
+  if (cached !== undefined) return cached;
+  const approval = latest(ctx, "P1");
+  const state = patchConsent(ctx.config, ctx.unitDirectory, approval?.result === "approved" ? (approval.agreedText ?? "") : "");
+  docConsentCache.set(ctx.events, state);
+  return state;
+}
+
+/** P1 で同意を得た文面の外に出た、同意の要る差分があるか。確かめられなければ同意の側に倒す */
+function needsDocConsent(ctx: StepContext): boolean {
+  if (ctx.cycle !== undefined || latest(ctx, "docs") === undefined) return false;
+  const state = docConsent(ctx);
+  return state.changes.length > 0 || state.problem !== undefined;
 }
 
 /** サイクルに属す patch は、永続化するものを handoff.md に残す */
@@ -52,71 +66,100 @@ function handoffWritten(ctx: StepContext): string | undefined {
     : `${PATCH_HANDOFF} がありません（サイクルに属す patch は「永続化すること」を ${PATCH_HANDOFF} に書きます。無ければ skipped で報告してください）`;
 }
 
+const consented = consentProblem("patch");
+
+/** PR の本文の下書きに、合意した挙動ごとの確認の表がそろっているか。満たさないまま出すなら、合意（scope）から取り直す */
+function publishProblem(ctx: StepContext): string | undefined {
+  const problem = consented(ctx) ?? agreementProblem(ctx.config.repoRoot, ctx.unit);
+  if (problem !== undefined) return problem;
+  const draft = readDraft(ctx.config.repoRoot, ctx.unit) ?? "";
+  return draftTableProblem(draft, agreedItems(draft), undefined);
+}
+
+const MANUAL = { agree: "patch/references/agree.md", build: "planner/references/through/build.md", close: "patch/references/close.md" };
+const unitOf = (ctx: StepContext): string => `${ctx.unit}${ctx.cycle === undefined ? "" : ` ${ctx.cycle.name}`}`;
+
 export const PATCH_STEPS: SkillSteps = {
   skill: "patch",
+  manual: {
+    scope: MANUAL.agree, P1: MANUAL.agree, pr: MANUAL.agree,
+    build: MANUAL.build,
+    docs: MANUAL.close, P2: MANUAL.close, consent: MANUAL.close, publish: MANUAL.close,
+  },
   unit: (phase) => patchUnitDirectory(phase),
   stop: (ctx) =>
     handedOver(ctx)
       ? "この patch の依頼は、すべて通常のサイクルへ引き継ぎました。このブランチは PR にしません（不要なら削除してください）。"
       : undefined,
   steps: [
-    // ブランチを決めた直後に記録を始める。サイクルに属す patch は、記録のディレクトリがあることで
-    // 再開したときにサイクルを導けるので、最初の調査の前に作っておく
-    { id: "start", kind: "run", title: "記録の開始" },
-    { id: "survey", kind: "run", title: "依頼の整理と現状の確認" },
-    { id: "scope", kind: "run", title: "対応方針の案と予測ピークの見積もり", peak: "required" },
     {
-      id: "fit",
+      id: "scope",
       kind: "run",
-      title: "patch で進めるかの判定（通常のサイクルへの引き継ぎ）",
+      title: "現状の確認と対応方針の案",
+      peak: "required",
       skippable: true,
-      args: (ctx) => {
-        const peak = latestPeak(ctx.events.filter((event) => event.skill === "patch"));
-        const estimateLimit = ctx.config.peakBands.estimateLimit;
-        return {
-          peak: formatK(peak),
-          estimateLimit: formatK(estimateLimit),
-          overEstimate: peak !== undefined && peak > estimateLimit,
-        };
-      },
+      abandons: true,
+      accepts: (ctx) => agreementProblem(ctx.config.repoRoot, ctx.unit),
+      args: (ctx) => ({
+        draft: draftPath(ctx.unit),
+        estimateLimit: formatK(ctx.config.peakBands.estimateLimit),
+        cycle: ctx.cycle?.name ?? "なし",
+        app: ctx.config.app === undefined ? "なし" : { ...ctx.config.app.axes, areas: ctx.config.app.areas },
+        boundaries: ctx.config.boundaries.external.length + ctx.config.boundaries.internal.length === 0 ? "なし" : ctx.config.boundaries,
+      }),
     },
     {
       id: "P1",
       kind: "gate",
       title: "対応方針の合意",
       consent: () => ({ timing: "now", reason: "対応方針の合意（意図を決める判断）" }),
+      accepts: (ctx) => agreementProblem(ctx.config.repoRoot, ctx.unit),
+      records: (ctx) => {
+        const text = agreedText(readDraft(ctx.config.repoRoot, ctx.unit) ?? "");
+        return text === "" ? {} : { agreedText: text };
+      },
       reworks: "scope",
+      args: (ctx) => {
+        const peak = latestPeak(ctx.events.filter((event) => event.skill === "patch"));
+        const estimateLimit = ctx.config.peakBands.estimateLimit;
+        return { peak: formatK(peak), estimateLimit: formatK(estimateLimit), overEstimate: peak !== undefined && peak > estimateLimit };
+      },
     },
     { id: "pr", kind: "run", title: "Draft PR の作成（依頼と合意した挙動を本文に）", recordsPr: true },
-    // builder と同じ retry-policy に従うので、failed --reason に行き詰まりの報告を添える
-    { id: "implement", kind: "run", title: "実装とテスト", escalates: true },
-    { id: "verify", kind: "run", title: "ローカル検証", escalates: true },
     {
-      id: "review",
+      id: "build",
       kind: "run",
-      title: "コードレビュー",
-      args: (ctx) => ({ codeReview: ctx.config.reviews.code, securityReview: ctx.config.reviews.security }),
+      title: "ビルド・レビュー・検証（サブエージェント）",
+      escalates: true,
+      commands: (ctx) => [
+        `手順書の U は ${unitOf(ctx)}`,
+        `HK build input ${unitOf(ctx)} --tests "<全体のテスト>" --rules <constraints など> --places "<scope で調べた、変える場所（ファイル:関数）・倣う先例・直すテスト>"`,
+        'failed の --reason の形: "試したこと: … ⏎ 問題を変える選択肢: ⏎ - A: … 失うもの: … ⏎ - B: … 失うもの: … ⏎ 推奨: …"（⏎ は改行）',
+      ],
     },
     {
-      id: "persist",
+      id: "docs",
       kind: "run",
-      title: "知見と永続ドキュメントの仕分け",
+      title: "知見と永続ドキュメント（無ければ skipped）",
       skippable: true,
       accepts: handoffWritten,
-      args: (ctx) => ({ cycle: ctx.cycle?.name ?? null }),
+      args: (ctx) => ({ cycle: ctx.cycle?.name ?? "なし" }),
     },
     {
       id: "P2",
       kind: "gate",
-      title: "永続ドキュメントの更新の承認",
-      when: writesDocs,
-      // decisions・constraints の変更を含みうるので、G10 と同じく同意の側に倒す
-      consent: () => ({ timing: "now", reason: "永続ドキュメントの更新（decisions・constraints の変更を含みうる）" }),
+      title: "decisions・constraints の変更の同意（P1 で同意を得た文面の外に出たとき）",
+      when: needsDocConsent,
+      consent: () => ({ timing: "now", reason: "decisions・constraints の変更" }),
+      reworks: "docs",
+      args: (ctx) => {
+        const state = docConsent(ctx);
+        return { consentChanges: state.changes.map((change) => `${change.doc}: ${change.text}`), consentProblem: state.problem ?? false };
+      },
     },
-    { id: "write", kind: "run", title: "永続ドキュメントの書き込みと検証", when: writesDocs },
-    // patch は pr を実装の前に作るので、宣言の変更は実装を終えた publish で見る
     // サイクルに属す patch だけに現れる（consentStep の when がサイクルを要する）
     consentStep("patch"),
-    { ...publicationStep("patch", undefined, declarationArgs), accepts: consentProblem("patch") },
+    // patch は pr を実装の前に作るので、宣言の変更は実装を終えた publish で見る
+    { ...publicationStep("patch", undefined, declarationArgs), title: "PR の本文の仕上げと公開", accepts: publishProblem },
   ],
 };

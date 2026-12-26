@@ -1,7 +1,7 @@
 /**
  * directive の組み立て — step next が返す1手を、作業単位の評価から作る（#50）。
  *
- * step の各コマンドのほか、Stop フック（step hook stop）・step where・conductor parse も
+ * step の各コマンドのほか、Stop フック（step hook stop）・step where も
  * 同じ1手を読む。どこから読んでも同じ判定になるよう、組み立てはここに1つだけ置く。
  */
 
@@ -15,13 +15,14 @@ import { cycleTimeline, noticeLines, readLedger, summarize } from "../ledger.mts
 import { deferredConsentNotice } from "../deferred-consent.mts";
 import { pluginRoot } from "../paths.mts";
 import { readProgress, type StepResult } from "../progress.mts";
-import { formatTokens, measureCurrent, type CurrentContext } from "../session.mts";
+import { CURRENT_SESSION_VARIABLE, formatTokens, measureCurrent, type CurrentContext } from "../session.mts";
 import { requirePhase, scopeFor } from "../stack.mts";
 import type { CycleContext } from "../workspace.mts";
 import { CHECKPOINT_LABELS, type CheckpointKey } from "./checkpoints.mts";
 import { forecastFor, overrunsOf, type Forecast } from "../forecast.mts";
 import { ACCEPTANCE_LABELS, acceptedPeakOf, type PeakAcceptance } from "../peak-acceptance.mts";
-import { allowedResults, consentOf, type Evaluation, type SkillSteps, type StepContext } from "./engine.mts";
+import { allowedResults, consentOf, type Evaluation, type SkillSteps, type StepContext, type StepDefinition } from "./engine.mts";
+import { inheritPlanning } from "../through.mts";
 import { instructionPath, ownerOf, SKILL_STEPS, stepsOf } from "./index.mts";
 
 export const CLI = `node "${join(pluginRoot(), "scripts", "hikyaku.mts")}"`;
@@ -70,7 +71,9 @@ export function open(args: ParsedArgs, phaseOperand: string | undefined, cycleOp
       cycle: scope.context,
       unit: phase,
       unitDirectory,
-      events: readProgress(unitDirectory),
+      events: skill.skill === "planner" && scope.context !== undefined
+        ? inheritPlanning(scope.context.directory, readProgress(unitDirectory))
+        : readProgress(unitDirectory),
     },
   };
 }
@@ -140,7 +143,11 @@ export interface Directive {
   title?: string;
   /** 読む指示ファイル */
   read?: string;
+  /** 指示ファイルのうち、このステップの節（段階ごとに手順書をまとめたスキル） */
+  section?: string;
   args?: Record<string, unknown>;
+  /** このステップで使うコマンドの形（通し実行） */
+  commands?: string[];
   /** 結果ごとの報告コマンド */
   report?: Partial<Record<StepResult, string>>;
   note?: string;
@@ -172,6 +179,8 @@ export interface ObjectionGuide {
   pointers: string[];
   /** 異議と決定を記録するコマンド */
   command: string;
+  /** このセッションで一度示したので、テキストでは要点だけを出すか（JSON は常に全文） */
+  shown: boolean;
 }
 
 const OBJECTION_GUIDE = [
@@ -203,10 +212,22 @@ function objectionPointers(opened: Opened, cycle: CycleContext): string[] {
   return pointers;
 }
 
+/**
+ * 通し実行で、異議の案内の全文をこのセッションでもう示したか。最初のゲートを報告していれば示している。
+ * 別のセッションで再開したときと、セッションを確かめられないときは、全文を出す
+ */
+function shownBefore(opened: Opened): boolean {
+  const session = process.env[CURRENT_SESSION_VARIABLE];
+  if (opened.skill.manual === undefined || session === undefined || session === "") return false;
+  const gates = opened.skill.steps.filter((step) => step.kind === "gate").map((step) => step.id);
+  return opened.ctx.events.some((event) => event.skill === opened.skill.skill && event.session === session && gates.includes(event.step));
+}
+
 function objectionGuide(opened: Opened, cycle: CycleContext): ObjectionGuide {
   return {
     guide: OBJECTION_GUIDE,
     pointers: objectionPointers(opened, cycle),
+    shown: shownBefore(opened),
     command:
       `${CLI} ledger object ${opened.phase} ${cycle.name} --summary "<異議>" --basis "<食い違う宣言・記録>" --loses "<失うもの>" ` +
       `--harm 高|中 --decision consented|decided --input "<ユーザーの答え>" [--accepts "<ユーザーが受け入れると書いた言葉>" --premises <前提の参照,...>]` +
@@ -270,16 +291,25 @@ function checkContext(opened: Opened, checkpoint: CheckpointKey, measured: Curre
 export interface BuildOptions {
   /**
    * 区切りでコンテキストを測るか。測るのは step next / report だけで、手順の位置だけを
-   * 読む側（Stop フック・step where・conductor parse）は測らない。測るとホストの記録を
+   * 読む側（Stop フック・step where）は測らない。測るとホストの記録を
    * 読みに行くので遅く、読む側のセッションを測ってしまうため
    */
   measure?: boolean;
   /**
    * 期限が来た・過ぎた未決事項（decisions.jsonl）を notices に載せるか（既定 true）。手順の位置だけを
-   * 読む側（Stop フック・step where・conductor parse）は読まない。壊れた記録でフックが止まらないように
+   * 読む側（Stop フック・step where）は読まない。壊れた記録でフックが止まらないように
    */
   notices?: boolean;
 }
+
+/** ユーザーに尋ねる・示す手（承認のゲートと、問いのステップ） */
+function facesUser(skill: string, definition: StepDefinition): boolean {
+  return definition.kind === "gate" || (skill === "architect" && definition.id === "questions") || (skill === "builder" && definition.id === "plan");
+}
+
+const PLAIN_NOTICE =
+  "ユーザーはエンジニアではないと宣言しています（[user] engineer = false）。画面・業務・お金・手間の言葉で書き、内部の名前は出さない。" +
+  "技術だけの選択（使う人に見える違い・費用・データ・運用の手間が変わらないもの）は尋ねずに推奨で進め、PR の本文に選んだ内容と理由を並べる";
 
 /**
  * 期限が来た・過ぎた未決事項の行。自分の単位の現在のステップは、この評価で上書きする（内部スキルの
@@ -336,6 +366,7 @@ export function buildDirective(opened: Opened, evaluation: Evaluation, options: 
     // planner は G1 で値を提示して合意する場なので出さない（G1 の承認の前は、必ず「記録が無い」で有効でないため）
     const deferred = skill.skill === "planner" ? undefined : deferredConsentNotice(ctx.config, ctx.cycle?.directory);
     if (deferred !== undefined) base.notices.push(deferred);
+    if (!ctx.config.user.engineer && evaluation.current !== undefined && facesUser(skill.skill, evaluation.current.definition)) base.notices.push(PLAIN_NOTICE);
   }
 
   const current = evaluation.current;
@@ -353,11 +384,14 @@ export function buildDirective(opened: Opened, evaluation: Evaluation, options: 
     step: definition.id,
     title: definition.title,
     read: instructionPath(skill.skill, definition.id),
+    ...(skill.manual === undefined ? {} : { section: definition.id }),
     report: Object.fromEntries(allowedResults(definition).map((result) => [result, reportCommand(opened, definition.id, result)])),
   };
   // 手順の位置だけを読む側は、args と承認の種類を同じ positionOnly の ctx で評価する（directiveOf の評価とそろえる）
   const viewCtx = options.notices === false ? { ...ctx, positionOnly: true } : ctx;
   if (definition.args !== undefined) directive.args = definition.args(viewCtx);
+  const commands = options.notices === false ? [] : (definition.commands?.(ctx) ?? []);
+  if (commands.length > 0) directive.commands = commands;
   if (definition.notices !== undefined && options.notices !== false) directive.notices.push(...definition.notices(ctx));
   if (current.note !== undefined) directive.note = current.note;
   if (current.revise !== undefined) directive.revise = current.revise;
@@ -367,7 +401,7 @@ export function buildDirective(opened: Opened, evaluation: Evaluation, options: 
     const now = consent !== false && consent.timing === "now";
     directive.approval = now ? "consent" : "confirm";
     directive.approvalReason = now ? consent.reason : null;
-    // 手順の位置だけを読む側（Stop フック・step where・conductor parse）には要らないので組み立てない
+    // 手順の位置だけを読む側（Stop フック・step where）には要らないので組み立てない
     if (ctx.cycle !== undefined && options.notices !== false) directive.objection = objectionGuide(opened, ctx.cycle);
   }
   if (definition.kind === "call") {
@@ -385,7 +419,7 @@ export function buildDirective(opened: Opened, evaluation: Evaluation, options: 
   return directive;
 }
 
-export function renderDirective(directive: Directive): string {
+export function renderDirective(directive: Directive, options: { full?: boolean } = {}): string {
   const head = `[${directive.progress.complete}/${directive.progress.total}] ${directive.skill} ${directive.unit}`;
   if (directive.kind === "stop") return `${head}\n\nstop: ${directive.message ?? ""}`;
   const lines: string[] = [];
@@ -395,11 +429,13 @@ export function renderDirective(directive: Directive): string {
     return lines.join("\n");
   }
 
-  lines.push(head, "", `${directive.kind}: ${directive.step}（${directive.title}）`, `指示: ${directive.read} を読んで行う`);
+  lines.push(head, "", `${directive.kind}: ${directive.step}（${directive.title}）`, directive.section === undefined ? `指示: ${directive.read} を読んで行う` : `指示: ${directive.read} の「${directive.section}」の節（いまの文脈に残っていれば読み直さない）`);
   if (directive.kind === "gate") {
     lines.push(`問いの ID: ${directive.ask}`);
     lines.push(directive.approval === "consent" ? `承認: 同意（${directive.approvalReason ?? ""}）` : "承認: 確認");
-    if (directive.objection !== undefined) {
+    if (directive.objection?.shown === true && options.full !== true) {
+      lines.push("異議: 選択がユーザー自身の宣言・記録・前提と食い違うときだけ、根拠と失うものを示して唱え、承認の報告の前に ledger object で決定と対で記録する。害が高なら、受け入れの言葉をユーザーが書くまで承認を報告しない（全文: 同じ step next に --full）");
+    } else if (directive.objection !== undefined) {
       lines.push("異議:");
       for (const line of directive.objection.guide) lines.push(`  - ${line}`);
       lines.push("  照合に使える宣言・記録:");
@@ -416,6 +452,7 @@ export function renderDirective(directive: Directive): string {
     const show = (value: unknown): string => (typeof value === "object" && value !== null ? JSON.stringify(value) : String(value));
     lines.push(`値: ${Object.entries(directive.args).map(([key, value]) => `${key}=${show(value)}`).join(" ")}`);
   }
+  if (directive.commands !== undefined) lines.push("使うコマンド:", ...directive.commands.map((command) => `  ${command}`));
   if (directive.note !== undefined) lines.push(`注意: ${directive.note}`);
   if (directive.revise !== undefined) lines.push(`差し戻しの答え: ${directive.revise === "" ? "（記録なし）" : directive.revise}`);
   if (directive.context !== undefined) appendContext(lines, directive.context);
@@ -424,6 +461,13 @@ export function renderDirective(directive: Directive): string {
   lines.push("", "報告:");
   // 結果名とコマンドの間に必ず空白を置く（approved / rejected は8文字あり、固定幅だと連結して読めなくなる）
   const reports = Object.entries(directive.report ?? {});
+  // 通し実行では、結果ごとに同じコマンドを並べず、共通の部分を1回だけ出す
+  const shared = directive.section === undefined ? undefined : /^.* --result /.exec(reports[0]?.[1] ?? "")?.[0];
+  if (shared !== undefined && reports.every(([, command]) => command.startsWith(shared))) {
+    lines[lines.length - 1] = `報告: ${shared}<結果>`;
+    for (const [, command] of reports) lines.push(`  ${command.slice(shared.length)}`);
+    return lines.join("\n");
+  }
   const width = Math.max(8, ...reports.map(([result]) => result.length + 1));
   for (const [result, command] of reports) lines.push(`  ${result.padEnd(width)}${command}`);
   return lines.join("\n");

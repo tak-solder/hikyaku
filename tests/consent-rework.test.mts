@@ -17,7 +17,6 @@ import { cli, snapshot, succeeds, temporaryDirectory, workspace, write } from ".
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const BUILD = `${CYCLE}/build-01`;
-delete process.env["HIKYAKU_CONDUCTOR_CHILD"];
 
 // ---------------------------------------------------------------------------
 // 単体
@@ -27,7 +26,7 @@ function builderContext(t: TestContext, overrides: Partial<StepContext> = {}, es
   const unitDirectory = join(cycleDirectory, "build-01");
   mkdirSync(unitDirectory, { recursive: true });
   const config = {
-    reviews: { plan: true, testSpec: true, retrospective: "auto" },
+    reviews: { plan: true, retrospective: "auto" },
     peakBands: { estimateLimit },
     gates: { plan: false },
   } as unknown as StepContext["config"];
@@ -83,7 +82,7 @@ test("reworkStepOf: 同意ゲートより後ろ（pr）で記録した事項は�
   const ctx = builderContext(t);
   assert.equal(reworkStepOf(BUILDER_STEPS, "pr", ctx), "handoff");
   assert.equal(reworkStepOf(BUILDER_STEPS, "publish", ctx), "handoff");
-  assert.equal(reworkStepOf(PATCH_STEPS, "publish", ctx), "persist", "サイクルに属す patch では write が外れる");
+  assert.equal(reworkStepOf(PATCH_STEPS, "publish", ctx), "docs");
   // 同意ゲートの無いスキルは、PR を作るステップより前の run
   const planner: SkillSteps = {
     skill: "planner",
@@ -133,7 +132,7 @@ test("reworkStepOf: 手順に入っている run・call はそのまま、外れ
   assert.equal(reworkStepOf(BUILDER_STEPS, "retrospective", ctx), "retrospective");
   assert.equal(reworkStepOf(ARCHITECT_STEPS, "build-split", { ...ctx, unit: "architect" }), "build-split");
   const noReview = { ...ctx, config: { ...ctx.config, reviews: { ...ctx.config.reviews, plan: false } } } as StepContext;
-  assert.equal(reworkStepOf(BUILDER_STEPS, "plan-review", noReview), "plan");
+  assert.equal(reworkStepOf(BUILDER_STEPS, "plan-review", noReview), "test-spec");
 });
 
 test("reworkStepOf: 内部スキルのステップは、それを呼ぶ call として扱う", (t) => {
@@ -252,10 +251,9 @@ function report(directory: string, step: string, ...extra: string[]): Directive 
 function upToG8(directory: string): void {
   write(directory, `${BUILD}/plan.md`, "# plan\n");
   report(directory, "plan", "--result", "done", "--peak", "350k");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   write(directory, `${BUILD}/test-spec.md`, "# test-spec\n");
   report(directory, "test-spec", "--result", "done");
-  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
 }
 
 function fromG8ToHandoff(directory: string): Directive {
@@ -297,10 +295,9 @@ test("CLI: 同じ単位の退けは reworkFrom を示し、戻り先を報告し
   assert.match(refused.stderr, /→ plan/);
 
   // 戻り先を報告し直すと、後ろはやり直し。同意ゲートに戻ってくれば承認も pr も通る
-  assert.equal(report(directory, "plan", "--result", "done", "--peak", "350k").step, "plan-review");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  assert.equal(report(directory, "plan", "--result", "done", "--peak", "350k").step, "test-spec");
   report(directory, "test-spec", "--result", "done");
-  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   const again = fromG8ToHandoff(directory);
   assert.equal(again.step, "consent");
   assert.equal(again.args?.["reworkFrom"], undefined, "作り直したので戻り先は示さない");

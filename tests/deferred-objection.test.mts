@@ -14,9 +14,8 @@ import "../scripts/lib/steps/index.mts";
 import { consentDecided, isHighObjection, unacceptedObjections, type DecideRecord, type LedgerItem, type OpenRecord } from "../scripts/lib/ledger.mts";
 import { exceedsCeilingFor, type EffectiveDeclaration } from "../scripts/lib/risk.mts";
 import type { AppDeclaration } from "../scripts/lib/config.mts";
-import { cli, cliWith, repository, succeeds, temporaryDirectory, testEnvironment, write } from "./helpers.mts";
+import { cli, repository, succeeds, temporaryDirectory, testEnvironment, write } from "./helpers.mts";
 
-delete process.env["HIKYAKU_CONDUCTOR_CHILD"];
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const BUILD = `${CYCLE}/build-01`;
@@ -181,10 +180,9 @@ function report(directory: string, step: string, ...extra: string[]): Directive 
 function upToG8(directory: string): void {
   write(directory, `${BUILD}/plan.md`, "# plan\n");
   report(directory, "plan", "--result", "done", "--peak", "350k");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   write(directory, `${BUILD}/test-spec.md`, "# test-spec\n");
   report(directory, "test-spec", "--result", "done");
-  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
 }
 
 /** handoff を done にする手前まで進める */
@@ -415,18 +413,6 @@ test("同意ゲート: ほかの単位の事項だけのときの承認の拒否
   const refused = cli(directory, "step", "report", "build-01", "consent", "001", "--result", "approved", "--input", "OK");
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /skills\/builder\/steps\/consent\.md/);
-});
-
-test("conductor parse 相当: conductor の子では、事後同意を選んだサイクルでも同意ゲートを手順に入れない", (t) => {
-  const directory = workspace(t, { exposure: "public", consent: true });
-  upToHandoff(directory);
-  otherUnitItem(directory);
-  report(directory, "handoff", "--result", "done");
-  const child = cliWith(directory, { HIKYAKU_CONDUCTOR_CHILD: "1" }, "step", "next", "build-01", "001", "--json");
-  assert.equal((JSON.parse(child.stdout) as { directive: Directive }).directive.step, "pr");
-  const whereChild = cliWith(directory, { HIKYAKU_CONDUCTOR_CHILD: "1" }, "step", "where", "001", "--json");
-  const unit = (JSON.parse(whereChild.stdout) as { units: { directive: Directive }[] }).units.find((entry) => entry.directive.skill === "builder");
-  assert.equal(unit?.directive.step, "pr");
 });
 
 test("directive: gate の異議の指示に、上限を超える異議と --defer の扱いが載る", (t) => {

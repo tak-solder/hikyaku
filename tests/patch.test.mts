@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { branchName, parseBranch } from "../scripts/lib/branch.mts";
 import { currentMonth } from "../scripts/lib/patch.mts";
 import { collectPromotions } from "../scripts/lib/promotions.mts";
 import { skipTargetOf } from "../scripts/lib/reviewers.mts";
-import { cli, cliInput, cliWith, recordBuildPr, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
+import { cli, cliInput, cliWith, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 
 const MONTH = currentMonth();
 const PHASE = `patch-${MONTH}-list-sort`;
@@ -92,61 +92,9 @@ test("CLI: patch resolve は同じ月の同じ slug の記録があれば confli
   assert.equal(resumed["conflict"], null);
 });
 
-/** conductor ブランチで build-01 を完了させる（完了の記録を書いてコミットする） */
-function conductorWithBuild(directory: string): void {
-  succeeds(directory, "tasklist", "add", "001", "--title", "export", "--peak", "350k");
-  git(directory, "add", "-A");
-  git(directory, "commit", "-q", "-m", "architect");
-  git(directory, "switch", "-q", "-c", "hikyaku/001-test/conductor");
-  recordBuildPr(directory, 1, "https://github.com/o/r/pull/9");
-  git(directory, "add", "-A");
-  git(directory, "commit", "-q", "-m", "build-01");
-  git(directory, "switch", "-q", "main");
-}
-
-test("CLI: 統合ブランチ（未マージの conductor ブランチ）から切った patch は、そこへ PR を向ける", (t) => {
+test("CLI: サイクルに属す patch も、サイクルの base_branch から切る", (t) => {
   const directory = committed(t);
-  conductorWithBuild(directory);
-
-  assert.equal(json(directory, "patch", "resolve", "list-sort", "--cycle", "001")["startPoint"], "hikyaku/001-test/conductor");
-
-  git(directory, "switch", "-q", "hikyaku/001-test/conductor");
-  const verify = cli(directory, "branch", "verify", PHASE, "001", "--json");
-  assert.equal(verify.status, 2);
-  assert.equal(JSON.parse(verify.stdout).onBaseBranch, true, "統合ブランチに居るなら、まだ切っていないだけ");
-
-  git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
-  assert.equal(json(directory, "pr", "base", PHASE, "001", "--no-fetch")["base"], "hikyaku/001-test/conductor");
-  // サイクルに属さない patch はデフォルトブランチへ向く
-  assert.equal(json(directory, "pr", "base", PHASE, "--no-fetch")["base"], "main");
-});
-
-test("CLI: squash merge で取り込んだ conductor ブランチは、切る元にしない", (t) => {
-  const directory = committed(t);
-  conductorWithBuild(directory);
-  git(directory, "merge", "-q", "--squash", "hikyaku/001-test/conductor");
-  git(directory, "commit", "-q", "-m", "squash conductor");
-  const resolved = json(directory, "patch", "resolve", "list-sort", "--cycle", "001");
-  assert.equal(resolved["startPoint"], "main", "conductor で完了したビルドがすべて main にあれば取り込み済み");
-});
-
-test("CLI: 追跡参照しか無い conductor ブランチは、切る元の ref を origin/ で返し、作成コマンドもそこから切る", (t) => {
-  const directory = committed(t);
-  conductorWithBuild(directory);
-  const remote = temporaryDirectory(t);
-  git(remote, "init", "-q", "--bare");
-  git(directory, "remote", "add", "origin", remote);
-  git(directory, "push", "-q", "origin", "main", "hikyaku/001-test/conductor");
-  git(directory, "fetch", "-q", "origin");
-  git(directory, "branch", "-q", "-D", "hikyaku/001-test/conductor");
-
-  const resolved = json(directory, "patch", "resolve", "list-sort", "--cycle", "001");
-  assert.equal(resolved["startPoint"], "hikyaku/001-test/conductor");
-  assert.equal(resolved["startPointRef"], "origin/hikyaku/001-test/conductor");
-
-  const verify = cli(directory, "branch", "verify", PHASE, "001");
-  assert.equal(verify.status, 2);
-  assert.match(verify.stdout, new RegExp(`git switch --no-track -c hikyaku/patch/${MONTH}/list-sort origin/hikyaku/001-test/conductor`));
+  assert.equal(json(directory, "patch", "resolve", "list-sort", "--cycle", "001")["startPoint"], "main");
 });
 
 test("CLI: patch resolve は、ローカルにしか無い同名のブランチも重複として返す", (t) => {
@@ -181,7 +129,7 @@ test("CLI: サイクルの [branch] を上書きしていても、再開と Stop
 
   git(directory, "switch", "-q", "-c", created["branch"]);
   const env = { CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: temporaryDirectory(t) };
-  assert.equal(cliWith(directory, env, "step", "report", PHASE, "start", "001", "--result", "done").status, 0);
+  assert.equal(cliWith(directory, env, "step", "report", PHASE, "scope", "001", "--result", "failed", "--reason", "x").status, 0);
   const resumed = json(directory, "patch", "resolve");
   assert.equal(resumed["resume"], true);
   assert.equal(resumed["cycle"], "001-test");
@@ -189,81 +137,146 @@ test("CLI: サイクルの [branch] を上書きしていても、再開と Stop
   const input = JSON.stringify({ hook_event_name: "Stop", cwd: directory, session_id: SESSION, stop_hook_active: false });
   const hooked = cliInput(directory, input, {}, "step", "hook", "stop");
   assert.equal(hooked.status, 0, hooked.stderr);
-  assert.match(hooked.stdout, /survey/);
+  assert.match(hooked.stdout, /scope/);
 });
 
-test("CLI: サイクルに属さない patch の手順は、合意・Draft PR・実装・公開まで進み、永続化が無ければ P2 を出さない", (t) => {
-  const directory = committed(t);
-  git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
+const DRAFT = `.tmp/hikyaku-pr-${PHASE}.md`;
+const AGREED = "## 依頼\n\n> 並び順\n\n## 合意した挙動\n\n### P-1: 並び順\n- 変更後:\n- [ ] P-1.1: 更新日の降順\n- [ ] P-1.2: 空なら案内\n";
+const RUN_LINE = "\nビルドの実行: Workflow（エージェント 3 体）\n";
 
-  assert.equal(json(directory, "step", "next", PHASE)["directive"]["step"], "start");
-  report(t, directory, "start", "--result", "done");
-  assert.ok(existsSync(join(directory, ROOT_UNIT, "progress.jsonl")));
-  report(t, directory, "survey", "--result", "done");
-  const fit = report(t, directory, "scope", "--result", "done", "--peak", "200k");
-  assert.equal(fit.step, "fit");
-  assert.equal(fit.args.overEstimate, false);
-  assert.equal(report(t, directory, "fit", "--result", "done").step, "P1");
-  assert.equal(report(t, directory, "P1", "--result", "approved", "--input", "OK").step, "pr");
+/** 合意から build の完了まで進める */
+function built(t: TestContext, directory: string, draft = AGREED): void {
+  succeeds(directory, "patch", "start", "list-sort");
+  write(directory, DRAFT, draft);
+  report(t, directory, "scope", "--result", "done", "--peak", "200k");
+  report(t, directory, "P1", "--result", "approved", "--input", "1a");
   report(t, directory, "pr", "--result", "done", "--pr", "https://github.com/o/r/pull/1");
-  report(t, directory, "implement", "--result", "done");
-  report(t, directory, "verify", "--result", "done");
-  const persist = report(t, directory, "review", "--result", "done");
-  assert.equal(persist.step, "persist");
-  assert.equal(persist.args.cycle, null);
-  const publish = report(t, directory, "persist", "--result", "skipped", "--reason", "永続化するものなし");
-  assert.equal(publish.step, "publish");
-  assert.equal(publish.args.pr, "https://github.com/o/r/pull/1");
+  report(t, directory, "build", "--result", "done");
+}
+
+test("CLI: patch start は、ブランチと記録を作り、別の作業のブランチでは作らずに尋ねる", (t) => {
+  const directory = committed(t);
+  assert.match(succeeds(directory, "patch", "start", "list-sort", "--dry-run"), /--dry-run のため作っていません/);
+  assert.equal(existsSync(join(directory, ROOT_UNIT)), false);
+  git(directory, "switch", "-q", "-c", "feature/other");
+  const asked = cli(directory, "patch", "start", "list-sort");
+  assert.equal(asked.status, 2);
+  assert.match(asked.stdout, /ユーザーに尋ねて/);
+  git(directory, "switch", "-q", "main");
+  assert.match(succeeds(directory, "patch", "start", "list-sort"), new RegExp(`次: step next ${PHASE}\\nコードは、.*要る行だけを読む`));
+  assert.ok(existsSync(join(directory, ROOT_UNIT, "progress.jsonl")));
+  assert.match(succeeds(directory, "patch", "start"), /再開/);
+  write(directory, DRAFT, AGREED);
+  assert.doesNotMatch(spawnSync("git", ["status", "--porcelain", "-uall"], { cwd: directory, encoding: "utf8" }).stdout, /\.tmp/);
+  git(directory, "switch", "-q", "main");
+  assert.match(cli(directory, "patch", "start", "list-sort").stderr, /別の slug/);
+});
+
+test("CLI: サイクルに属さない patch は、合意 → Draft PR → ビルド → 公開と進み、合意した挙動の確認がそろうまで公開を終えられない", (t) => {
+  const directory = committed(t);
+  succeeds(directory, "patch", "start", "list-sort");
+  const scope = json(directory, "step", "next", PHASE)["directive"];
+  assert.deepEqual([scope["step"], scope["args"]["draft"], scope["args"]["cycle"]], ["scope", DRAFT, "なし"]);
+  assert.match(cli(directory, "step", "report", PHASE, "scope", "--result", "done", "--peak", "200k").stderr, /合意の下書き/);
+  write(directory, DRAFT, "## 依頼\n");
+  assert.match(cli(directory, "step", "report", PHASE, "scope", "--result", "done", "--peak", "200k").stderr, /P-1\.1/);
+  write(directory, DRAFT, AGREED);
+  const p1 = report(t, directory, "scope", "--result", "done", "--peak", "900k");
+  assert.deepEqual([p1.step, p1.approval, p1.args.overEstimate], ["P1", "consent", true], "大きさは止めずに P1 で一緒に尋ねる");
+  assert.equal(report(t, directory, "P1", "--result", "approved", "--input", "1a").step, "pr");
+  const build = report(t, directory, "pr", "--result", "done", "--pr", "https://github.com/o/r/pull/1");
+  assert.equal(build.step, "build");
+  assert.match(build.read, /through\/build\.md$/, "ビルドの手順書は通し実行と同じ");
+  assert.equal(report(t, directory, "build", "--result", "done").step, "docs");
+  const publish = report(t, directory, "docs", "--result", "skipped", "--reason", "なし");
+  assert.deepEqual([publish.step, publish.args.pr], ["publish", "https://github.com/o/r/pull/1"]);
+
+  const refused = () => cli(directory, "step", "report", PHASE, "publish", "--result", "done").stderr;
+  assert.match(refused(), /ビルドの実行/);
+  write(directory, DRAFT, `${AGREED}${RUN_LINE}`);
+  write(directory, "tests/a.test.ts", "x\n");
+  const record = (text: string) => assert.equal(cliInput(directory, text, {}, "build", "criteria", PHASE, "--build", "B1", "--record").status, 0);
+  record("P-1.1: `tests/a.test.ts` の「降順」");
+  succeeds(directory, "pr", "body", PHASE, "--draft", "--no-fetch");
+  assert.match(refused(), /行の無い基準.*P-1\.2/);
+  record("P-1.2: 未達。出さない");
+  succeeds(directory, "pr", "body", PHASE, "--draft", "--no-fetch");
+  assert.match(refused(), /合意した挙動を満たしていません: P-1\.2.*scope/);
+  record("P-1.2: 手で確かめた");
+  assert.match(succeeds(directory, "pr", "body", PHASE, "--draft", "--no-fetch"), /受け入れ基準ごとの確認、差分の事実/);
   assert.equal(report(t, directory, "publish", "--result", "done").kind, "done");
 });
 
-test("CLI: patch は予測ピークが見積もりの上限を超えると fit で知らせ、すべて引き継いだら止まる", (t) => {
+test("CLI: 合意を尋ねたあとでも、すべて通常のサイクルへ引き継げば止まる。以前の版の fit の記録も読む", (t) => {
   const directory = committed(t);
-  git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
-  report(t, directory, "start", "--result", "done");
-  report(t, directory, "survey", "--result", "done");
-  const fit = report(t, directory, "scope", "--result", "done", "--peak", "900k");
-  assert.equal(fit.args.overEstimate, true);
-  const stopped = report(t, directory, "fit", "--result", "skipped", "--reason", "002-sort へ引き継いだ");
+  succeeds(directory, "patch", "start", "list-sort");
+  write(directory, DRAFT, AGREED);
+  report(t, directory, "scope", "--result", "done", "--peak", "200k");
+  report(t, directory, "P1", "--result", "rejected", "--input", "1c");
+  const stopped = report(t, directory, "scope", "--result", "skipped", "--reason", "002-sort へ引き継いだ");
   assert.equal(stopped.kind, "stop");
   assert.match(stopped.message, /通常のサイクルへ引き継ぎました/);
+  write(directory, `${ROOT_UNIT}/progress.jsonl`, `${JSON.stringify({ at: "2026-01-01T00:00:00.000Z", skill: "patch", step: "fit", result: "skipped", reason: "x" })}\n`);
+  assert.equal(json(directory, "step", "next", PHASE)["directive"]["kind"], "stop");
 });
 
-test("CLI: サイクルに属さない patch で永続化するものがあれば、P2 の承認のあとに書き込む", (t) => {
+test("CLI: decisions・constraints の差分は、P1 で示した文面なら尋ね直さず、その外に出たときだけ P2 で同意を取る", (t) => {
   const directory = committed(t);
-  git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
-  for (const [step, ...extra] of [
-    ["start"], ["survey"], ["scope", "--peak", "200k"], ["fit"],
-  ]) report(t, directory, step as string, "--result", "done", ...extra);
-  report(t, directory, "P1", "--result", "approved", "--input", "OK");
-  report(t, directory, "pr", "--result", "done", "--pr", "1");
-  for (const step of ["implement", "verify", "review"]) report(t, directory, step, "--result", "done");
-  assert.equal(report(t, directory, "persist", "--result", "done").step, "P2");
-  assert.equal(report(t, directory, "P2", "--result", "approved", "--input", "overview の置き換え").step, "write");
-  assert.equal(report(t, directory, "write", "--result", "done").step, "publish");
+  write(directory, "docs/hikyaku/document-guide.md", "# Document Guide\n\n| 論理名 | 管理 | パス | 概要 |\n|---|---|---|---|\n| overview | hikyaku | docs/overview.md | 構造 |\n| constraints | hikyaku | docs/constraints.md | 制約 |\n");
+  write(directory, "docs/constraints.md", "# 制約\n\n## 件数\n\n- **制約**: 100 件まで\n");
+  git(directory, "add", "-A");
+  // 始める前の状態は、記録の1秒前までのコミットで区切られるので、日時を過去にする
+  const dated = spawnSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--amend", "-m", "guide"], {
+    cwd: directory, encoding: "utf8", env: { ...testEnvironment(), GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z" },
+  });
+  assert.equal(dated.status, 0, dated.stderr);
+  built(t, directory, `${AGREED}\n## 同意する文面\n\n\`\`\`diff\n-- **制約**: 100 件まで\n+- **制約**: 50 件まで\n\`\`\`\n`);
+  write(directory, "docs/overview.md", "# overview\n\n直した\n");
+  write(directory, "docs/constraints.md", "# 制約\n\n## 件数\n\n- **制約**: 50 件まで\n");
+  assert.equal(report(t, directory, "docs", "--result", "done").step, "publish", "P1 で同意を得た文面と、overview の修正では尋ねない");
+
+  // 承認のあとに下書きを書き換えても、同意の範囲は広がらない
+  write(directory, DRAFT, readFileSync(join(directory, DRAFT), "utf8").replace("+- **制約**: 50 件まで", "+- **制約**: 50 件まで\n+- **受け入れたこと**: 消せない"));
+  write(directory, "docs/constraints.md", "# 制約\n\n## 件数\n\n- **制約**: 50 件まで\n- **受け入れたこと**: 消せない\n");
+  const gate = report(t, directory, "docs", "--result", "done");
+  assert.equal(gate.step, "P2");
+  assert.deepEqual(gate.args.consentChanges, ["constraints: docs/constraints.md（変更）"]);
+  assert.equal(report(t, directory, "P2", "--result", "approved", "--input", "よい").step, "publish");
+  write(directory, "docs/constraints.md", "# 制約\n");
+  assert.equal(report(t, directory, "docs", "--result", "done").step, "P2", "同意に無い行を消したときも尋ねる");
 });
 
-test("CLI: サイクルに属す patch は handoff.md を書かないと persist を終えられず、close-cycle の候補に入る", (t) => {
+test("CLI: patch の build input と diff facts は、合意を基準にし、セキュリティ専任が要るかを差分と境界から判定する", (t) => {
   const directory = committed(t);
-  git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
-  const env = { CLAUDE_CODE_SESSION_ID: SESSION, CLAUDE_CONFIG_DIR: temporaryDirectory(t) };
-  const step = (name: string, ...extra: string[]) => cliWith(directory, env, "step", "report", PHASE, name, "001", ...extra);
-  for (const [name, ...extra] of [["start"], ["survey"], ["scope", "--peak", "200k"], ["fit"]]) {
-    assert.equal(step(name as string, "--result", "done", ...extra).status, 0);
-  }
-  assert.ok(existsSync(join(directory, CYCLE_UNIT, "progress.jsonl")));
+  writeFileSync(join(directory, ".hikyaku.config"), `${readFileSync(join(directory, ".hikyaku.config"), "utf8")}\n[boundaries]\nexternal = ["src/api/**"]\n`);
+  write(directory, "src/api/list.ts", "export const a = 1;\n");
+  git(directory, "add", "-A");
+  git(directory, "commit", "-q", "-m", "boundaries");
+  built(t, directory);
+  const input = json(directory, "build", "input", PHASE, "--tests", "npm test")["args"];
+  assert.deepEqual([input["docs"]["stories"], input["builds"][0]["criteria"], input["waves"]], [DRAFT, ["P-1.1", "P-1.2"], [["B1"]]]);
+  assert.equal("places" in input, false);
+  assert.equal(json(directory, "build", "input", PHASE, "--tests", "npm test", "--places", "src/api/list.ts:sort")["args"]["places"], "src/api/list.ts:sort");
+  assert.match(input["commands"]["facts"], new RegExp(`diff facts ${PHASE}$`));
+  const judge = () => json(directory, "diff", "facts", PHASE, "--no-fetch", "--format", "security") as unknown as { required: boolean; signals: { title: string }[] };
+  assert.equal(judge().required, false, "記録と下書きだけでは当たらない");
+  write(directory, "src/api/list.ts", "export const a = 2;\n");
+  assert.deepEqual([judge().required, judge().signals.map((signal) => signal.title)], [true, ["外との境界に触れる"]]);
+});
+
+test("CLI: サイクルに属す patch は handoff.md を書かないと docs を終えられず、close-cycle の候補に入る", (t) => {
+  const directory = committed(t);
+  succeeds(directory, "patch", "start", "list-sort", "--cycle", "001");
   // 記録ができたあとは、サイクルを渡さなくても属すサイクルを導く
   assert.equal(json(directory, "step", "next", PHASE)["directive"]["cycle"], "001-test");
-
-  assert.equal(step("P1", "--result", "approved", "--input", "OK").status, 0);
-  assert.equal(step("pr", "--result", "done", "--pr", "1").status, 0);
-  for (const name of ["implement", "verify", "review"]) assert.equal(step(name, "--result", "done").status, 0);
-  const refused = step("persist", "--result", "done");
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, /handoff\.md/);
-
+  write(directory, DRAFT, AGREED);
+  const step = (name: string, ...extra: string[]) => cli(directory, "step", "report", PHASE, name, "001", ...extra);
+  for (const [name, ...extra] of [["scope", "done", "--peak", "200k"], ["P1", "approved", "--input", "OK"], ["pr", "done", "--pr", "1"], ["build", "done"]]) {
+    assert.equal(step(name as string, "--result", ...extra).status, 0);
+  }
+  assert.match(step("docs", "--result", "done").stderr, /handoff\.md/);
   write(directory, `${CYCLE_UNIT}/handoff.md`, "# patch\n\n## 永続化すること\n\n- `overview` [中]: 一覧は更新日の降順（patch で変更）\n");
-  const next = JSON.parse(step("persist", "--result", "done", "--json").stdout).directive;
+  const next = JSON.parse(step("docs", "--result", "done", "--json").stdout).directive;
   assert.equal(next.step, "publish", "サイクルに属す patch は P2 を出さない");
 
   const promotions = collectPromotions(join(directory, "docs/hikyaku/cycles/001-test"));
@@ -274,14 +287,14 @@ test("CLI: サイクルに属す patch は handoff.md を書かないと persist
 test("CLI: Stop フックは、現在のブランチの patch の手順が途中なら止め、別のブランチでは patch を見ない", (t) => {
   const directory = committed(t);
   git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
-  report(t, directory, "start", "--result", "done");
+  report(t, directory, "scope", "--result", "failed", "--reason", "x");
   const hook = () => {
     const input = JSON.stringify({ hook_event_name: "Stop", cwd: directory, session_id: SESSION, stop_hook_active: false });
     const result = cliInput(directory, input, {}, "step", "hook", "stop");
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
-  assert.match(hook(), /survey/);
+  assert.match(hook(), /scope/);
   git(directory, "add", "-A");
   git(directory, "commit", "-q", "-m", "start");
   git(directory, "switch", "-q", "main");
@@ -328,12 +341,11 @@ test("CLI: patch の context は永続ドキュメントを返し、サイクル
   assert.ok(related["suggestions"].some((s: { ref: string }) => s.ref === "planning/user-stories.md"));
 });
 
-test("CLI: review resolve code は patch でも差分の基準を返し、config --no-cycle はサイクルを選ばない", (t) => {
+test("CLI: patch のレビューは review を使わず、config --no-cycle はサイクルを選ばない", (t) => {
   const directory = committed(t);
   succeeds(directory, "cycle", "use", "001");
   git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
-  const resolved = json(directory, "review", "resolve", "code", PHASE, "--no-fetch");
-  assert.equal(resolved["base"]["name"], "main");
+  assert.match(cli(directory, "review", "resolve", "code", PHASE, "--no-fetch").stderr, /ビルド（build-NN）でだけ/);
   assert.equal(json(directory, "config", "--no-cycle")["cycle"], undefined);
   assert.equal(json(directory, "config")["cycle"], "001-test");
   assert.equal(cli(directory, "config", "--require-cycle", "--no-cycle").status, 1);

@@ -1,5 +1,6 @@
 /** tasklist read / add / update / done — ビルド一覧の操作 */
 
+import { readFileSync } from "node:fs";
 import { flagBoolean, flagList, flagString } from "../lib/args.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit, table } from "../lib/output.mts";
@@ -7,10 +8,12 @@ import { register } from "../lib/registry.mts";
 import {
   buildDirName,
   isComplete,
+  nextBuildId,
   normalizeBuildId,
   readyBuilds,
   RECORDED_WITHOUT_PR,
   renderGraph,
+  serialChains,
   validateGraph,
   type BuildRecord,
 } from "../lib/tasklist.mts";
@@ -25,8 +28,12 @@ function readPeak(args: Parameters<typeof flagString>[0]): number | undefined {
   }
   const raw = flagString(args, "peak");
   if (raw === undefined) return undefined;
+  return toPeak(raw, "--peak");
+}
+
+function toPeak(raw: string, where: string): number {
   const peak = parseTokenAmount(raw);
-  if (peak === undefined || peak === 0) throw new HikyakuError(`--peak はトークン数で指定してください（現在: ${raw}）`, "例: --peak 380k");
+  if (peak === undefined || peak === 0) throw new HikyakuError(`${where} はトークン数で指定してください（現在: ${raw}）`, "例: 380k");
   return peak;
 }
 
@@ -98,12 +105,18 @@ register({
   name: "tasklist add",
   summary: "ビルドを追加し、依存グラフを再生成する",
   usage:
-    "hikyaku tasklist add [<cycle>] --title <text> [--peak <トークン数>] [--deps 1,2] [--dry-run]",
+    "hikyaku tasklist add [<cycle>] --title <text> [--peak <トークン数>] [--deps 1,2] [--dry-run]\n  hikyaku tasklist add [<cycle>] --from <builds.json> [--dry-run]",
   writes: true,
-  options: ["title", "peak", "bp", "deps"], // bp は廃止の案内を返すため受け付ける
+  options: ["title", "peak", "bp", "deps", "from"], // bp は廃止の案内を返すため受け付ける
   maxOperands: 1,
   details: [
     "buildID は max(既存) + 1 を自動採番します。既存 ID のリナンバリングは行いません。",
+    "",
+    "--from は、複数のビルドを1回で書き込みます（id を書いた件は既存のビルドの更新で、書いた項目だけを変えます）。新しいビルド同士の依存を含む一覧とグラフを、書き込む前に --dry-run で",
+    "確かめられます。JSON の配列で、deps には既存の buildID か、同じファイルの n 件目を指す new:n を書きます。",
+    '  [{"title":"API","peak":"320k","deps":[]},{"title":"画面","peak":"280k","deps":["new:1"]}]',
+    "",
+    "一覧の後ろに、直列だけの鎖（まとめても並行して進められるビルドが減らないもの）を示します。",
     "",
     "issue.md の本文は LLM が書き、この コマンドは tasklist.md の行だけを更新します。",
     "長い Markdown をスクリプトへ渡す必要をなくすための分担です。",
@@ -119,12 +132,15 @@ register({
   ].join("\n"),
   run: ({ args, operands }) => {
     const ctx = writableContext(args, operands[0]);
+    const from = flagString(args, "from");
+    if (from !== undefined) {
+      addAll(ctx, args, from);
+      return;
+    }
     const title = flagString(args, "title");
     if (title === undefined) throw new HikyakuError("--title を指定してください");
 
-    const id = String(
-      ctx.builds.reduce((acc, build) => Math.max(acc, Number.parseInt(build.id, 10) || 0), 0) + 1,
-    );
+    const id = nextBuildId(ctx.builds);
     const record: BuildRecord = {
       id,
       title,
@@ -161,14 +177,7 @@ register({
     const id = rawId === undefined ? undefined : normalizeBuildId(rawId);
     if (id === undefined) throw new HikyakuError("--id を指定してください");
 
-    const target = ctx.builds.find((build) => build.id === id);
-    if (!target) throw new HikyakuError(`${buildDirName(id)} が見つかりません`);
-    if (isComplete(target)) {
-      throw new HikyakuError(
-        `${buildDirName(id)} は完了済みのため更新できません`,
-        "完了済みビルドのスコープや依存を変えると、依存グラフの整合性が崩れます。",
-      );
-    }
+    const target = updatable(ctx.builds, id);
 
     const deps = flagList(args, "deps");
     const updated: BuildRecord = {
@@ -227,20 +236,124 @@ register({
   },
 });
 
+/** --from の1件。id があれば既存のビルドの更新で、書いた項目だけを変える */
+interface BuildInput {
+  id: string | undefined;
+  title: string | undefined;
+  peak: string | undefined;
+  deps: string[] | undefined;
+}
+
+function readBuildInputs(path: string): BuildInput[] {
+  const hint = '例: [{"title":"API","peak":"320k","deps":[]},{"title":"画面","peak":"280k","deps":["new:1"]}]';
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw new HikyakuError(`--from のファイルを読めません: ${path}（${(error as Error).message}）`, hint);
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) throw new HikyakuError("--from には1件以上の配列を書いてください", hint);
+  return parsed.map((entry: unknown, index) => {
+    const at = `--from の ${index + 1} 件目`;
+    if (typeof entry !== "object" || entry === null) throw new HikyakuError(`${at} がオブジェクトではありません`, hint);
+    const { id, title, peak, deps, ...rest } = entry as Record<string, unknown>;
+    if (id !== undefined && typeof id !== "string" && typeof id !== "number") throw new HikyakuError(`${at} の id は既存の buildID で書いてください`, hint);
+    if (title === undefined && id !== undefined) {
+      // 更新では、書いていない項目は変えない
+    } else if (typeof title !== "string" || title.trim() === "") {
+      throw new HikyakuError(`${at} に title がありません`, hint);
+    }
+    if (peak !== undefined && typeof peak !== "string") throw new HikyakuError(`${at} の peak は "320k" の形で書いてください`, hint);
+    if (deps !== undefined && !Array.isArray(deps)) throw new HikyakuError(`${at} の deps は配列で書いてください`, hint);
+    // 書いたつもりの項目が黙って落ちないように、知らないキーは止める
+    if (Object.keys(rest).length > 0) throw new HikyakuError(`${at} に知らないキーがあります: ${Object.keys(rest).join(", ")}`, hint);
+    return { id: id === undefined ? undefined : normalizeBuildId(String(id)), title: title as string | undefined, peak, deps: deps?.map(String) };
+  });
+}
+
+/** 複数のビルドを1回で追加する */
+function addAll(ctx: CycleContext, args: Parameters<typeof flagString>[0], path: string): void {
+  const single = ["title", "peak", "bp", "deps"].filter((name) => args.flags.has(name));
+  if (single.length > 0) throw new HikyakuError(`--from と ${single.map((name) => `--${name}`).join("・")} は一緒に使えません`);
+  const inputs = readBuildInputs(path);
+  // 新しいビルドの ID は、更新の件を飛ばして、書いた順に振る。new:n の n はファイルの n 件目
+  let nextId = Number.parseInt(nextBuildId(ctx.builds), 10);
+  const ids = inputs.map((input) => input.id ?? String(nextId++));
+  const updating = inputs.flatMap((input) => (input.id === undefined ? [] : [input.id]));
+  if (new Set(updating).size !== updating.length) throw new HikyakuError("--from に同じ id が2回あります");
+  const changed = inputs.map((input, index): BuildRecord => {
+    const at = `--from の ${index + 1} 件目`;
+    const target = input.id === undefined ? undefined : updatable(ctx.builds, input.id);
+    const dependsOn = input.deps?.map((dep) => {
+      const position = /^new:(\d+)$/.exec(dep)?.[1];
+      if (position === undefined) return normalizeBuildId(dep);
+      const id = ids[Number.parseInt(position, 10) - 1];
+      if (id === undefined) throw new HikyakuError(`${at}の依存 ${dep} が範囲の外です`);
+      return id;
+    });
+    return {
+      id: ids[index] as string,
+      title: input.title ?? target?.title ?? "",
+      peak: input.peak === undefined ? target?.peak : toPeak(input.peak, `${at}の peak`),
+      dependsOn: dependsOn ?? target?.dependsOn ?? [],
+      pr: target?.pr ?? "",
+    };
+  });
+  const updated = new Map(changed.filter((build) => updating.includes(build.id)).map((build) => [build.id, build]));
+  const next = [...ctx.builds.map((build) => updated.get(build.id) ?? build), ...changed.filter((build) => !updated.has(build.id))];
+  assertGraphOk(next);
+  finish(
+    ctx,
+    next,
+    args,
+    (written) => [
+      `${changed.length} 件のビルドを${written ? "書き込みました" : "書き込みます"}`,
+      ...changed.map((build) => `  ${buildDirName(build.id)}（${updated.has(build.id) ? "更新・" : ""}${describeInput(build)}）`),
+    ].join("\n"),
+    changed,
+  );
+}
+
+/** 更新してよいビルド。無い・完了済みなら止める */
+function updatable(builds: BuildRecord[], id: string): BuildRecord {
+  const target = builds.find((build) => build.id === id);
+  if (!target) throw new HikyakuError(`${buildDirName(id)} が見つかりません`);
+  if (isComplete(target)) {
+    throw new HikyakuError(
+      `${buildDirName(id)} は完了済みのため更新できません`,
+      "完了済みビルドのスコープや依存を変えると、依存グラフの整合性が崩れます。",
+    );
+  }
+  return target;
+}
+
+/** 直列だけの鎖を示す。まとめられるかは、まとめた形の見積もりで決める */
+function chainLines(chains: string[][]): string[] {
+  if (chains.length === 0) return [];
+  return [
+    "",
+    "直列だけの鎖（分けても並行して進められるビルドは増えません）:",
+    ...chains.map((chain) => `  ${chain.map(buildDirName).join(" → ")}`),
+    "1ビルドにまとめた形で tokens estimate を実行し、判定が「分割を検討」でなければまとめてください。",
+  ];
+}
+
 function finish(
   ctx: CycleContext,
   builds: BuildRecord[],
   args: Parameters<typeof flagBoolean>[0],
   headline: (written: boolean) => string,
-  changed: BuildRecord,
+  changed: BuildRecord | BuildRecord[],
 ): void {
   const dryRun = flagBoolean(args, "dry-run");
-  emit({ cycle: ctx.name, changed, builds, dryRun, graph: renderGraph(builds) }, () => {
+  const chains = serialChains(builds);
+  emit({ cycle: ctx.name, changed, builds, dryRun, serialChains: chains, graph: renderGraph(builds) }, () => {
     const lines = [`${ctx.name}: ${headline(!dryRun)}`, "", summarize(builds), "", "依存グラフ:", renderGraph(builds)];
+    lines.push(...chainLines(chains));
     if (dryRun) {
       lines.push(
         "",
-        "(--dry-run のため書き込んでいません。一覧と依存グラフは、いまの tasklist.md にこの1件だけを反映したものです。",
+        "(--dry-run のため書き込んでいません。一覧と依存グラフは、いまの tasklist.md にこの操作だけを反映したものです。",
         " 同じ回のほかの操作は反映されず、add の ID は書き込む順で決まります)",
       );
     }

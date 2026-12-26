@@ -126,7 +126,7 @@ export const INIT_STEPS: SkillSteps = {
   stop: initialized,
   rounds: [MIGRATE_ROUND],
   steps: [
-    { id: "cleanup", kind: "run", title: "雛形の警告と旧名ファイルの後始末、conductor の準備のコマンド", when: (ctx) => !migrating(ctx), requires: renamedLeft },
+    { id: "cleanup", kind: "run", title: "雛形の警告と旧名ファイルの後始末", when: (ctx) => !migrating(ctx), requires: renamedLeft },
     {
       id: "register",
       kind: "run",

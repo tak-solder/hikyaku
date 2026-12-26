@@ -11,7 +11,7 @@
 
 - ブランチ: 差し戻し元のビルドのブランチ上で作業する。 architect 用のブランチは切らない。
   `start architect` は使わない。ブランチ確認は `branch verify build-{NN} {cycle}` で行い、
-  `ok: true` でなければブランチを作らずにユーザーに尋ねる（ask: branch）（差し戻し元のブランチに切り替えてもらう）。
+  `ok: true` でなければブランチを作らずにユーザーに尋ねる（差し戻し元のブランチに切り替えてもらう）。
   セッション名は `session title architect {cycle}` で作る。
   設計の変更はそのビルドの PR に入るので、積んでいる場合も連鎖が一直線のまま保てる。
   コミット前のブランチ確認も `branch verify build-{NN} {cycle}` で行う

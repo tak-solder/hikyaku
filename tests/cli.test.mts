@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pluginVersion } from "../scripts/lib/paths.mts";
-import { cli, repository, returnRecord, snapshot, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
+import { addTables, cli, repository, returnRecord, snapshot, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
 import { githubRepositoryOf } from "../scripts/lib/github.mts";
 
 const tasklist = "docs/hikyaku/cycles/001-test/tasklist.md";
@@ -131,7 +131,7 @@ test("CLI: tasklist は不明なオプションと余分な引数を拒否し、
   assert.match(succeeds(directory, "tasklist", "update", "001", "--id", "1", "--peak", "375k", "--dry-run"), /予測ピーク: 375k/);
   const dryRun = succeeds(directory, "tasklist", "add", "001", "--title", "API", "--deps=1", "--dry-run");
   assert.match(dryRun, /build-02 を追加します（予測ピーク: なし \/ 依存: build-01）/);
-  assert.match(dryRun, /この1件だけを反映/);
+  assert.match(dryRun, /この操作だけを反映/);
   assert.deepEqual(snapshot(directory), before);
   assert.match(succeeds(directory, "tasklist", "add", "001", "--title", "API", "--deps=1"), /build-02 を追加しました/);
 });
@@ -252,7 +252,7 @@ test("CLI: tokens estimate は5成分を必須にして合計し、帯で判定�
   const invalid = cli(directory, "tokens", "estimate", "001", ...all.slice(0, -1), "many");
   assert.equal(invalid.status, 1);
 
-  write(directory, ".hikyaku.config", `${readFileSync(join(directory, ".hikyaku.config"), "utf8")}\n[context]\nlimit = "350k"\n`);
+  addTables(directory, '[context]\nlimit = "350k"\n');
   assert.equal(JSON.parse(succeeds(directory, "tokens", "estimate", "001", ...all, "--json")).verdict, "split", "帯は設定に従う");
 });
 
@@ -400,7 +400,7 @@ test("CLI: return.md があれば cycle status・next・cycle list が差し戻�
 
 test("CLI: external はサイクルの issue だけを扱い、close だけが閉じる", (t) => {
   const directory = workspace(t, true);
-  write(directory, ".hikyaku.config", `${readFileSync(join(directory, ".hikyaku.config"), "utf8")}\n[external]\ntarget = "github"\ngithub_repo = "o/r"\n`);
+  addTables(directory, '[external]\ntarget = "github"\ngithub_repo = "o/r"\n');
   // 参照が記録されていなければ空を返す
   assert.equal(JSON.parse(succeeds(directory, "external", "ref", "build-01", "001", "--json")).line, "");
 
@@ -408,7 +408,7 @@ test("CLI: external はサイクルの issue だけを扱い、close だけが�
   const ref = (phase: string): string => JSON.parse(succeeds(directory, "external", "ref", phase, "001", "--json")).line;
   assert.equal(ref("plan"), "Refs #12");
   assert.equal(ref("build-01"), "Refs #12", "ビルドの PR はサイクルの issue を閉じない");
-  assert.equal(ref("conductor"), "Refs #12");
+  assert.equal(ref("through"), "Closes #12");
   assert.equal(ref("close"), "Closes #12");
 
   // origin が GitHub でなければ、サイクルの在り処はリポジトリ相対パスにする（github_repo からは作らない）
@@ -432,7 +432,7 @@ test("CLI: external はサイクルの issue だけを扱い、close だけが�
 test("CLI: Asana の設定は移行先を示して止まる", (t) => {
   const directory = workspace(t, true);
   const root = readFileSync(join(directory, ".hikyaku.config"), "utf8");
-  write(directory, ".hikyaku.config", `${root}\n[external]\ntarget = "asana"\n`);
+  addTables(directory, '[external]\ntarget = "asana"\n');
   const result = cli(directory, "config", "001");
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Asana への投影は v3 で廃止/);
@@ -455,7 +455,7 @@ test("github: リモートの URL から owner/repo を取り出し、GitHub 以
 
 test("CLI: 進行中のサイクルの設定に残った廃止キーは、review と external でも止まる", (t) => {
   const directory = workspace(t, true);
-  write(directory, ".hikyaku.config", `${readFileSync(join(directory, ".hikyaku.config"), "utf8")}\n[external]\ntarget = "github"\n`);
+  addTables(directory, '[external]\ntarget = "github"\n');
   const cycleConfig = "docs/hikyaku/cycles/001-test/.hikyaku.config";
 
   // ルートの github に戻って起票しない

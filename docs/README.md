@@ -12,14 +12,15 @@ Hikyaku がなぜこの形をしているのか（永続ドキュメントとサ
 
 ## 使う
 
-4つのフェーズは別々のセッションが担当します。それぞれで何が起き、どこで承認を求められるかは各ページにあります。
+1つのセッションが企画から PR まで通しで進めるのが基本で、収まらないサイクルでは4つのフェーズを別々のセッションが担当します。それぞれで何が起き、どこで承認を求められるかは各ページにあります。
 
-- [ワークフロー全体](workflow/README.md) — 4フェーズの流れ、どこから始められるか
-- [PLAN — 企画](workflow/plan.md)
-- [ARCHITECT — 設計](workflow/architect.md)
-- [BUILD — 実装](workflow/build.md)
-- [CLOSE — サイクル終了](workflow/close.md)
-- [conductor — ARCHITECT 以降を任せる](workflow/conductor.md)
+- [ワークフロー全体](workflow/README.md) — 2つの進め方と、どちらになるか
+- [通し実行 — 1つのセッションで PLAN から CLOSE まで](workflow/through.md)
+- フェーズごとに進めるとき
+  - [PLAN — 企画](workflow/plan.md)
+  - [ARCHITECT — 設計](workflow/architect.md)
+  - [BUILD — 実装](workflow/build.md)
+  - [CLOSE — サイクル終了](workflow/close.md)
 - [patch — サイクルを作らない小さな変更](workflow/patch.md)
 
 ## 設定する
@@ -45,4 +46,8 @@ Hikyaku がなぜこの形をしているのか（永続ドキュメントとサ
 
 ## 以前の版から移行する
 
-[v2 → v3 移行ガイド](migration/v2-to-v3.md) と [v1 → v2 移行ガイド](migration/v1-to-v2.md)。進行中のサイクルがある場合は、プラグインのバージョンを固定して完走してから移行してください。
+- [v3 → v4 移行ガイド](migration/v3-to-v4.md)
+- [v2 → v3 移行ガイド](migration/v2-to-v3.md)
+- [v1 → v2 移行ガイド](migration/v1-to-v2.md)
+
+進行中のサイクルを更新の前に終えておくべきかは版によって違うので、各ガイドの冒頭を先に確かめてください。

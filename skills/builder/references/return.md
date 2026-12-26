@@ -9,11 +9,10 @@
   委任を続けるかの確認（gate `delegation`）を返す。それに従ってから次へ進む
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" ledger open build-{NN} {cycle} --type question --ask design-conflict --when now --who <user|supervisor> --summary "<何と何が矛盾しているか>"
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" ledger open build-{NN} {cycle} --type question --ask design-conflict --when now --who user --summary "<何と何が矛盾しているか>"
 ```
 
-  `--who` は、対話のセッションなら `user`、conductor の子（`HIKYAKU_CONDUCTOR_CHILD=1`）なら `supervisor`
-- [ ] **自分で設計を変えずに、ユーザーに提示して方針を確認する（ask: design-conflict）。** 次の選択肢を、何と何が
+- [ ] **自分で設計を変えずに、ユーザーに提示して方針を確認する。** 次の選択肢を、何と何が
   矛盾しているかの説明とともに示す。答えは記録した事項に `ledger decide` で残す
   1. 設計に合わせる（要件のほうを改める）
   2. 要件に合わせて、このビルドの中で設計を改める

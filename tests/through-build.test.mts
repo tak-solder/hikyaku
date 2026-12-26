@@ -1,0 +1,420 @@
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+import { cli, cliInput, cliWith, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
+import { CRITERIA_BEGIN, CRITERIA_END, replaceGenerated } from "../scripts/commands/pr-body.mts";
+import { estimateAgents, parseBuilds, planWaves, type BuildInput } from "../scripts/lib/through-build.mts";
+
+const SOURCE = readFileSync(fileURLToPath(new URL("../workflows/build.js", import.meta.url)), "utf8");
+
+interface Call { prompt: string; label: string; agentType?: string | undefined; effort?: string | undefined; schema: { required: string[] } }
+interface Stop { build: string; answerKey: string | null; reason: string }
+interface Result { started: boolean; finished: boolean; reason?: string; next: string; agents: number; stops: Stop[]; status: Record<string, string>; remarks: string[] }
+type Reply = (call: Call) => unknown;
+
+const work = (extra: object = {}) => ({ files: ["src/a.ts"], decisions: [], unfixed: [], ...extra });
+const passed = (extra: object = {}) => ({ commit: "c1c1c1c", passed: true, failure: "", securityRequired: false, securityEvidence: "[]", ...extra });
+const review = (...severities: string[]) => ({ findings: severities.map((severity) => ({ severity, confidence: "高", where: "src/a.ts:1", what: `指摘${severity}`, evidence: "e", fix: "f", userRisk: false, consent: "" })), unmet: [] });
+const decision = { what: "w", tried: "t", options: "o", recommendation: "r" };
+
+const standard: Reply = (call) => (call.label.startsWith("検証") ? passed() : /レビュー|2回目|セキュリティ/.test(call.label) ? review() : work());
+
+/** Workflow の実行環境を真似る。返り値はスキーマの必須の欄をすべて持つこと（実物は持たない返答を通さない） */
+async function workflow(args: unknown, reply: Reply): Promise<{ result: Result; calls: Call[]; logs: string[] }> {
+  const calls: Call[] = [];
+  const logs: string[] = [];
+  const agent = async (prompt: string, options: Omit<Call, "prompt">) => {
+    const call = { prompt, ...options };
+    calls.push(call);
+    const value = reply(call) as Record<string, unknown> | null;
+    if (value !== null) for (const key of call.schema.required) assert.ok(key in value, `${call.label}: ${key}`);
+    return value;
+  };
+  const parallel = (tasks: (() => Promise<unknown>)[]) => Promise.all(tasks.map((task) => task()));
+  const body = SOURCE.replace("export const meta", "const meta");
+  const start = Object.getPrototypeOf(async () => {}).constructor as new (...names: string[]) => (...values: unknown[]) => Promise<Result>;
+  const result = await new start("agent", "parallel", "phase", "log", "args", body)(agent, parallel, () => {}, (line: string) => logs.push(line), args);
+  return { result, calls, logs };
+}
+
+const build = (id: string, extra: object = {}) => ({ id, goal: `g${id}`, criteria: ["US-1.1"], dependsOn: [], scope: [`src/${id}/**`], ...extra });
+const input = (extra: Partial<BuildInput> = {}): BuildInput => ({
+  unit: "001-test", answersFile: ".tmp/answers.json", commands: { criteria: "HK build criteria through 001-test", facts: "HK diff facts through 001-test" }, base: "c0c0c0c", tests: "npm test", docs: { stories: "s.md", design: ["d.md"], rules: [] }, builds: [build("B1")], waves: [["B1"]], ...extra,
+});
+const labels = (calls: Call[]) => calls.map((call) => call.label);
+
+test("build workflow: 指摘が無ければ 実装 → 検証 → レビュー の3体で終わる", async () => {
+  const { result, calls } = await workflow(input(), standard);
+  assert.deepEqual(labels(calls), ["実装 B1", "検証 B1", "レビュー B1"]);
+  assert.deepEqual([result.finished, result.agents, result.status["B1"]], [true, 3, "終えた"]);
+  assert.deepEqual(calls.map((call) => call.agentType), ["hikyaku:build-worker", "hikyaku:build-checker", "hikyaku:change-reviewer"]);
+  assert.match(calls[1]?.prompt ?? "", /npm test[\s\S]*build criteria through 001-test --build B1 --check[\s\S]*diff facts through 001-test --since c0c0c0c --format security/);
+  assert.match(calls[2]?.prompt ?? "", /git diff -W c0c0c0c[\s\S]*セキュリティ: 含める/);
+});
+
+test("build workflow: 判定が当たれば専任を並行に足し、低も一緒に直させて検証を通し、高が無ければ2回目は行わない", async () => {
+  const { result, calls } = await workflow(input(), (call) =>
+    call.label.startsWith("検証") ? passed({ securityRequired: true }) : call.label.startsWith("レビュー") ? review("中", "低") : standard(call));
+  assert.deepEqual(labels(calls), ["実装 B1", "検証 B1", "レビュー B1", "セキュリティ B1", "直し B1", "検証 B1"]);
+  assert.match(calls[2]?.prompt ?? "", /専任が見る/);
+  assert.match(calls[4]?.prompt ?? "", /F1 .*指摘中[\s\S]*F2 .*指摘低/);
+  assert.match(calls[5]?.prompt ?? "", /npm test[\s\S]*--since c1c1c1c/, "直しの差分も検証を通す");
+  assert.deepEqual(result.remarks, []);
+});
+
+test("build workflow: 高があれば直しの差分だけを2回目に見せ、まだ残れば3回目に進まず止まる。答えで終える", async () => {
+  const reply: Reply = (call) => (/^(レビュー|2回目)/.test(call.label) ? review("高") : standard(call));
+  const first = await workflow(input(), reply);
+  assert.deepEqual(labels(first.calls), ["実装 B1", "検証 B1", "レビュー B1", "直し B1", "検証 B1", "2回目 B1"]);
+  assert.match(first.calls[5]?.prompt ?? "", /git diff -W c1c1c1c -- 'src\/a\.ts'/);
+  assert.equal(first.result.finished, false);
+  assert.equal(first.result.stops[0]?.answerKey, "B1:レビュー");
+
+  const accepted = await workflow({ ...input(), answers: { "B1:レビュー": "accept" } }, reply);
+  assert.equal(accepted.result.finished, true);
+  assert.deepEqual(accepted.calls, first.calls, "再開しても、終わったエージェントの指示は変わらない");
+  const fixed = await workflow({ ...input(), answers: { "B1:レビュー": "fix" } }, reply);
+  assert.deepEqual(labels(fixed.calls).slice(6), ["直し B1", "検証 B1"]);
+  assert.deepEqual(fixed.calls.slice(0, 6), first.calls);
+});
+
+test("build workflow: 実装が判断を求めたら段の終わりで止まり、答えを渡すと続きだけを始める", async () => {
+  const two = input({ builds: [build("B1"), build("B2"), build("B3", { dependsOn: ["B1"] })], waves: [["B1", "B2"], ["B3"]] });
+  const reply: Reply = (call) => (call.label === "実装 B1" ? work({ decisions: [decision] }) : standard(call));
+  const first = await workflow(two, reply);
+  assert.deepEqual(labels(first.calls), ["実装 B1", "実装 B2"], "並行のビルドは終わりまで進め、後の段は始めない");
+  assert.deepEqual(first.result.stops.map((stop) => stop.answerKey), ["B1:実装:1"]);
+  const resumed = await workflow({ ...two, answers: { "B1:実装:1": "fix" } }, reply);
+  assert.deepEqual(resumed.calls.slice(0, 2), first.calls);
+  assert.deepEqual(labels(resumed.calls).slice(2), ["実装の続き B1", "検証 B1, B2", "レビュー B1", "レビュー B2", "実装 B3", "検証 B3", "レビュー B3"]);
+  assert.match(resumed.calls[2]?.prompt ?? "", /\.tmp\/answers\.json の answers の「B1:実装:1」/);
+  assert.match(resumed.calls.at(-2)?.prompt ?? "", /--since c1c1c1c/, "後の段は、前の段のコミットからの差分を見る");
+  assert.equal(resumed.result.finished, true);
+});
+
+test("build workflow: 後の段と並行の担当の基準をレビューに渡し、未達と返っても数えない。前の段の基準は数える", async () => {
+  const staged = input({
+    builds: [build("B1"), build("B2", { criteria: ["US-2.1", "US-1.1"], dependsOn: ["B1"] }), build("B3", { criteria: ["US-3.1"], dependsOn: ["B2"] })],
+    waves: [["B1"], ["B2"], ["B3"]],
+  });
+  const { result, calls, logs } = await workflow(staged, (call) =>
+    call.label === "レビュー B1" ? { findings: [], unmet: ["US-3.1 README に手順が無い"] }
+      : call.label === "レビュー B3" ? { findings: [], unmet: ["US-2.1 壊れた"] } : standard(call));
+  const prompt = (label: string) => calls.find((call) => call.label === label)?.prompt ?? "";
+  assert.match(prompt("レビュー B1"), /担当の外の基準[^\n]*\n- US-2\.1 — 後の段で作る（B2: gB2）\n- US-3\.1 — 後の段で作る/, "自分の担当でもある US-1.1 は外さない");
+  assert.doesNotMatch(prompt("レビュー B3"), /担当の外/);
+  assert.deepEqual(labels(calls).filter((label) => label.startsWith("直し")), ["直し B3"], "後の段の未達では直しも停止もしない");
+  assert.ok(logs.some((line) => /B1 の未達に数えません: US-3\.1/.test(line)));
+  assert.equal(result.finished, true);
+  assert.match(prompt("2回目 B3"), /2回目/);
+});
+
+test("build workflow: 残すと害が残る指摘を直さなかったら、重要度によらず止まる。直したものと、害の残らない指摘では止まらない", async () => {
+  const risky = { findings: [{ ...review("低").findings[0], what: "外から届く", userRisk: true }, review("中").findings[0]], unmet: [] };
+  const reply = (unfixed: string[]): Reply => (call) =>
+    call.label.startsWith("検証") ? passed({ securityRequired: true }) : call.label.startsWith("セキュリティ") ? risky : call.label.startsWith("直し") ? work({ unfixed }) : standard(call);
+  const stopped = await workflow(input(), reply(["F1", "F2"]));
+  assert.match(stopped.calls.find((call) => call.label === "直し B1")?.prompt ?? "", /F1 （残すならユーザーの同意が要る）.*外から届く/);
+  assert.deepEqual([stopped.result.finished, stopped.result.stops.map((stop) => stop.answerKey)], [false, ["B1:直し"]]);
+  assert.match(JSON.stringify(stopped.result.stops), /設計や README の記述は同意ではない.*外から届く/);
+  assert.doesNotMatch(JSON.stringify(stopped.result.stops), /指摘中/);
+  for (const unfixed of [[], ["F2"]]) assert.equal((await workflow(input(), reply(unfixed))).result.finished, true);
+
+  // ユーザーの同意が残る場所を示したときだけ止まらない。設計や README の記述では外れない
+  const cited = async (consent: string) => (await workflow(input(), (call) => (call.label.startsWith("セキュリティ") ? { ...risky, findings: [{ ...risky.findings[0], consent }] } : reply(["F1"])(call)))).result;
+  for (const consent of ["Q6", "合意の下書きの「同意する文面」", "docs/constraints.md の「受け入れたこと」"]) {
+    const result = await cited(consent);
+    assert.equal(result.finished, true, consent);
+    assert.match(result.remarks.join(), /同意済みとして残した危険: .*外から届く.*違えばユーザーに尋ねる/);
+  }
+  for (const consent of ["", "design-delta.md の「残る危険」", "README に注意がある"]) assert.equal((await cited(consent)).finished, false, consent);
+
+  const accepted = await workflow({ ...input(), answers: { "B1:直し": "accept Q8" } }, reply(["F1"]));
+  assert.equal(accepted.result.finished, true);
+  assert.match(accepted.result.remarks.join(), /constraints の「受け入れたこと」に書く/);
+  const fixed = await workflow({ ...input(), answers: { "B1:直し": "fix Q8" } }, reply(["F1"]));
+  assert.deepEqual(fixed.calls.slice(0, stopped.calls.length).map((call) => call.label), labels(stopped.calls));
+  assert.deepEqual(labels(fixed.calls).slice(-2), ["直し B1", "検証 B1"], "答えに沿った直しも検証を通す");
+});
+
+const risk = (extra: object = {}) => ({ ...review("低").findings[0], what: "外から届く", userRisk: true, ...extra });
+const stories = { stories: "c/planning/user-stories.md", design: [], rules: [] };
+
+test("build workflow: 同じ指摘の判断と危険は1回で止まり、危険を残す答えには同意の番号が要る", async () => {
+  const reply: Reply = (call) => (call.label.startsWith("レビュー") ? { findings: [risk()], unmet: [] } : call.label.startsWith("直し") ? work({ unfixed: ["F1"], decisions: [{ ...decision, finding: "F1" }] }) : standard(call));
+  const start = input({ docs: stories });
+  const first = await workflow(start, reply);
+  assert.deepEqual(first.result.stops.map((stop) => stop.answerKey), ["B1:直し"]);
+  assert.match(JSON.stringify(first.result.stops), /直していない危険.*F1（残すならユーザーの同意が要る。上の判断のとおり）/);
+  assert.match(first.result.next, /同じ危険とは.*途中経過・時間・見込みは書かない/);
+
+  const accepted = await workflow({ ...start, answers: { "B1:直し": "accept Q9" } }, reply);
+  assert.equal(accepted.result.finished, true, "2回目の停止は無い");
+  assert.match(accepted.result.remarks.join(), /F1 は、答え B1:直し（Q9）でユーザーが受け入れた/);
+  const unsupported = await workflow({ ...start, answers: { "B1:直し": "accept" } }, reply);
+  assert.match(JSON.stringify(unsupported.result.stops), /B1:直し".*同意の在処（questions\.md の番号）が無い/);
+
+  // 番号の無い「直す」でも、直らなければ残せない。直れば終わる
+  const left = await workflow({ ...start, answers: { "B1:直し": "fix" } }, reply);
+  assert.deepEqual(left.result.stops.map((stop) => stop.answerKey), ["B1:直し:2"]);
+  assert.deepEqual(left.calls.slice(0, first.calls.length), first.calls);
+  let fixes = 0;
+  const cured = await workflow({ ...start, answers: { "B1:直し": "fix" } }, (call) => (call.label.startsWith("直し") && (fixes += 1) > 1 ? work() : reply(call)));
+  assert.equal(cured.result.finished, true);
+});
+
+test("build workflow: 同意済みの危険は、作業役が判断を求めても止まらない。別の判断は止まる", async () => {
+  const reply = (finding: string): Reply => (call) => (call.label.startsWith("レビュー") ? { findings: [risk({ consent: "questions.md の Q9" }), review("低").findings[0]], unmet: [] } : call.label.startsWith("直し") ? work({ decisions: [{ ...decision, finding }] }) : standard(call));
+  const same = await workflow(input({ docs: stories }), reply("F1"));
+  assert.equal(same.result.finished, true);
+  assert.match(same.result.remarks.join(), /同意済みとして残した危険.*Q9/);
+  assert.match(same.calls.find((call) => call.label === "直し B1")?.prompt ?? "", /同意済み: questions\.md の Q9.*判断は求めない/);
+  for (const finding of ["F2", ""]) assert.equal((await workflow(input({ docs: stories }), reply(finding))).result.finished, false);
+});
+
+test("build workflow: 後の段で直る指摘はその段へ回し、そこで直らなければ止まる", async () => {
+  const staged = input({ docs: stories, builds: [build("B1"), build("B2", { dependsOn: ["B1"], criteria: ["US-2.1"] })], waves: [["B1"], ["B2"]] });
+  const reply = (target: string, unfixed: string[]): Reply => (call) =>
+    call.label === "レビュー B1" ? { findings: [risk()], unmet: [] } : call.label === "直し B1" ? work({ unfixed: ["F1"], later: [{ finding: "F1", build: target }] })
+      : call.label === "実装 B2" || call.label === "直し B2" ? work({ unfixed }) : standard(call);
+  const done = await workflow(staged, reply("B2", []));
+  assert.equal(done.result.finished, true);
+  const prompt = (label: string) => done.calls.find((call) => call.label === label)?.prompt ?? "";
+  assert.match(prompt("直し B1"), /後の段: B2 gB2/);
+  assert.match(prompt("実装 B2"), /前の段から回ってきた指摘[\s\S]*F1 .*外から届く/);
+  assert.match(prompt("レビュー B2"), /直ったかも見る[\s\S]*F1 /);
+  assert.deepEqual((await workflow(staged, reply("B2", ["F1"]))).result.stops.map((stop) => stop.answerKey), ["B2:直し"]);
+  assert.deepEqual((await workflow(staged, reply("B9", []))).result.stops.map((stop) => stop.answerKey), ["B1:直し"], "無いビルドには回せない");
+});
+
+test("build workflow: 検証が落ちたら1回直し、まだ落ちれば止まる", async () => {
+  const failing = await workflow(input(), (call) => (call.label.startsWith("検証") ? passed({ passed: false, failure: "x 失敗" }) : standard(call)));
+  assert.deepEqual(labels(failing.calls), ["実装 B1", "検証 B1", "直し B1", "検証 B1"]);
+  assert.equal(failing.result.stops[0]?.answerKey, "B1:検証:1");
+  const answered = await workflow({ ...input(), answers: { "B1:検証:1": "fix" } }, (call) => (call.label.startsWith("検証") ? passed({ passed: false, failure: "x 失敗" }) : standard(call)));
+  assert.deepEqual([labels(answered.calls).slice(4), answered.result.stops[0]?.answerKey], [["直し B1", "検証 B1"], "B1:検証:2"], "答えで直しても、通るまで先へ進めない");
+});
+
+test("build workflow: レビューの指摘の直しで検証が落ちたら、直すか止まるまで終えない", async () => {
+  let fixes = 0;
+  const reply: Reply = (call) => {
+    if (call.label.startsWith("レビュー")) return review("低");
+    if (call.label.startsWith("直し")) { fixes += 1; return work(); }
+    return call.label.startsWith("検証") ? passed({ passed: fixes !== 1, failure: "壊れた", securityRequired: fixes > 0 }) : standard(call);
+  };
+  const { result, calls } = await workflow(input(), reply);
+  assert.deepEqual(labels(calls), ["実装 B1", "検証 B1", "レビュー B1", "直し B1", "検証 B1", "直し B1", "検証 B1"]);
+  assert.equal(result.finished, true);
+  assert.match(result.remarks.join() ?? "", /専任のレビューは見ていない/);
+  const stopped = await workflow(input(), (call) => (call.label.startsWith("検証") && call.prompt.includes("レビューの指摘の直し") ? passed({ passed: false }) : call.label.startsWith("検証") && call.prompt.includes("検証で落ちた") ? passed({ passed: false }) : call.label.startsWith("レビュー") ? review("低") : standard(call)));
+  assert.equal(stopped.result.stops[0]?.answerKey, "B1:直しの検証:1");
+});
+
+test("build workflow: 読むだけのエージェントは1回だけやり直し、build-worker はやり直さずに止まる", async () => {
+  for (const [name, order] of [["検証", ["実装 B1", "検証 B1", "検証 B1:やり直し", "レビュー B1"]], ["レビュー", ["実装 B1", "検証 B1", "レビュー B1", "レビュー B1:やり直し"]]] as const) {
+    const once = await workflow(input(), (call) => (call.label === `${name} B1` ? null : standard(call)));
+    assert.deepEqual(labels(once.calls), order);
+    assert.equal(once.result.finished, true);
+    const retried = once.calls.find((call) => call.label.endsWith("やり直し"));
+    assert.equal(retried?.prompt, once.calls.find((call) => call.label === `${name} B1`)?.prompt);
+    const twice = await workflow(input(), (call) => (call.label.startsWith(name) ? null : standard(call)));
+    assert.deepEqual([twice.result.finished, twice.result.stops[0]?.answerKey, labels(twice.calls).filter((label) => label.startsWith(name)).length], [false, null, 2]);
+    assert.match(twice.result.next, /再開すればやり直される/);
+  }
+  const worker = await workflow(input(), (call) => (call.label.startsWith("実装") ? null : standard(call)));
+  assert.deepEqual([labels(worker.calls), worker.result.finished], [["実装 B1"], false]);
+});
+
+test("build workflow: args が無い・壊れているときは、何も起動せずに理由と next を返す", async () => {
+  const { waves: _, ...withoutWaves } = input();
+  const broken: [unknown, RegExp][] = [
+    [undefined, /args がありません/], ["{", /JSON/], [[], /オブジェクト/], [{}, /unit.*commands.*builds/], [withoutWaves, /waves/],
+    [input({ base: "main; rm -rf x" }), /base/], [input({ waves: [["B9"]] }), /waves/], [input({ builds: [] }), /builds/],
+  ];
+  for (const [args, reason] of broken) {
+    const { result, calls } = await workflow(args, standard);
+    assert.deepEqual([result.started, calls.length], [false, 0]);
+    assert.match(result.reason ?? "", reason);
+    assert.match(result.next, /build input/);
+  }
+  assert.equal((await workflow(JSON.stringify(input()), standard)).result.finished, true, "文字列で渡された JSON は読む");
+});
+
+test("build workflow: 返させた文字列を上限で切り、切ったことを log に出す。読めないコミットは指示に入れない", async () => {
+  const long = "x".repeat(9000);
+  let fixed = false;
+  const { result, calls, logs } = await workflow(input(), (call) => {
+    if (call.label.startsWith("検証")) return passed({ passed: call.label !== "検証 B1" || fixed, failure: `${long}最後`, commit: "$(rm -rf x)" });
+    if (call.label.startsWith("直し")) { fixed = true; return work({ decisions: [{ ...decision, what: long }] }); }
+    return call.label.startsWith("レビュー") ? { findings: [{ ...review("低").findings[0], evidence: long }], unmet: [] } : standard(call);
+  });
+  const fix = calls.find((call) => call.label === "直し B1");
+  assert.ok((fix?.prompt.length ?? 0) < 6000);
+  assert.match(fix?.prompt ?? "", /最後/, "落ちた出力は末尾を残す");
+  assert.ok(JSON.stringify(result).length < 6000);
+  assert.ok(logs.some((line) => /切りました.*9000 字/.test(line)));
+  assert.ok(calls.every((call) => !call.prompt.includes("$(rm")));
+});
+
+test("build workflow: 返り値は、段を重ねても前の実行で返した報告を繰り返さず、通知で切られない大きさに収める", async () => {
+  const staged = input({ builds: [build("B1"), build("B2", { dependsOn: ["B1"] })], waves: [["B1"], ["B2"]] });
+  const many = (severity: string) => ({ findings: Array.from({ length: 20 }, () => ({ ...review(severity).findings[0], what: "あ".repeat(280) })), unmet: [] });
+  const reply: Reply = (call) => {
+    if (call.label.startsWith("レビュー")) return review("高");
+    if (call.label === "2回目 B1") return many("中");
+    return call.label === "実装 B2" ? work({ decisions: [decision] }) : standard(call);
+  };
+  const first = await workflow(staged, reply);
+  assert.equal(first.result.remarks.length, 20, "件数は減らさない");
+  assert.ok(Buffer.byteLength(JSON.stringify(first.result)) < 12_000);
+  assert.ok(first.logs.some((line) => /縮めました/.test(line)));
+  const answers = { "B2:実装:1": "accept Q3" };
+  const second = await workflow({ ...staged, answers }, reply);
+  assert.deepEqual(second.calls.slice(0, first.calls.length), first.calls);
+  assert.deepEqual(second.result.remarks, ["B2 ユーザーが受け入れた: 答え B2:実装:1（Q3）"]);
+  assert.deepEqual(second.result.status, { B1: "終えた", B2: "終えた" });
+});
+
+test("build workflow: 答えを番号で指せば、questions.md の在処を作業役に渡す", async () => {
+  const answered = await workflow({ ...input(), docs: { stories: "c/planning/user-stories.md", design: [], rules: [] }, answers: { "B1:実装:1": "fix Q13" } }, (call) => (call.label === "実装 B1" ? work({ decisions: [decision] }) : standard(call)));
+  assert.match(answered.calls[1]?.prompt ?? "", /「B1:実装:1」（Q の問いと答えは c\/planning\/questions\.md）/);
+});
+
+test("build workflow: next が、答えのキーと再開のしかたを示す", async () => {
+  assert.match((await workflow(input(), standard)).result.next, /確かめる.*全文は読まない/);
+  const stopped = await workflow(input(), (call) => (call.label.startsWith("実装") ? work({ decisions: [decision] }) : standard(call)));
+  assert.match(stopped.result.next, /チケット・questions\.md.*B1:実装:1.*resumeFromRunId/);
+});
+
+test("build workflow: meta は値だけで、使えない API を使わない", () => {
+  assert.doesNotMatch(SOURCE, /Date\.now|Math\.random|new Date\(|import\(|require\(|^import /m);
+  assert.match(SOURCE, /^export const meta = \{/);
+});
+
+test("planWaves: 依存と触るファイルの重なりで段を分ける", () => {
+  const plan = (builds: object[]) => planWaves(builds as Parameters<typeof planWaves>[0], ["src/B1/a.ts", "src/B2/a.ts"]);
+  assert.deepEqual(plan([build("B1"), build("B2"), build("B3", { dependsOn: ["B1"] })]).waves, [["B1", "B2"], ["B3"]]);
+  const shared = plan([build("B1"), build("B2", { scope: ["src/**"] })]);
+  assert.deepEqual(shared.waves, [["B1"], ["B2"]]);
+  assert.match(shared.notices.join(), /B1 と B2/);
+  assert.throws(() => plan([build("B1", { dependsOn: ["B2"] }), build("B2", { dependsOn: ["B1"] })]), /循環/);
+  assert.throws(() => plan([build("B1", { dependsOn: ["B9"] })]), /B9/);
+  assert.deepEqual(estimateAgents([["B1"]], false), { usual: 3, most: 7 });
+});
+
+test("parseBuilds: 決まった形の行を読み、崩れた行はエラーにする", () => {
+  const builds = parseBuilds("## ビルド\n\n- B1: 取り込み（基準: US-1.1, US-1.2 / 依存: なし / 触る: `src/{a,b}/**`, tests/a/**）\n");
+  assert.deepEqual(builds, [{ id: "B1", goal: "取り込み", criteria: ["US-1.1", "US-1.2"], dependsOn: [], scope: ["src/{a,b}/**", "tests/a/**"] }]);
+  assert.throws(() => parseBuilds("## ビルド\n- B1: 取り込み\n"), /読めません/);
+  assert.deepEqual(parseBuilds("## ビルド\n\n1つ\n"), []);
+});
+
+test("build input: 設計から Workflow の入力を作り、割り当ての漏れを拒む", (t) => {
+  const directory = workspace(t, true);
+  const cycle = "docs/hikyaku/cycles/001-test";
+  write(directory, `${cycle}/planning/user-stories.md`, "- [ ] US-1.1: a（出所: チケット）\n- [ ] US-1.2: b（出所: チケット）\n");
+  write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n");
+  for (const args of [["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]]) assert.equal(spawnSync("git", args, { cwd: directory, env: testEnvironment() }).status, 0);
+  const make = () => JSON.parse(succeeds(directory, "build", "input", "through", "001", "--tests", "npm test", "--json")) as { args: BuildInput; confirm: boolean };
+  const one = make();
+  assert.deepEqual(one.args.waves, [["B1"]]);
+  assert.deepEqual(one.args.builds[0]?.criteria, ["US-1.1", "US-1.2"]);
+  assert.match(one.args.base, /^[0-9a-f]{40}$/);
+  assert.equal(one.confirm, false);
+  const config = join(directory, ".hikyaku.config");
+  const original = readFileSync(config, "utf8");
+  writeFileSync(config, `${original}\n[agents]\nbuild_limit = 6\n`);
+  assert.equal(make().confirm, true, "多いほうの見込み（7体）が上限を超えるときだけ尋ねる");
+  assert.match(succeeds(directory, "build", "input", "through", "001", "--tests", "t"), /build_limit（6 体）を超えうる/);
+  writeFileSync(config, `${original}\n[agents]\nbuild_limit = 7\n`);
+  assert.equal(make().confirm, false);
+  writeFileSync(config, original);
+  assert.match(succeeds(directory, "build", "input", "through", "001", "--tests", "t"), /答えを待たない/);
+  assert.match(cli(directory, "build", "input", "through", "001").stderr, /--tests/);
+  write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n\n## ビルド\n\n- B1: a（基準: US-1.1 / 依存: なし / 触る: src/a.ts）\n");
+  assert.match(cli(directory, "build", "input", "through", "001", "--tests", "t").stderr, /割り当てられていない.*US-1\.2/);
+  const security = JSON.parse(succeeds(directory, "diff", "facts", "through", "001", "--since", "HEAD", "--format", "security")) as { required: boolean };
+  assert.equal(security.required, false);
+  assert.ok(join(directory, cycle));
+});
+
+test("build criteria: ビルドごとに記録し、漏れと無いファイルを拒み、pr body --draft が表にする", (t) => {
+  const directory = workspace(t, true);
+  const cycle = "docs/hikyaku/cycles/001-test";
+  write(directory, `${cycle}/planning/user-stories.md`, "- [ ] US-1.1: a（出所: チケット）\n- [ ] US-1.2: b（出所: チケット）\n");
+  write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n\n## ビルド\n\n- B1: a（基準: US-1.1 / 依存: なし / 触る: src/a.ts）\n- B2: b（基準: US-1.2 / 依存: なし / 触る: src/b.ts）\n");
+  write(directory, "tests/a.test.ts", "x\n");
+  const record = (text: string, ...args: string[]) => cliInput(directory, text, {}, "build", "criteria", "through", "001", "--record", ...args);
+  assert.match(record("US-9.9: x", "--build", "B1").stderr, /無い基準/);
+  assert.match(record("よくわからない行", "--build", "B1").stderr, /行を読めません/);
+  assert.match(record("US-1.1: x", "--build", "B9").stderr, /設計に無いビルド/);
+  assert.equal(record("US-1.1: x", "--build", "B1", "--dry-run").status, 0);
+  assert.equal(cli(directory, "build", "criteria", "through", "001", "--build", "B1", "--check").status, 2, "--dry-run は書かない");
+  assert.equal(record("US-1.1: `tests/none.test.ts` の「x」", "--build", "B1").status, 0);
+  assert.match(cli(directory, "build", "criteria", "through", "001", "--build", "B1", "--check").stdout, /ファイルがありません: tests\/none/);
+  assert.equal(record("- US-1.1: `tests/a.test.ts` の「a | b」", "--build", "B1").status, 0);
+  assert.match(cli(directory, "build", "criteria", "through", "001", "--build", "B1", "--check").stdout, /違えた点の報告がありません.*B1/);
+  assert.equal(record("違えた点: 列の順を変えた\n直さなかった指摘: [低] src/a.ts:1 名前 — 範囲の外", "--build", "B1").status, 0);
+  assert.equal(record("違えた点: なし", "--build", "B2").status, 0);
+  assert.equal(cli(directory, "build", "criteria", "through", "001", "--build", "B1", "--check").status, 0);
+  assert.equal(succeeds(directory, "build", "criteria", "through", "001", "--notes").trim(), "- B1 違えた点: 列の順を変えた\n- B1 直さなかった指摘: [低] src/a.ts:1 名前 — 範囲の外");
+  assert.match(cli(directory, "build", "criteria", "through", "001", "--check").stdout, /記録の無い基準があります: US-1\.2/);
+  assert.equal(record("US-1.2: 未確認: 手元に無い", "--build", "B2").status, 0);
+  assert.match(succeeds(directory, "build", "criteria", "through", "001", "--check"), /確かめていない: US-1\.2/);
+  assert.equal(record("US-1.2: 未達。through.1-aaaa: 後でよい").status, 0, "メインの行はビルドの記録より優先する");
+
+  assert.match(cli(directory, "pr", "body", "through", "001", "--draft", "--no-fetch").stderr, /下書き.*がありません/);
+  write(directory, ".tmp/hikyaku-pr-through.md", "## 何が変わるか\n\n人の文\n");
+  const shown = succeeds(directory, "pr", "body", "through", "001", "--draft", "--no-fetch");
+  assert.match(shown, /受け入れ基準ごとの確認[\s\S]*確かめていない基準: US-1\.2/);
+  assert.doesNotMatch(shown, /tests\/a\.test\.ts/, "中身は出さない");
+  const draft = () => readFileSync(join(directory, ".tmp/hikyaku-pr-through.md"), "utf8");
+  const once = draft();
+  assert.match(once, /人の文[\s\S]*\| US-1\.1 \| `tests\/a\.test\.ts` の「a \\\| b」 \|\n\| US-1\.2 \| 未達。through\.1-aaaa/);
+  succeeds(directory, "pr", "body", "through", "001", "--draft", "--no-fetch");
+  assert.equal(draft(), once, "やり直しても増えない");
+  const status = spawnSync("git", ["status", "--porcelain", "-uall"], { cwd: directory, encoding: "utf8", env: testEnvironment() }).stdout;
+  assert.doesNotMatch(status, /\.tmp/, "記録も下書きもコミットの対象にしない");
+});
+
+test("replaceGenerated: 表の記録が無くなっていれば、本文にある表を残す", () => {
+  const current = `文\n\n${CRITERIA_BEGIN}\n表\n${CRITERIA_END}\n\n<!-- hikyaku:facts -->\n古い\n<!-- /hikyaku:facts -->\n`;
+  const facts = "<!-- hikyaku:facts -->\n新しい\n<!-- /hikyaku:facts -->";
+  assert.match(replaceGenerated(current, { body: facts }), /表[\s\S]*新しい/);
+  assert.doesNotMatch(replaceGenerated(current, { body: facts, criteria: `${CRITERIA_BEGIN}\n別\n${CRITERIA_END}` }), /\n表\n|古い/);
+});
+
+test("build input: 文脈が圧縮されても、起動した入力・答え・Run ID を取り戻せる。始めたビルドの入力は作り直させない", (t) => {
+  const directory = workspace(t, true);
+  const cycle = "docs/hikyaku/cycles/001-test";
+  write(directory, `${cycle}/planning/user-stories.md`, "- [ ] US-1.1: a（出所: チケット）\n");
+  write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n");
+  const commit = () => { for (const args of [["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]]) assert.equal(spawnSync("git", args, { cwd: directory, env: testEnvironment() }).status, 0); };
+  commit();
+  const home = temporaryDirectory(t);
+  const env = { CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_SESSION_ID: "s1" };
+  const make = (...args: string[]) => cliWith(directory, env, "build", "input", "through", "001", ...args, "--json");
+  assert.match(make("--resume").stderr, /控えがありません/);
+  const started = JSON.parse(make("--tests", "npm test").stdout) as { args: BuildInput };
+  assert.equal(make("--tests", "npm test").status, 0, "起動する前なら作り直せる");
+  // Claude Code が残す実行の記録（args は文字列のこともある）
+  write(home, "projects/-x/s1/workflows/wf_old-1.json", JSON.stringify({ runId: "wf_old-1", timestamp: "2026-01-01T00:00:00Z", args: { ...started.args, base: "fffffff" } }));
+  write(home, "projects/-x/s1/workflows/wf_run-1.json", JSON.stringify({ runId: "wf_run-1", timestamp: "2026-01-02T00:00:00Z", args: JSON.stringify(started.args) }));
+
+  assert.match(make("--answer", "B1:レビュー").stderr, /答えを読めません/);
+  assert.match(make("--answer", "B1:レビュー=fix:Q13 のとおり直す").stderr, /questions\.md に答えがありません: Q13/);
+  write(directory, `${cycle}/planning/questions.md`, "### Q13: 並び\n**回答**: a\n");
+  const text = cliWith(directory, env, "build", "input", "through", "001", "--answer", "B1:レビュー=fix:Q13 のとおり直す").stdout;
+  assert.match(text, /resumeFromRunId: wf_run-1\nanswers: \{"B1:レビュー":"fix Q13"\}/);
+  assert.doesNotMatch(text, /"waves"/, "起動の入力をもう一度出さない");
+  write(directory, "src/a.ts", "export const a = 1;\n");
+  commit();
+  assert.match(make("--tests", "npm test").stderr, /始めています（wf_run-1）/);
+  const resumed = JSON.parse(make("--resume").stdout) as { resumeFromRunId: string; args: BuildInput & { answers: object } };
+  assert.deepEqual(resumed.args, { ...started.args, answers: { "B1:レビュー": "fix Q13" } }, "コミットが進んでも、起動のときの基準のまま");
+  assert.equal(resumed.resumeFromRunId, "wf_run-1");
+  assert.doesNotMatch(make("--tests", "npm test", "--continuing", "--no-fetch").stderr, /始めています/, "分け方を変えて続きから始める道は残す");
+});

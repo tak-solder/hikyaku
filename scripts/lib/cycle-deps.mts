@@ -5,8 +5,7 @@
  * 「成果が履歴に在るか」を問うので、依存先が closed になるのを待たずに着手できる（マージかスタックで成果が
  * 入れば足りる）。ビルド単位のクロスサイクル依存は扱わない（サイクル単位で全ビルドを待つ）。
  *
- * 断面は2つ。着手判定（next・start・conductor slots）は HEAD、conductor が依存先を取り込めるかの判断は
- * デフォルトブランチ（origin/{base}）。依存先の一覧（cycles.md）と所在は作業ツリーから読む。
+ * 判定（next・start）は HEAD で行う。依存先の一覧（cycles.md）と所在は作業ツリーから読む。
  *
  * 依存先が closed なら、ビルドを見ずに満たしたとする。3.2 までの「依存が満たされた = 依存先が closed」と同じ意味を
  * 保つため（未完了のビルドを残して閉じたサイクルや、ビルドの無いサイクルに依存する既存のサイクルを待たせ続けない）。
@@ -16,7 +15,7 @@
 
 import type { ResolvedConfig } from "./config.mts";
 import { cycleDir, cycleDirName, dependencyTarget, loadCycles, type CycleRecord } from "./cycles.mts";
-import { defaultBranch, readFileAtDefaultBranch, readFileAtRef, type FileAtRef } from "./git.mts";
+import { readFileAtRef, type FileAtRef } from "./git.mts";
 import { repoRelative } from "./paths.mts";
 import { buildDirName, isComplete, tasklistPath } from "./tasklist.mts";
 import { buildsAtRef } from "./views.mts";
@@ -34,25 +33,15 @@ export interface CycleDependencyState {
   reason: string | undefined;
 }
 
-export type DependencySection = "head" | "base";
-
 /** 依存先のサイクルごとの状態（cycles.md の並びではなく、依存列の並び） */
 export async function cycleDependencyStates(
   config: ResolvedConfig,
   record: Pick<CycleRecord, "dependsOn">,
-  section: DependencySection = "head",
 ): Promise<CycleDependencyState[]> {
   if (record.dependsOn.length === 0) return [];
   const records = loadCycles(config.hikyakuRoot);
-  const base = section === "base" ? (config.baseBranch ?? defaultBranch(config.repoRoot)) : undefined;
-  const read = async (relativePath: string): Promise<FileAtRef> => {
-    if (section === "head") return readFileAtRef(config.repoRoot, "HEAD", relativePath);
-    if (base === undefined) {
-      return { state: "unreadable", content: undefined, ref: undefined, sha: undefined, committedAt: undefined, unavailable: "デフォルトブランチを特定できません" };
-    }
-    return readFileAtDefaultBranch(config.repoRoot, base, relativePath);
-  };
-  const where = section === "head" ? "このツリー" : `デフォルトブランチ（${base ?? "不明"}）`;
+  const read = (relativePath: string): Promise<FileAtRef> => readFileAtRef(config.repoRoot, "HEAD", relativePath);
+  const where = "このツリー";
 
   const states: CycleDependencyState[] = [];
   for (const id of record.dependsOn) {
@@ -108,9 +97,8 @@ export async function cycleDependencyStates(
 export async function pendingCycleDependencies(
   config: ResolvedConfig,
   record: Pick<CycleRecord, "dependsOn">,
-  section: DependencySection = "head",
 ): Promise<CycleDependencyState[]> {
-  return (await cycleDependencyStates(config, record, section)).filter((state) => !state.satisfied);
+  return (await cycleDependencyStates(config, record)).filter((state) => !state.satisfied);
 }
 
 /** JSON に載せる形 */

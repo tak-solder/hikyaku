@@ -3,10 +3,9 @@
  * G1 のプロファイル、記録する側の手順。
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { CONSENT_WHEN, DEFAULT_CONDUCTOR, checkConductorAsks, resolveAsk, type AskSettings } from "../scripts/lib/conductor.mts";
 import {
   latestOpenAt,
   readLedger,
@@ -60,8 +59,8 @@ test("unacceptedObjections: 決定の無い高の異議は止め、accepts 付�
 });
 
 test("unacceptedObjections: ユーザー以外の決定では片づかず、最新の決定で判定する", () => {
-  assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { by: "supervisor", accepts: "受け入れる" })]]), "build-02", "G8")), ["a"]);
-  assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { by: "supervisor", decision: "decided" })]]), "build-02", "G8")), ["a"]);
+  assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { by: "ai:build-02", accepts: "受け入れる" })]]), "build-02", "G8")), ["a"]);
+  assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { by: "ai:build-02", decision: "decided" })]]), "build-02", "G8")), ["a"]);
   const later = decide("a", { at: "2026-11-16T02:00:00.000Z" });
   assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { accepts: "受け入れる" }), later]]), "build-02", "G8")), ["a"]);
 });
@@ -143,10 +142,9 @@ function report(directory: string, step: string, ...extra: string[]): Directive 
 function upToG8(directory: string): void {
   write(directory, `${BUILD}/plan.md`, "# plan\n");
   report(directory, "plan", "--result", "done", "--peak", "350k");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   write(directory, `${BUILD}/test-spec.md`, "# test-spec\n");
   report(directory, "test-spec", "--result", "done");
-  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
 }
 
 function jsonl(directory: string, path: string): Record<string, unknown>[] {
@@ -244,10 +242,9 @@ test("step report: decided（解釈）・中・別のステップの異議はゲ
   report(directory, "plan", "--result", "done", "--peak", "350k");
   // plan-review の最中に記録した高の異議は G8 を止めない
   openId(directory, "build-01", "001", "--type", "objection", "--harm", "高", "--when", "now", "--who", "user", "--summary", "別のステップ", "--premises", "app.data");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   write(directory, `${BUILD}/test-spec.md`, "# test-spec\n");
   report(directory, "test-spec", "--result", "done");
-  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   openId(directory, "build-01", "001", "--type", "objection", "--harm", "中", "--when", "now", "--who", "user", "--summary", "中");
   succeeds(directory, ...OBJECT, "--harm", "高", "--decision", "decided", "--input", "改める");
   assert.equal(report(directory, "G8", "--result", "approved", "--input", "OK").step, "implement");
@@ -258,6 +255,8 @@ test("step report: 内部スキルの G6 でも高の異議で拒否し、記録
   write(directory, `${BUILD}/plan.md`, "# plan\n");
   // 見積もり直しで見積もりの上限を超え、build-manager を呼ぶ
   report(directory, "plan", "--result", "done", "--peak", "650k");
+  write(directory, `${BUILD}/test-spec.md`);
+  report(directory, "test-spec", "--result", "done");
   report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   for (const step of ["load", "scope", "estimate", "dry-run", "tasklist-review"]) {
     succeeds(directory, "step", "report", "build-01", step, "001", "--skill", "build-manager", "--result", "done", ...(step === "tasklist-review" ? ["--findings", "0", "--adopted", "0"] : []));
@@ -339,16 +338,13 @@ test("directive: 節を指して登録した constraints は、アンカーを�
 test("directive: サイクルに属さない patch の P1 には異議の指示が載らない（解釈）", (t) => {
   const directory = workspace(t);
   const resolved = JSON.parse(succeeds(directory, "patch", "resolve", "fix-typo", "--json")) as { phase: string; unitDirectory: string };
-  write(directory, join(resolved.unitDirectory, ".keep"), "");
+  write(directory, `.tmp/hikyaku-pr-${resolved.phase}.md`, "- [ ] P-1.1: x\n");
   const step = (id: string, ...extra: string[]) => {
     const result = cli(directory, "step", "report", resolved.phase, id, "--result", "done", ...extra, "--json");
     assert.equal(result.status, 0, result.stderr);
     return (JSON.parse(result.stdout) as { directive: Directive }).directive;
   };
-  step("start");
-  step("survey");
-  step("scope", "--peak", "100k");
-  const p1 = step("fit");
+  const p1 = step("scope", "--peak", "100k");
   assert.equal(p1.step, "P1");
   assert.equal(p1.objection, undefined);
 });
@@ -423,7 +419,7 @@ test("delegation（builder）: decisions.jsonl が壊れていたら止まる（
   assert.match(stopped.message ?? "", /未決事項の記録を読めません/);
 });
 
-test("delegation（builder）: 割り込みの間は報告し直しも拒否し、監督の答えなど同じ ask の question 以外では出ない", (t) => {
+test("delegation（builder）: 割り込みの間は報告し直しも拒否し、暫定の決定など同じ ask の question 以外では出ない", (t) => {
   const directory = built(t);
   write(directory, `${BUILD}/plan.md`, "# plan\n");
   report(directory, "plan", "--result", "done", "--peak", "350k");
@@ -434,8 +430,8 @@ test("delegation（builder）: 割り込みの間は報告し直しも拒否し�
   report(directory, "delegation", "--result", "approved", "--input", "続ける");
   const wait = Date.now() + 5;
   while (Date.now() < wait) { /* 時刻を進める */ }
-  openId(directory, "build-01", "001", "--type", "provisional", "--ask", "design-conflict", "--when", "now", "--who", "supervisor", "--summary", "監督の答え: 差し戻す");
-  assert.equal(next(directory).step, "plan-review");
+  openId(directory, "build-01", "001", "--type", "provisional", "--ask", "design-conflict", "--when", "now", "--who", "ai:build-01", "--summary", "差し戻す");
+  assert.equal(next(directory).step, "test-spec");
 });
 
 test("delegation（builder）: step restart より前の承認も、同じ出来事への答えとして数える", (t) => {
@@ -482,23 +478,10 @@ test("delegation（architect）: 再設計の回の先頭にだけ出て、承�
   assert.equal((JSON.parse(result.stdout) as { directive: Directive }).directive.step, "survey");
 });
 
-test("conductor: delegation はユーザーに固定され、delegate に書けず、CONSENT_WHEN には入らない", () => {
-  const settings: AskSettings = {
-    gates: { codebaseSurvey: false, designChoice: true, architecture: true, plan: false, promotion: true },
-    reviews: { userStories: true, architecture: true, tasklist: true, plan: true, testSpec: true, code: true, security: "recommended", retrospective: "auto", validate: "manual" },
-  };
-  for (const approval of [undefined, "consent" as const]) {
-    const resolved = resolveAsk("delegation", DEFAULT_CONDUCTOR, settings, approval);
-    assert.deepEqual([resolved.category, resolved.handler, resolved.source], ["consent", "user", "fixed"]);
-  }
-  assert.throws(() => checkConductorAsks({ ...DEFAULT_CONDUCTOR, delegate: ["delegation"] }, "[conductor]"), /delegation は指定できません/);
-  assert.equal("delegation" in CONSENT_WHEN, false);
-});
-
 // ---------------------------------------------------------------------------
 // G1・記録する側
 
-test("planner: G1 の args にプロファイルが入る", (t) => {
+test("planner: G1 の args には事後同意の値が入り、プロファイルは入れない（create-cycle で選んでいる）", (t) => {
   const directory = workspace(t, true);
   const step = (id: string) => {
     const counts = id === "review" ? ["--findings", "0", "--adopted", "0"] : [];
@@ -512,7 +495,7 @@ test("planner: G1 の args にプロファイルが入る", (t) => {
   step("user-stories");
   const g1 = step("review");
   assert.equal(g1.step, "G1");
-  assert.equal(g1.args?.["profile"], "standard");
+  assert.deepEqual(g1.args?.["profile"], undefined);
 });
 
 test("記録する側: planner の user-stories と builder の handoff の最中に記録すると、その単位とステップに入る", (t) => {
@@ -543,21 +526,19 @@ test("記録する側: 各スキルの指示ファイルが ledger open（close-
     "skills/build-manager/steps/G6.md",
     "skills/builder/steps/handoff.md",
     "skills/builder/references/return.md",
-    "skills/patch/steps/persist.md",
-    "skills/conductor/references/headless-protocol.md",
+    "skills/patch/references/close.md",
   ]) {
     assert.match(read(path), /ledger open/, path);
   }
   assert.match(read("skills/architect/steps/design-delta.md"), /ledger open architect --type provisional/);
   assert.match(read("skills/close-cycle/steps/collect.md"), /ledger list/);
   assert.match(read("skills/close-cycle/steps/G10.md"), /ledger decide close <ID> \{cycle\}.*--by user/);
-  assert.match(read("skills/planner/steps/G1.md"), /`profile`/);
+  assert.doesNotMatch(read("skills/planner/steps/G1.md"), /`profile`/, "プロファイルは create-cycle で選んでいる");
   assert.match(read("skills/builder/references/templates.md"), /未決事項の ID だけを1件1行で書く/);
   assert.match(read("skills/builder/steps/review.md"), /未決事項として記録する/);
   assert.match(read("skills/builder/steps/pr.md"), /未決事項の ID と要点/);
   // design-conflict を記録してから step next で delegation に従い、そのあと選択肢を示す
   const ret = read("skills/builder/references/return.md");
-  assert.ok(ret.indexOf("--ask design-conflict") < ret.indexOf("（ask: design-conflict）"));
-  for (const skill of ["architect", "builder"]) assert.match(read(`skills/${skill}/steps/delegation.md`), /（ask: delegation）/);
-  assert.equal(existsSync(join(ROOT, "skills/conductor/references/headless-protocol.md")), true);
+  assert.ok(ret.indexOf("--ask design-conflict") < ret.indexOf("ユーザーに提示して方針を確認"));
+  for (const skill of ["architect", "builder"]) assert.match(read(`skills/${skill}/steps/delegation.md`), /委任を/);
 });

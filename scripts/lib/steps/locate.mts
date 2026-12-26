@@ -1,14 +1,13 @@
 /**
  * 作業単位の探索 — progress.jsonl のある作業単位を見つけ、そのフェーズとスキルを逆に引く（#50）。
  *
- * step の各コマンドはフェーズとサイクルを引数で受け取るが、Stop フック・step where・
- * conductor parse は「どの作業単位の手順が途中か」「このセッションはどこを進めていたか」を
+ * step の各コマンドはフェーズとサイクルを引数で受け取るが、Stop フックと step where は「どの作業単位の手順が途中か」「このセッションはどこを進めていたか」を
  * 知りたい側で、フェーズを知らない。記録は作業単位のディレクトリに置かれ、各イベントには
  * 報告したスキルとセッション ID が入っているので、そこから逆に引く。
  *
  * 見る範囲は呼び出し側が決める（Scope）。
  *
- *   explicit  渡したサイクルだけを見る（step where <cycle>・conductor parse）。終えたサイクルも見る。
+ *   explicit  渡したサイクルだけを見る（step where <cycle>）。終えたサイクルも見る。
  *             close-cycle は cycle close で status を closed にしてから pr を行うため。
  *             HIKYAKU_ROOT 直下（init / token-guide）は見ない
  *   all       HIKYAKU_ROOT 直下と、進行中のサイクルのディレクトリとその直下のディレクトリ
@@ -29,6 +28,7 @@ import { FIXED_PHASES, isCyclelessPhase, isPatchPhase, isPhase, type Phase } fro
 import { listPatchUnits, patchPhaseOf } from "../patch.mts";
 import { cycleDir, cycleDirName, type CycleRecord } from "../cycles.mts";
 import { PROGRESS_FILE, readProgress, RESTART, type ProgressEvent } from "../progress.mts";
+import { throughUnpublished } from "../through.mts";
 import { buildDirective, open, type Directive, type Opened } from "./directive.mts";
 import { evaluate, type SkillSteps } from "./engine.mts";
 import { stepsOf } from "./index.mts";
@@ -105,7 +105,8 @@ function progressFiles(hikyakuRoot: string, scope: Scope): ProgressFile[] {
     }
     // 終えたサイクルは、CLOSE の手順（cycle close のあとの pr・followups）が残っているときだけ見る
     const root = read(cycleDir(hikyakuRoot, record), "", record);
-    if (root !== undefined && closeUnfinished(root.events)) files.push(root);
+    // 通し実行は、手順の途中（PR の本文を書く前）でサイクルを閉じる
+    if (root !== undefined && (closeUnfinished(root.events) || throughUnpublished(root.events))) files.push(root);
   }
   return files;
 }

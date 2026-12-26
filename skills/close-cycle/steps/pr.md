@@ -16,7 +16,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr body close {cycle}
 ```
 
   終了コード 2 で止まったら、マージの前にユーザーが同意する項目に決定が足りない。出力の手順で一覧をユーザーに示し、
-  項目ごとの決定を記録してから（ask: deferred-consent）やり直す。conductor の子なら、PR を作らずに blocked でユーザーに上げる。
+  項目ごとの決定を記録してからやり直す
 - [ ] PR の本文の下書きを `.tmp/hikyaku-pr-close.md` に書く（コミットしない。PR を作ったあと `pr create` が消す）
   - 本文には、追加・置き換え・削除を分けて書く。**削除と置き換えは、何を・なぜ消したか（根拠の出どころ）を
     必ず書く**。ユーザーが G10 のあとで削除を確かめ直せる場はこの PR になる

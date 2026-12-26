@@ -52,7 +52,7 @@ export interface StepContext {
   unitDirectory: string;
   events: ProgressEvent[];
   /**
-   * 手順の位置だけを読む経路（Stop フック・step where・conductor parse）。重い args（git を読む宣言の変更など）は
+   * 手順の位置だけを読む経路（Stop フック・step where）。重い args（git を読む宣言の変更など）は
    * これを見て組み立てを省く
    */
   positionOnly?: boolean;
@@ -122,7 +122,12 @@ export interface StepDefinition {
    * gate だけが持てる
    */
   reworks?: string;
-  /** ゲートの問いの ID（conductor の ASKS） */
+  /**
+   * このステップで使うコマンドの形（通し実行）。手順書だけでは値が決まらず、--help や config を引くことになるものに限る
+   * （手順書にあるコマンドを写さない）。HK はスキルが決めた CLI の略記
+   */
+  commands?: (ctx: StepContext) => string[];
+  /** ゲートの問いの ID */
   ask?: string;
   /** call で呼ぶ内部スキル */
   call?: string;
@@ -130,6 +135,10 @@ export interface StepDefinition {
   reason?: (ctx: StepContext) => string;
   /** 理由を添えればスキップできるか。省略を記録に残すため、既定ではできない */
   skippable?: boolean;
+  /** 完了したあとでも skipped を報告し直せるか（patch の scope。合意を尋ねた答えで、通常のサイクルへ引き継ぐと決まる） */
+  abandons?: boolean;
+  /** 承認の記録に、スクリプトが読み取って添える値（gate だけ。LLM の引数では受け取らない） */
+  records?: (ctx: StepContext) => Partial<ProgressEvent>;
   /**
    * 行き詰まりでユーザーに上げるステップ（リトライの上限で止まる implement / verify）。failed の --reason が
    * 行き詰まりの報告の形式（escalation.mts）を満たさなければ受け付けない。gate は持てない
@@ -200,6 +209,13 @@ export interface SkillSteps {
    * スキルごとに意味が違うので、エンジンでは一律に判定しない
    */
   stop?: (ctx: StepContext) => string | undefined;
+  /**
+   * 段階ごとにまとめた手順書（ステップの id → skills/ からのパス）。1つのファイルに、ステップごとの節（`## <id>`）を持つ。
+   * 省略したスキルは skills/<skill>/steps/<id>.md を読む
+   */
+  manual?: Record<string, string>;
+  /** 記録より先に成果物があってもよいか（通し実行から引き継いだ設計の下書きなど）。記録の欠けとして止めない */
+  inherits?: (ctx: StepContext) => boolean;
   /** step restart --round で指定できる回の種類。定義は currentRound で読む */
   rounds?: string[];
   steps: StepDefinition[];
@@ -421,7 +437,7 @@ export function evaluate(skill: SkillSteps, ctx: StepContext): Evaluation {
   // 後ろのステップに成果物があっても、一度でも記録があれば「やり直しで前に戻った」のであって
   // 記録の欠けではない（G4 の差し戻しで questions から報告し直したときなど）
   const recorded = new Set(ctx.events.filter((event) => event.skill === skill.skill).map((event) => event.step));
-  const orphans = steps
+  const orphans = skill.inherits?.(ctx) === true ? [] : steps
     .slice(currentIndex + 1)
     .filter((step) => step.status !== "off" && step.definition.interrupt === undefined && !recorded.has(step.definition.id) && hasAnyArtifact(step.definition, ctx));
 

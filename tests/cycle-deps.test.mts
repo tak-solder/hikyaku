@@ -1,5 +1,5 @@
 /**
- * サイクルをまたぐ依存（#161）— cycle depends の記録と、next・start・conductor slots の待機
+ * サイクルをまたぐ依存（#161）— cycle depends の記録と、next・start の待機
  */
 
 import assert from "node:assert/strict";
@@ -7,7 +7,6 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { planSlots } from "../scripts/lib/parallel.mts";
 import { cli, recordBuildPr, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
 
 const FIRST = "docs/hikyaku/cycles/001-test";
@@ -120,58 +119,6 @@ test("next: 依存先が closed なら、未完了のビルドが残っていて
   const ready = nextJson(directory, "002");
   assert.deepEqual(ready["cycleDependencies"], []);
   assert.deepEqual(ready["available"], ["1"]);
-});
-
-test("planSlots: 依存しているサイクルを待つあいだは、答えを受け取ったビルドも含めて起動しない", () => {
-  const plan = planSlots({
-    maxParallel: 2,
-    ready: ["1", "2"],
-    inFlight: [],
-    unfinished: ["1", "2"],
-    hasRemoteBranch: [],
-    waiting: [],
-    answered: ["2"],
-    returned: undefined,
-    cycleWait: "001-test",
-    deferredConsent: false,
-  });
-  assert.deepEqual(plan.launch, []);
-  assert.deepEqual(plan.held.map((entry) => [entry.id, entry.reason]), [
-    ["2", "依存しているサイクルを待っています（001-test）"],
-    ["1", "依存しているサイクルを待っています（001-test）"],
-  ]);
-});
-
-test("CLI: conductor slots は依存先の成果が conductor ブランチに無ければ起動せず、デフォルトブランチで満たされているかを返す", (t) => {
-  const directory = twoCycles(t);
-  succeeds(directory, "cycle", "depends", "002", "--on", "001");
-  commit(directory, "depends");
-  git(directory, "switch", "-q", "-c", "hikyaku/002-other/conductor");
-  const slots = (): Record<string, any> => JSON.parse(succeeds(directory, "conductor", "slots", "002", "--no-fetch", "--json")) as Record<string, any>;
-
-  const waiting = slots();
-  assert.deepEqual(waiting["launch"], []);
-  assert.match(waiting["held"][0].reason, /依存しているサイクルを待っています（001-test）/);
-  assert.deepEqual(waiting["cycleDependencies"], [
-    { cycle: "001", name: "001-test", reason: "001-test の build-01 の完了の記録がこのツリーにありません", onBase: false },
-  ]);
-  assert.equal(waiting["baseBranch"], "main");
-
-  // 依存先がデフォルトブランチに入った（conductor ブランチにはまだ無い）
-  git(directory, "switch", "-q", "main");
-  recordBuildPr(directory, 1, "https://github.com/o/r/pull/1", FIRST);
-  commit(directory, "001 の build-01 をマージ");
-  git(directory, "switch", "-q", "hikyaku/002-other/conductor");
-  const onBase = slots();
-  assert.deepEqual(onBase["launch"], []);
-  assert.equal(onBase["cycleDependencies"][0].onBase, true);
-  assert.match(succeeds(directory, "conductor", "slots", "002", "--no-fetch"), /デフォルトブランチでは満たされています（取り込めます）/);
-
-  git(directory, "merge", "-q", "--no-ff", "main", "-m", "依存しているサイクルの成果を取り込む");
-  const merged = slots();
-  assert.deepEqual(merged["launch"].map((entry: { id: string }) => entry.id), ["1"]);
-  assert.deepEqual(merged["cycleDependencies"], []);
-  assert.equal(merged["baseBranch"], null);
 });
 
 test("依存列に ID 以外（ディレクトリ名・slug）が手で書かれていても、依存先として読み、cycle depends --remove で外せる", (t) => {

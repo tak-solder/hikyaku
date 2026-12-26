@@ -453,3 +453,4 @@ test("nextAction: 直す前に review action を呼ばせ、最後のラウン�
   assert.doesNotMatch(nextAction({ kind: "code", maxRounds: 1 }, 1) ?? "", /confirm/, "1回だけの設定では confirm は返らない");
   assert.equal(nextAction({ kind: "doc", maxRounds: 1 }, 1), undefined);
 });
+

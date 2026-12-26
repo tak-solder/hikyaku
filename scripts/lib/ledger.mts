@@ -22,7 +22,6 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { isPhase, type Phase } from "./branch.mts";
-import { ANSWER_ENV, needsRiskDeclaration } from "./conductor.mts";
 import { HikyakuError } from "./errors.mts";
 import { appendJsonl, parseJsonl, readJsonl, type JsonlLabels } from "./jsonl.mts";
 import { listPatchUnits, patchPhaseOf, patchUnitDirectory } from "./patch.mts";
@@ -36,7 +35,9 @@ import { buildDirName, normalizeBuildId, type BuildRecord } from "./tasklist.mts
 
 export const LEDGER_FILE = "decisions.jsonl";
 
-export type ItemType = "question" | "provisional" | "objection" | "risk";
+/** consent は、同意のゲートの承認。step report だけが書く（question-answers.mts） */
+export type ItemType = "question" | "provisional" | "objection" | "risk" | "consent";
+/** ledger open で記録できる種類 */
 export const ITEM_TYPES: ItemType[] = ["question", "provisional", "objection", "risk"];
 export type Decision = "decided" | "consented" | "rejected" | "resolved";
 export const DECISIONS: Decision[] = ["decided", "consented", "rejected", "resolved"];
@@ -47,8 +48,11 @@ export const HARMS: Harm[] = ["高", "中"];
  */
 export const OBJECTION_DECISIONS: Decision[] = ["consented", "decided"];
 
-/** 「誰が」: user / ai:<phase> / supervisor */
-export type Who = "user" | `ai:${string}` | "supervisor";
+/** 「誰が」: user / ai:<phase>。4.0.0 より前の記録には supervisor（廃止した監督）もあり、読むだけは読む */
+export type Who = "user" | `ai:${string}`;
+
+/** 廃止した監督。以前の記録の who・by に残る */
+export const SUPERVISOR = "supervisor";
 
 export interface OpenRecord {
   record: "open";
@@ -73,21 +77,20 @@ export interface OpenRecord {
   /** 失うもの（退けた安全側の案の利点） */
   loses?: string;
   harm?: Harm;
-  /** 問いの ID（conductor の ASKS かゲートの ID） */
+  /** 問いの ID（ゲートの ID か OPEN_ASKS） */
   ask?: string;
   /**
-   * step report が自動で書いた事項（G3・G4 の事後同意の risk）。ledger open には欄の指定が無いので、手書きの事項には
+   * step report が自動で書いた事項（G3・G4 の事後同意の risk と、通し実行の同意のゲート）。questions は questions.md の答えから写した事項。ledger open には欄の指定が無いので、手書きの事項には
    * 付かない。G3・G4 を deferred にする条件（steps/architect.mts）は、この値が step-report の事項だけを数える。
-   * supervisor-answer は、事後同意で監督が上限を超える受け入れを答えたとき、子の ledger decide が決定と同時に書いた事項（build-19）
    */
-  source?: "step-report" | "supervisor-answer";
+  source?: "step-report" | "questions";
+  /** questions.md の問いの番号（その答えから写した事項） */
+  question?: string;
   /**
    * 異議の害が上限を超えると ledger object / ledger open が判定した（US-13.3）。害が中でも高と同じに扱い、
    * 受け入れには言葉と前提が要る（isHighObjection）
    */
   exceedsCeiling?: true;
-  /** source が supervisor-answer の事項の、監督の答えを渡した起動の印（同時に書いた決定と同じ値） */
-  token?: string;
   session?: string;
   hikyaku?: string;
 }
@@ -105,24 +108,11 @@ export interface DecideRecord {
   /** ユーザーが受け入れると書いた言葉 */
   accepts?: string;
   reason?: string;
-  /** 答えの出どころ（conductor の子で HIKYAKU_ANSWER_FROM の値） */
-  from?: string;
-  /** 監督の答えの問いの ID（conductor の子で HIKYAKU_ANSWER_ASK の値） */
+  /** 決めた問いの ID。4.0.0 より前の、監督の決定（by が supervisor）にだけある */
   ask?: string;
-  /** 監督の答えの値（HIKYAKU_ANSWER_CHOICE の値） */
-  choice?: string;
-  /** 監督の答えが受け入れるリスクの申告（HIKYAKU_ANSWER_RISK の値。子が省けない） */
-  risk?: RiskDeclaration;
-  /** 監督の答えを渡した起動の印（HIKYAKU_ANSWER_TOKEN。conductor parse --expect-answer が照合する） */
-  token?: string;
-  /** ledger object の決定が閉じる、ユーザーの答えを待っていた事項の ID（conductor の子の --answers） */
-  answers?: string;
   session?: string;
   hikyaku?: string;
 }
-
-/** 監督の答えのリスクの申告。none は --no-risk */
-export type RiskDeclaration = { kind: "none" } | { kind: "declared"; harm: Harm; premises: string[] };
 
 export type LedgerRecord = OpenRecord | DecideRecord;
 
@@ -141,7 +131,7 @@ function isRecord(value: unknown): value is LedgerRecord {
   if (!isString(r["at"]) || !isString(r["id"]) || !isString(r["unit"])) return false;
   if (r["record"] === "open") {
     return (
-      ITEM_TYPES.includes(r["type"] as ItemType) && isString(r["summary"]) && isString(r["when"]) && isString(r["who"]) &&
+      (ITEM_TYPES.includes(r["type"] as ItemType) || r["type"] === "consent") && isString(r["summary"]) && isString(r["when"]) && isString(r["who"]) &&
       (r["premises"] === undefined || (Array.isArray(r["premises"]) && r["premises"].every(isString)))
     );
   }
@@ -156,25 +146,25 @@ function isRecord(value: unknown): value is LedgerRecord {
 
 export function parseWho(raw: string): Who {
   const value = raw.trim();
-  if (value === "user" || value === "supervisor") return value;
+  if (value === "user") return value;
   const phase = value.startsWith("ai:") ? normalizeUnit(value.slice(3)) : undefined;
   if (phase !== undefined) return `ai:${phase}`;
   throw new HikyakuError(
     `「誰が」の値が不正です: ${raw}`,
-    "使用できる値: user | ai:<フェーズ>（ai:architect / ai:build-03 など）| supervisor",
+    "使用できる値: user | ai:<フェーズ>（ai:architect / ai:build-03 など）",
   );
 }
 
 export function whoLabel(who: string): string {
   if (who === "user") return "ユーザー";
-  if (who === "supervisor") return "監督";
+  if (who === SUPERVISOR) return "監督（廃止）";
   if (who.startsWith("ai:")) return `AI（${who.slice(3)}）`;
   return who;
 }
 
 /**
  * 付け替えの禁止。who=user の事項はユーザーだけが決められる。ユーザーはどの事項も決められる
- * （ai・supervisor の事項でも、決める権限をユーザーから取り上げない）。それ以外は who と同じ決め手だけ
+ * （ai の事項でも、決める権限をユーザーから取り上げない）。それ以外は who と同じ決め手だけ
  * （ai:architect の事項を ai:build-05 は決められない）。by=user は答え（input）が必須
  */
 export function assertDecider(item: Pick<OpenRecord, "id" | "who">, by: Who, input: string | undefined): void {
@@ -188,128 +178,14 @@ export function assertDecider(item: Pick<OpenRecord, "id" | "who">, by: Who, inp
     throw new HikyakuError(
       `${item.id} は ${whoLabel(item.who)} が決める事項です。${whoLabel(by)} は決められません`,
       item.who === "user"
-        ? "ユーザーが決める事項を、AI や監督が決める事項に付け替える手順はありません。ユーザーに尋ねてください。"
+        ? "ユーザーが決める事項を、AI が決める事項に付け替える手順はありません。ユーザーに尋ねてください。"
         : "決める人を変える手順はありません。",
     );
   }
 }
 
-// ---------------------------------------------------------------------------
-// 答えの出どころ（conductor の子）— US-19.7・US-15.3
-
-/** 子に渡された答え（conductor launch が置いた環境変数）。conductor の子でなければ undefined */
-export interface ChildAnswer {
-  from: "user" | "supervisor" | undefined;
-  /** --from user の --closes の ID。子の中の --by user は、この ID の事項にだけ書ける */
-  items: string[];
-  ask?: string;
-  choice?: string;
-  risk?: RiskDeclaration;
-  token?: string;
-  /**
-   * 監督の上限を超える受け入れを、事後同意で最後のビルドの同意ゲートへ回す（HIKYAKU_ANSWER_DEFER=1。build-19）。
-   * true なら ledger decide --by supervisor は --loses を求め、決定と同時に risk の事項を書く
-   */
-  defer?: boolean;
-}
-
-/** HIKYAKU_ANSWER_RISK の値を読む（none か <害>:<前提,...>）。読めなければ undefined（申告なしとして扱う） */
-export function parseRiskDeclaration(raw: string | undefined): RiskDeclaration | undefined {
-  if (raw === undefined || raw.trim() === "") return undefined;
-  const value = raw.trim();
-  if (value === "none") return { kind: "none" };
-  const separator = value.indexOf(":");
-  if (separator === -1) return undefined;
-  const harm = value.slice(0, separator) as Harm;
-  if (!HARMS.includes(harm)) return undefined;
-  const premises = value.slice(separator + 1).split(",").map((premise) => premise.trim()).filter((premise) => premise !== "");
-  return { kind: "declared", harm, premises };
-}
-
-/** RiskDeclaration を HIKYAKU_ANSWER_RISK の値にする */
-export function formatRiskDeclaration(risk: RiskDeclaration): string {
-  return risk.kind === "none" ? "none" : `${risk.harm}:${risk.premises.join(",")}`;
-}
-
-export function childAnswer(env: NodeJS.ProcessEnv = process.env): ChildAnswer | undefined {
-  // steps/consent.mts の isConductorChild と同じ判定（consent.mts はこのファイルを読み込むので、循環を避けて直接見る）
-  if (env["HIKYAKU_CONDUCTOR_CHILD"] !== "1") return undefined;
-  const text = (key: string): string | undefined => {
-    const value = env[key];
-    return value === undefined || value.trim() === "" ? undefined : value.trim();
-  };
-  const fromRaw = text(ANSWER_ENV.from);
-  const risk = parseRiskDeclaration(text(ANSWER_ENV.risk));
-  const ask = text(ANSWER_ENV.ask);
-  const choice = text(ANSWER_ENV.choice);
-  const token = text(ANSWER_ENV.token);
-  return {
-    from: fromRaw === "user" || fromRaw === "supervisor" ? fromRaw : undefined,
-    items: (text(ANSWER_ENV.items) ?? "").split(",").map((id) => id.trim()).filter((id) => id !== ""),
-    defer: text(ANSWER_ENV.defer) === "1",
-    ...(ask === undefined ? {} : { ask }),
-    ...(choice === undefined ? {} : { choice }),
-    ...(risk === undefined ? {} : { risk }),
-    ...(token === undefined ? {} : { token }),
-  };
-}
-
-/**
- * conductor の子で、この決定を書いてよいか。だめなら理由。
- * --by user は、ユーザーの答えで再開した子（HIKYAKU_ANSWER_FROM=user）が、--closes で渡された事項にだけ書ける
- * （ユーザーが答えていない事項に、同じ実行の中で書けない）。--by supervisor は監督の答えで再開した子だけが書け、
- * 申告の要る答えでは申告が渡っていること。子が環境変数を自分で付ける偽装は防がない（ADR pending-items-ledger）
- */
-export function answerProblem(by: Who, itemId: string, answer: ChildAnswer | undefined, itemAsk?: string): string | undefined {
-  if (answer === undefined) return undefined;
-  if (by === "user") {
-    if (answer.from !== "user") {
-      return "conductor の子では、ユーザーの答えで再開されたとき（HIKYAKU_ANSWER_FROM=user）だけ --by user を記録できます。ユーザーに上げる問いは記録して blocked で終えてください";
-    }
-    if (!answer.items.includes(itemId)) {
-      return `${itemId} はユーザーが答えた事項（${answer.items.join(", ") || "なし"}）にありません。ユーザーが答えていない事項に --by user は記録できません`;
-    }
-    return undefined;
-  }
-  if (by === "supervisor") {
-    if (answer.from !== "supervisor") {
-      return "conductor の子では、監督の答えで再開されたとき（HIKYAKU_ANSWER_FROM=supervisor）だけ --by supervisor を記録できます";
-    }
-    // 監督の答えは、渡された問い（HIKYAKU_ANSWER_ASK）の事項にだけ書ける。別の問いの事項に、この起動の問い・値・申告を
-    // 付けて記録すると、申告の要る答えが申告なしで残り、ledger answers の表示も取り違える
-    if (itemAsk !== undefined && answer.ask !== undefined && itemAsk !== answer.ask) {
-      return `${itemId} は問い ${itemAsk} の事項で、監督が答えた問い（${answer.ask}）と違います。監督の答えは、その問いの事項にだけ記録できます`;
-    }
-    if (answer.risk === undefined && (needsRiskDeclaration(answer.ask, answer.choice) || needsRiskDeclaration(itemAsk, answer.choice))) {
-      return `この答え（${answer.ask ?? "問い不明"}${answer.choice === undefined ? "" : ` / ${answer.choice}`}）にはリスクの申告が要りますが、起動に申告がありません。監督に申告つきで再開してもらってください`;
-    }
-  }
-  return undefined;
-}
-
-/** 決定のレコードに足す欄。子でなければ空（ユーザーが直接立てたセッションは何も足さない） */
-export function answerFields(by: Who, answer: ChildAnswer | undefined): Partial<DecideRecord> {
-  if (answer === undefined || answer.from === undefined) return {};
-  if (by === "user") return { from: answer.from };
-  if (by !== "supervisor") return {};
-  return {
-    from: answer.from,
-    ...(answer.ask === undefined ? {} : { ask: answer.ask }),
-    ...(answer.choice === undefined ? {} : { choice: answer.choice }),
-    ...(answer.risk === undefined ? {} : { risk: answer.risk }),
-    ...(answer.token === undefined ? {} : { token: answer.token }),
-  };
-}
-
-/** ユーザーの答えを待つ事項か: question・who=user・when=now で、決定が無い（答えを待つ blocked と conductor waiting が使う） */
-export function isWaitingItem(item: LedgerItem): boolean {
-  return isWaitingRecord(item.open) && item.latest === undefined;
-}
-
-/** 答えを待つ事項の記録の形（決定の有無は見ない）。conductor waiting も同じ判定を使う */
-export function isWaitingRecord(open: OpenRecord): boolean {
-  return open.type === "question" && open.who === "user" && open.when === "now";
-}
+/** ゲートの ID のほかに、--ask に書ける問いの ID。design-conflict は builder の delegation ゲートのきっかけ */
+export const OPEN_ASKS = ["design-conflict"];
 
 // ---------------------------------------------------------------------------
 // 前提の参照
@@ -344,8 +220,7 @@ export function parsePremise(raw: string): Premise {
 }
 
 /**
- * 上限を超える受け入れをマージの前の同意へ回せる前提か。だめなら理由（ledger object --defer と、conductor launch の
- * 監督の上限を超える答えが同じ判定を使う）。宣言の参照（app.*・宣言にある area:<name>）だけを受け付ける。
+ * 上限を超える受け入れをマージの前の同意へ回せる前提か。だめなら理由（ledger object --defer が使う）。宣言の参照（app.*・宣言にある area:<name>）だけを受け付ける。
  * 宣言を変える PR の ledger premises で見直せるようにするため
  */
 export function deferrablePremisesProblem(config: ResolvedConfig, premises: string[]): string | undefined {
@@ -397,7 +272,7 @@ export interface RefContext {
 
 const WHEN_HINT = "使用できる値: now | phase:<フェーズ> | gate:<G?>[@<作業単位>] | merge[@<作業単位>] | close";
 /** 固定のフェーズ。gate の @unit を省いたとき、ゲートを持つスキルがこれを担えばそれを補う */
-const FIXED_UNITS = ["plan", "architect", "close", "create"] as const;
+const FIXED_UNITS = ["plan", "architect", "close", "create", "through"] as const;
 
 /** 作業単位を正規化する（build-3 → build-03）。フェーズでなければ undefined */
 function normalizeUnit(raw: string): string | undefined {
@@ -418,10 +293,10 @@ export function unitExists(unit: string, ctx: Pick<RefContext, "cycleDirectory" 
 
 function requireUnit(raw: string, ctx: RefContext): string {
   const unit = normalizeUnit(raw);
-  if (unit === undefined || unit === "init" || unit === "token-guide" || unit === "conductor" || !unitExists(unit, ctx)) {
+  if (unit === undefined || unit === "init" || unit === "token-guide" || !unitExists(unit, ctx)) {
     throw new HikyakuError(
       `「いつ」の参照先がこのサイクルにありません: ${raw}`,
-      "plan / architect / close / create、tasklist.md にあるビルド（build-NN）、このサイクルの patch（patch-YYYYMM-slug）を指定してください。",
+      "plan / architect / close / create / through（通し実行）、tasklist.md にあるビルド（build-NN）、このサイクルの patch（patch-YYYYMM-slug）を指定してください。",
     );
   }
   return unit;
@@ -473,7 +348,7 @@ export function parseWhen(raw: string, ctx: RefContext): When {
     if (target !== undefined) {
       unit = requireUnit(target, ctx);
     } else {
-      const fixed = FIXED_UNITS.find((phase) => owners.some((owner) => owner.internal !== true && owner.unit?.(phase) !== undefined));
+      const fixed = ctx.opening === "through" && owners.some((owner) => handles(owner, "through")) ? "through" : FIXED_UNITS.find((phase) => owners.some((owner) => owner.internal !== true && owner.unit?.(phase) !== undefined));
       unit = fixed ?? ctx.opening;
     }
     if (!owners.some((owner) => handles(owner, unit))) {
@@ -531,9 +406,9 @@ export function unitDirectories(cycleDirectory: string): string[] {
   return ["", "planning", "design", ...builds, ...listPatchUnits(cycleDirectory)];
 }
 
-/** ディレクトリ（相対パス）が表す作業単位。サイクル直下は close と create の両方 */
+/** ディレクトリ（相対パス）が表す作業単位。サイクル直下は close・create・through（通し実行） */
 export function unitsOfDirectory(relative: string): string[] {
-  if (relative === "") return ["close", "create"];
+  if (relative === "") return ["close", "create", "through"];
   if (relative === "planning") return ["plan"];
   if (relative === "design") return ["architect"];
   if (/^build-\d+$/.test(relative)) return [relative];
@@ -698,7 +573,7 @@ export function unitLedgerProblem(unitDirectory: string): string | undefined {
 /**
  * その作業単位のディレクトリの decisions.jsonl だけを読み、条件に合う事項の最新の at を返す。
  * ステップ定義の割り込みのきっかけ（builder の delegation）が使うので、手順の位置だけを読む経路
- * （Stop フック・step where・conductor parse）もこの1ファイルだけは読む。例外は投げず、読めなければ
+ * （Stop フック・step where）もこの1ファイルだけは読む。例外は投げず、読めなければ
  * undefined を返す（読めないことは、スキルの stop が unitLedgerProblem で先に止める）
  */
 export function latestOpenAt(unitDirectory: string, matches: (record: OpenRecord) => boolean): string | undefined {
@@ -734,28 +609,16 @@ export function consentItemsOf(ledger: Ledger, unit: string): LedgerItem[] {
 }
 
 /**
- * サイクル全体の同意の対象（type が risk か objection・who=user・when=merge@architect か merge@build-NN）。記録順（同時刻は読み順）。
- * conductor の最後のビルドの子の同意ゲートと、最後の PR の本文（ledger pr-section --all）が使う（build-19）。
- * merge@close・サイクルに属す patch の項目は、それぞれの単位の pr / 同意ゲートが扱うので含めない（コードレビューの指摘）
- */
-export function cycleConsentItems(ledger: Ledger): LedgerItem[] {
-  return ledger.items
-    .filter(({ open }) => (open.type === "risk" || open.type === "objection") && open.who === "user" && /^merge@(architect|build-\d+)$/.test(open.when))
-    .sort((a, b) => (a.open.at < b.open.at ? -1 : a.open.at > b.open.at ? 1 : 0));
-}
-
-/**
- * サイクルを閉じる前にユーザーが決める、決定の無い事項（who=user と who=supervisor）。記録順。
+ * サイクルを閉じる前にユーザーが決める、決定の無い事項（who=user）。記録順。
  * close は最後のフェーズなので、この時点で「いつ」が来ていない事項は無い（phase・gate・merge@build・close・now）。
  * merge@close だけは close の pr / publish の accepts（consentProblem）が扱うので含めない。
  * close-cycle の G10 の consent（同意で手順に入れる）と cycle close（安全網）が使う（#162）
  *
- * 監督に委ねた事項（who=supervisor）も含める。close まで決定が無いまま残ったものは、監督が決める場がもう無いので、
- * 安全側に倒してユーザーに上げる（決めないまま閉じない）
+ * 以前の記録にある、監督が決めることになっていた事項も含める。決める人がもういないので、ユーザーに上げる
  */
 export function closingUserItems(ledger: Ledger): LedgerItem[] {
   return ledger.items.filter(
-    (item) => item.latest === undefined && (item.open.who === "user" || item.open.who === "supervisor") && item.open.when !== "merge@close",
+    (item) => item.latest === undefined && (item.open.who === "user" || (item.open.who as string) === SUPERVISOR) && item.open.when !== "merge@close",
   );
 }
 
@@ -780,7 +643,7 @@ export function undecidedConsentItems(items: LedgerItem[]): LedgerItem[] {
 
 /**
  * その作業単位の decisions.jsonl 1つだけに同意の対象があるか。手順の位置だけを読む経路（Stop フック・
- * step where・conductor parse）も同意ゲートの when でこれを呼ぶ（builder の delegation のきっかけと同じ種類の
+ * step where）も同意ゲートの when でこれを呼ぶ（builder の delegation のきっかけと同じ種類の
  * 例外）。読めなければ true（ゲートを手順に入れる＝安全側）
  */
 export function unitHasConsentItems(unitDirectory: string, unit: string): boolean {
@@ -898,6 +761,8 @@ function phaseTiming(phase: string, item: OpenRecord, timeline: CycleTimeline): 
   const later = (predicate: (unit: string) => boolean): boolean =>
     [...timeline.events.keys()].some((unit) => unit !== item.unit && predicate(unit) && eventsAfter(unit, item.at, timeline).length > 0);
   if (phase === "plan" && later((unit) => unit === "architect")) return "overdue";
+  // 通し実行では、設計も through の作業単位で行う
+  if (phase === "architect" && typeof timeline.current.get("through") === "string") return "due";
   if (phase === "architect" && later((unit) => unit.startsWith("build-"))) return "overdue";
   if (phase.startsWith("build-") && timeline.merged?.has(phase) === true) return "overdue";
   if (eventsAfter(phase, item.at, timeline).length > 0) return "due";

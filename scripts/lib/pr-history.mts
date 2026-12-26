@@ -6,9 +6,9 @@
  *
  *   マージコミット       Merge pull request #12 from owner/branch
  *   squash マージ        X 自身の件名の末尾の (#12)
- *   conductor の取り込み  build-01 を conductor に取り込む（https://github.com/o/r/pull/10）
+ *   以前の conductor の取り込み  build-01 を conductor に取り込む（https://github.com/o/r/pull/10）
  *
- * conductor のサイクルでは、X を最初に取り込んだマージが conductor ブランチへの取り込みなので、最後の PR ではなく
+ * 以前の版の conductor で進めたサイクルでは、X を最初に取り込んだマージが conductor ブランチへの取り込みなので、最後の PR ではなく
  * フェーズの PR が返る。読めなければ（rebase マージなど）、gh でコミットに紐づく PR を引く。それも無理なら undefined
  */
 

@@ -18,7 +18,7 @@ import {
 import { ARCHITECT_STEPS } from "../scripts/lib/steps/architect.mts";
 import { BUILDER_STEPS } from "../scripts/lib/steps/builder.mts";
 import { CLOSE_CYCLE_STEPS } from "../scripts/lib/steps/close-cycle.mts";
-import { asConductorChild, consentProblem } from "../scripts/lib/steps/consent.mts";
+import { consentProblem } from "../scripts/lib/steps/consent.mts";
 import type { SkillSteps, StepContext, StepDefinition } from "../scripts/lib/steps/engine.mts";
 import { PATCH_STEPS } from "../scripts/lib/steps/patch.mts";
 import { PLANNER_STEPS } from "../scripts/lib/steps/planner.mts";
@@ -26,10 +26,6 @@ import { cli, cliWith, snapshot, succeeds, temporaryDirectory, workspace, write 
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const BUILD = `${CYCLE}/build-01`;
-const CHILD = { HIKYAKU_CONDUCTOR_CHILD: "1" };
-// 単体テストはこのプロセスの環境で consentStep を評価する。conductor の子の中で npm test を走らせても、
-// 子の扱いを明記したテスト（withEnv）以外に持ち込まない
-delete process.env["HIKYAKU_CONDUCTOR_CHILD"];
 
 // ---------------------------------------------------------------------------
 // 同意の対象（単体）
@@ -58,7 +54,7 @@ test("isConsentItem: when=merge@その単位・who=user の risk / objection だ
   assert.equal(isConsentItem(item(open("a", { type: "question" })), "build-01"), false);
   assert.equal(isConsentItem(item(open("a", { type: "provisional" })), "build-01"), false);
   assert.equal(isConsentItem(item(open("a", { who: "ai:build-01" })), "build-01"), false);
-  assert.equal(isConsentItem(item(open("a", { who: "supervisor" })), "build-01"), false);
+  assert.equal(isConsentItem(item(open("a", { who: "ai:build-01" })), "build-01"), false);
   assert.equal(isConsentItem(item(open("a", { when: "merge@build-02" })), "build-01"), false);
   assert.equal(isConsentItem(item(open("a", { when: "close" })), "build-01"), false);
   const ledger: Ledger = { items: [item(open("x")), item(open("y", { when: "merge@build-02" })), item(open("z", { unit: "architect" }))], orphans: [] };
@@ -73,7 +69,7 @@ test("undecidedConsentItems: ユーザーの consented / decided / resolved を�
   assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a", { decision: "rejected" })])])), ["a"], "rejected は数えない");
   assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a"), decide("a", { decision: "rejected", at: "2026-11-16T02:00:00.000Z" })])])), ["a"]);
   assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a", { decision: "rejected" }), decide("a", { decision: "resolved", at: "2026-11-16T02:00:00.000Z" })])])), []);
-  assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a", { by: "supervisor" })])])), ["a"], "ユーザーの決定でない");
+  assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a", { by: "ai:build-01" })])])), ["a"], "ユーザーの決定でない");
   assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a", { by: "ai:build-01" })])])), ["a"]);
 });
 
@@ -128,19 +124,6 @@ function context(t: TestContext, unit: string, records: Record<string, (OpenReco
   };
 }
 
-function withEnv<T>(env: Record<string, string>, run: () => T): T {
-  const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, env);
-  try {
-    return run();
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-}
-
 test("配置: architect・builder は pr の直前、patch は publish の直前に同意ゲート。planner・close-cycle はゲートを持たず pr の accepts だけ", () => {
   for (const [skill, before] of [[ARCHITECT_STEPS, "pr"], [BUILDER_STEPS, "pr"], [PATCH_STEPS, "publish"]] as const) {
     const list = stepIds(skill);
@@ -156,12 +139,11 @@ test("配置: architect・builder は pr の直前、patch は publish の直前
   }
 });
 
-test("consentStep: 同意（now）で、サイクル・conductor の子・作業単位の記録・architect の差し戻しの回で手順に入るかが決まる", (t) => {
+test("consentStep: 同意（now）で、サイクル・作業単位の記録・architect の差し戻しの回で手順に入るかが決まる", (t) => {
   const gate = stepOf(BUILDER_STEPS, "consent");
   const ctx = context(t, "build-01", { "build-01": [open("build-01.1-aaaa")] });
   assert.deepEqual(gate.consent !== false && gate.consent?.(ctx), { timing: "now", reason: "上限を超えるリスクの受け入れ（事後同意）" });
   assert.equal(gate.when?.(ctx), true);
-  assert.equal(withEnv(CHILD, () => gate.when?.(ctx)), false, "conductor の子では手順に入れない");
   assert.equal(gate.when?.({ ...ctx, cycle: undefined }), false, "サイクルに属さない patch など");
   // 別の単位で記録した merge@build-01 だけでは現れない（pr の accepts が止める）
   assert.equal(gate.when?.(context(t, "build-01", { design: [open("architect.1-aaaa", { unit: "architect" })] })), false);
@@ -187,14 +169,13 @@ test("consentStep(args): 対象の ID を入れ、手順の位置だけを読む
   assert.equal(gate.when?.({ ...ctx, positionOnly: true }), true);
 });
 
-test("consentProblem: 決定が足りなければ ID と案内を返す。ゲートを持たないスキルはその場で示す案内、conductor の子は blocked", (t) => {
+test("consentProblem: 決定が足りなければ ID と案内を返す。ゲートを持たないスキルはその場で示す案内", (t) => {
   const ctx = context(t, "build-01", { "build-01": [open("build-01.1-aaaa"), open("build-01.2-bbbb"), decide("build-01.2-bbbb")] });
   const problem = consentProblem("builder")(ctx) ?? "";
   assert.match(problem, /build-01\.1-aaaa/);
   assert.doesNotMatch(problem, /build-01\.2-bbbb/);
   assert.match(problem, /skills\/builder\/steps\/consent\.md/);
   assert.doesNotMatch(problem, /ledger decide/);
-  assert.match(withEnv(CHILD, () => consentProblem("builder")(ctx)) ?? "", /blocked/);
   // ゲートを承認したあとに pr が止めたなら、consent.md（承認の報告で終わる）ではなくその場で示す案内
   const approved = { at: "2026-11-16T02:00:00.000Z", skill: "builder", step: "consent", result: "approved" as const };
   const afterGate = consentProblem("builder")({ ...ctx, events: [approved] }) ?? "";
@@ -213,15 +194,6 @@ test("consentProblem: 決定が足りなければ ID と案内を返す。ゲー
   assert.match(cross, /ledger decide build-01 <ID> --decision/);
   assert.equal(consentProblem("builder")({ ...ctx, cycle: undefined }), undefined, "サイクルに属さない");
   assert.equal(consentProblem("builder")(context(t, "build-01", {})), undefined, "対象が無い");
-});
-
-test("asConductorChild: 監督が子と同じ条件で評価し、評価のあとに環境を戻す", (t) => {
-  const gate = stepOf(BUILDER_STEPS, "consent");
-  const ctx = context(t, "build-01", { "build-01": [open("build-01.1-aaaa")] });
-  assert.equal(asConductorChild(() => gate.when?.(ctx)), false);
-  assert.equal(process.env["HIKYAKU_CONDUCTOR_CHILD"], undefined);
-  assert.equal(gate.when?.(ctx), true);
-  assert.equal(withEnv({ HIKYAKU_CONDUCTOR_CHILD: "0" }, () => (asConductorChild(() => undefined), process.env["HIKYAKU_CONDUCTOR_CHILD"])), "0");
 });
 
 test("consentProblem: 記録を読めなければ受け付けない（安全側）", (t) => {
@@ -268,10 +240,9 @@ function report(directory: string, step: string, ...extra: string[]): Directive 
 function upToHandoff(directory: string): void {
   write(directory, `${BUILD}/plan.md`, "# plan\n");
   report(directory, "plan", "--result", "done", "--peak", "350k");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   write(directory, `${BUILD}/test-spec.md`, "# test-spec\n");
   report(directory, "test-spec", "--result", "done");
-  report(directory, "test-spec-review", "--result", "done", "--findings", "0", "--adopted", "0");
+  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
   report(directory, "G8", "--result", "approved", "--input", "OK");
   report(directory, "implement", "--result", "done");
   report(directory, "verify", "--result", "done");
@@ -362,27 +333,6 @@ test("CLI: 高の異議は受け入れの言葉の無い consented では承認�
   assert.equal(cli(directory, "step", "report", "build-01", "consent", "001", "--result", "approved", "--input", "OK").status, 1);
   succeeds(directory, "ledger", "decide", "build-01", id, "001", "--decision", "consented", "--by", "user", "--input", "進める", "--accepts", "ログに残ることを受け入れる");
   assert.equal(report(directory, "consent", "--result", "approved", "--input", "OK").step, "pr");
-});
-
-test("CLI: conductor の子では同意ゲートが現れないが、決定の無い項目があれば pr は完了しない", (t) => {
-  const directory = built(t);
-  upToHandoff(directory);
-  const id = openRisk(directory);
-  const done = cliWith(directory, CHILD, "step", "report", "build-01", "handoff", "001", "--result", "done", "--json");
-  assert.equal(done.status, 0, done.stderr);
-  assert.equal(next(directory, CHILD).step, "pr");
-  const refused = cliWith(directory, CHILD, "step", "report", "build-01", "pr", "001", "--result", "done", "--pr", PR);
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /pr の完了の条件を満たしていません/);
-  assert.match(refused.stderr, new RegExp(id.replace(".", "\\.")));
-  assert.match(refused.stderr, /blocked/);
-  decideByUser(directory, id);
-  decideByUser(directory, id, "rejected");
-  assert.equal(cliWith(directory, CHILD, "step", "report", "build-01", "pr", "001", "--result", "done", "--pr", PR).status, 1, "最新が rejected");
-  decideByUser(directory, id, "resolved");
-  assert.equal(cliWith(directory, CHILD, "step", "report", "build-01", "pr", "001", "--result", "done", "--pr", PR).status, 0);
-  // 子が終えた単位を、子でない環境（step next・Stop フック・再開したセッション）で評価しても位置は同じ
-  assert.equal(next(directory).step, "publish");
 });
 
 test("CLI: 別の単位で記録した merge@build-01 の事項はゲートを出さず、pr の accepts が止める", (t) => {

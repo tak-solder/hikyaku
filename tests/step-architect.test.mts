@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { cli, recordBuildPr, returnRecord, succeeds, workspace, write } from "./helpers.mts";
+import { addTables, cli, recordBuildPr, returnRecord, succeeds, workspace, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const DESIGN = `${CYCLE}/design`;
@@ -53,6 +53,16 @@ function events(directory: string, unit = DESIGN): Record<string, unknown>[] {
 }
 
 /** standard で G4 の手前まで進める（survey → questions → options → G3 → adr → design-delta → review） */
+/** design-delta の手前まで進める（分岐なし） */
+function upToDelta(directory: string): void {
+  write(directory, `${DESIGN}/codebase-survey.md`);
+  report(directory, "survey", "--result", "done");
+  report(directory, "questions", "--result", "done");
+  report(directory, "options", "--result", "done");
+  report(directory, "G3", "--result", "approved", "--input", "Minimal 案で");
+  report(directory, "adr", "--result", "done");
+}
+
 function upToG4(directory: string): void {
   write(directory, `${DESIGN}/codebase-survey.md`);
   report(directory, "survey", "--result", "done");
@@ -136,7 +146,7 @@ test("architect: G3 と G4 を外すと（express）、設計案の値で推奨�
   assert.equal(report(directory, "architecture-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "build-split");
 });
 
-test("architect: G4 の差し戻しで design-delta を報告し直すと、レビューと G4 がやり直しになる", (t) => {
+test("architect: G4 の差し戻しで design-delta を報告し直すと、レビューは回し直さずに G4 を取り直す", (t) => {
   const directory = workspace(t, true);
   upToG4(directory);
   const gate = next(directory);
@@ -145,8 +155,7 @@ test("architect: G4 の差し戻しで design-delta を報告し直すと、レ�
   assert.equal(revise.revise, "移行の段階を足して");
 
   write(directory, `${DESIGN}/design-delta.md`, "# design-delta（移行の段階を追加）\n");
-  assert.equal(report(directory, "design-delta", "--result", "done").step, "architecture-review", "古いレビューの完了は数えない");
-  assert.equal(report(directory, "architecture-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "G4");
+  assert.equal(report(directory, "design-delta", "--result", "done").step, "G4", "設計のレビューは1つの回に1回だけ");
   assert.equal(report(directory, "G4", "--result", "approved", "--input", "OK").step, "build-split");
 });
 
@@ -252,8 +261,7 @@ test("architect: 振り返りと PR まで進むと done", (t) => {
 
 test("build-manager: [external] target が github でも、書き込みのあとに投影の手順は無い", (t) => {
   const directory = workspace(t, true);
-  const path = join(directory, ".hikyaku.config");
-  writeFileSync(path, `${readFileSync(path, "utf8")}\n[external]\ntarget = "github"\n`);
+  addTables(directory, '[external]\ntarget = "github"\n');
   upToG4(directory);
   report(directory, "G4", "--result", "approved", "--input", "OK");
   assert.equal(runManager(directory).kind, "done");
@@ -266,6 +274,8 @@ test("build-manager: builder の分割の検討から呼ぶと、ビルドの pr
   write(directory, `${build}/issue.md`);
   write(directory, `${build}/plan.md`);
   succeeds(directory, "step", "report", "build-01", "plan", "001", "--result", "done", "--peak", "400k");
+  write(directory, `${build}/test-spec.md`);
+  succeeds(directory, "step", "report", "build-01", "test-spec", "001", "--result", "done");
   const call = parse(succeeds(directory, "step", "report", "build-01", "plan-review", "001", "--result", "done", "--findings", "0", "--adopted", "0", "--peak", "650k", "--json"));
   assert.equal(call.step, "split");
   assert.match(call.callNext ?? "", /step next build-01 001-test --skill build-manager/);
@@ -395,4 +405,22 @@ test("architect: --round は return / add だけを受け付け、付けずに�
   const plain = parse(succeeds(directory, "step", "restart", "architect", "001", "--reason", "最初から", "--json"));
   assert.equal(plain.step, "survey");
   assert.equal(plain.args?.["round"], "design");
+});
+
+test("architect: 運用する人の行動を変える設計は、architecture_gate を外していても G4 が同意として返る", (t) => {
+  const directory = workspace(t, true);
+  addTables(directory, "[user]\nengineer = false\n");
+  const config = readFileSync(join(directory, ".hikyaku.config"), "utf8");
+  write(directory, ".hikyaku.config", `architecture_gate = false\ndesign_choice_gate = true\n${config}`);
+  upToDelta(directory);
+  write(directory, `${DESIGN}/design-delta.md`, "# 設計差分\n\n## 運用する人の行動を変えること\n\n- なし\n");
+  report(directory, "design-delta", "--result", "done");
+  assert.notEqual(report(directory, "architecture-review", "--result", "done", "--findings", "0", "--adopted", "0").step, "G4", "項目が無ければ設定どおり外れる");
+
+  write(directory, `${DESIGN}/design-delta.md`, "# 設計差分\n\n## 運用する人の行動を変えること\n\n- 証明書を年に1回、手で更新する\n");
+  const gate = report(directory, "design-delta", "--result", "done") as Directive & { approval?: string; approvalReason?: string; notices: string[] };
+  assert.equal(gate.step, "G4");
+  assert.equal(gate.approval, "consent");
+  assert.match(gate.approvalReason ?? "", /運用する人の行動/);
+  assert.ok(gate.notices.some((notice) => /エンジニアではない/.test(notice)));
 });

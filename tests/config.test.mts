@@ -232,6 +232,14 @@ test("設定: v3 で廃止した [context] の目安と帯のキーは、移行�
   }
 });
 
+test("設定: v4 で廃止した test_spec_review は、plan_review への移行を示して止める", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\ntest_spec_review = false\n');
+  const result = cli(directory, "config");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /test_spec_review は v4 で廃止しました[\s\S]*plan_review/);
+});
+
 test("設定: v3 で廃止した bp_max と [bp_actual] は、移行先を示して止める", (t) => {
   const directory = workspace(t);
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbp_max = 8\n');
@@ -416,3 +424,23 @@ function closeCycle(directory: string): void {
   const path = join(directory, "docs/hikyaku/cycles.md");
   writeFileSync(path, readFileSync(path, "utf8").replace(/\| active \|/, "| closed |"));
 }
+
+test("config validate: 同じテーブルを2回書いた設定を問題として示す", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[context]\nlimit = "600k"\n[context]\nmerge_ratio = 0.5\n');
+  const result = cli(directory, "config", "validate");
+  assert.notEqual(result.status, 0);
+  assert.match(`${result.stdout}${result.stderr}`, /テーブルが重複しています: \[context\]/);
+});
+
+test("設定: [user] engineer = false は技術だけの確認ゲートを既定で外し、個別のキーと G4 は残す", (t) => {
+  const directory = workspace(t, true);
+  const gates = (extra: string) => {
+    write(directory, ".hikyaku.config", `hikyaku_root = "docs/hikyaku"\n${extra}`);
+    return JSON.parse(succeeds(directory, "config", "001", "--json")).gates;
+  };
+  assert.deepEqual([gates("").designChoice, gates("").promotion], [true, true]);
+  const plain = gates("[user]\nengineer = false\n");
+  assert.deepEqual([plain.codebaseSurvey, plain.designChoice, plain.plan, plain.promotion, plain.architecture], [false, false, false, false, true]);
+  assert.equal(gates("design_choice_gate = true\n[user]\nengineer = false\n").designChoice, true);
+});

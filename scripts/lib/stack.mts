@@ -20,26 +20,24 @@ import {
   isAncestor,
   listKnownBranches,
   localSha,
-  mergeBaseOf,
   nearestAncestorBranch,
-  readFileAtRef,
   type KnownBranch,
 } from "./git.mts";
 import { normalizeBuildId } from "./tasklist.mts";
-import { buildsAtRef, resolveViews, type TasklistViews } from "./views.mts";
+import { resolveViews, type TasklistViews } from "./views.mts";
 import { openCycle, type CycleContext } from "./workspace.mts";
 
 export function requirePhase(raw: string | undefined): Phase {
   if (raw === undefined) {
     throw new HikyakuError(
       "フェーズを指定してください",
-      "使用できる値: init | token-guide | create | plan | architect | build-NN | close | conductor | patch-YYYYMM-slug",
+      "使用できる値: init | token-guide | create | plan | architect | build-NN | close | through | patch-YYYYMM-slug",
     );
   }
   if (!isPhase(raw)) {
     throw new HikyakuError(
       `フェーズの値が不正です: ${raw}`,
-      "使用できる値: init | token-guide | create | plan | architect | build-NN（NN は2桁以上の数字）| close | conductor | patch-YYYYMM-slug（slug は英小文字・数字・ハイフン）",
+      "使用できる値: init | token-guide | create | plan | architect | build-NN（NN は2桁以上の数字）| close | through | patch-YYYYMM-slug（slug は英小文字・数字・ハイフン）",
     );
   }
   return raw;
@@ -125,15 +123,8 @@ function patchScope(args: ParsedArgs, phase: Phase, operand: string | undefined)
  *
  * 積んでいなければ undefined を返す（＝PR の base はデフォルトブランチ）。
  *
- * conductor ブランチ（/hikyaku:conductor の統合ブランチ）は、他の候補より先に別に判定する。
- * conductor ブランチは統合の終点で、サイクルの最後までデフォルトブランチにマージされない。
- * ところが最新の base から切った直後は先端が base 上のコミットになり（その後 base が
- * 進めば祖先になり）、祖先関係だけで判定すると取り込み済みに見える。そこで conductor
- * ブランチは、base の祖先であることに加えて、base で完了したビルドが1つ以上あるとき
- * （conductor の PR がマージされ、ビルドの完了の記録がデフォルトブランチに届いたあと）だけ
- * 取り込み済みとみなす。未マージの plan のブランチから切ったときのように、取り込む前の
- * フェーズのブランチと先端が同じなら、conductor ブランチを選ぶ。
- * conductor ブランチ自身の PR は常にデフォルトブランチへ向ける（統合の終点なので）。
+ * 通し実行（through）は PR が1本なので何にも積まない。通し実行から切り替えたサイクルでも、PR を作らない
+ * through のブランチはスタック元にしない。
  */
 export async function stackParent(
   config: ResolvedConfig,
@@ -142,14 +133,14 @@ export async function stackParent(
   base: string | undefined,
   options: { fetch: boolean; inputs?: StackInputs },
 ): Promise<KnownBranch | undefined> {
-  if (context === undefined || phase === "conductor") return undefined;
+  if (context === undefined || phase === "through") return undefined;
 
   const { views, branches, baseRefs } = options.inputs ?? (await stackInputs(config, context, base, options));
 
   const candidates = branches.filter((branch) => {
     if (branch.name === base) return false;
     const parsed = parseBranch(config.branch, branch.name);
-    if (parsed === undefined || parsed.cycle !== context.name || parsed.phase === phase) {
+    if (parsed === undefined || parsed.cycle !== context.name || parsed.phase === phase || parsed.phase === "through") {
       return false;
     }
     // マージ済みのビルドは、祖先関係に関わらずスタック元にならない
@@ -166,24 +157,10 @@ export async function stackParent(
   // PR を向けることになる。デフォルトブランチへフォールバックするほうが安全
   if (views.mergedIds === undefined && baseRefs.length === 0) return undefined;
 
-  const conductor = conductorOf(config, context, candidates);
-  const nearest = await nearestAncestorBranch(
-    config.repoRoot,
-    candidates.filter((branch) => branch !== conductor),
-    baseRefs,
-  );
-  if (conductor === undefined || !(await isUnmergedConductor(config.repoRoot, conductor, baseRefs, views.mergedIds))) {
-    return nearest;
-  }
-  // conductor ブランチにまだ取り込んでいないブランチの上に積んでいれば、そちらを選ぶ（conductor の上に積んだビルド、
-  // 並列のビルドの上に積んだビルド）。conductor に取り込み済みのブランチ（消し損ねた architect、先端が同じ plan）は選ばない
-  if (nearest !== undefined && !(await isAncestor(config.repoRoot, nearest.ref, conductor.ref))) {
-    return nearest;
-  }
-  return conductor;
+  return nearestAncestorBranch(config.repoRoot, candidates, baseRefs);
 }
 
-/** スタック元と統合ブランチの判定の材料。branch verify はこれを1回だけ作り、両方に渡す */
+/** スタック元の判定の材料 */
 export interface StackInputs {
   views: TasklistViews;
   branches: KnownBranch[];
@@ -206,110 +183,6 @@ export async function stackInputs(
     }
   }
   return { views, branches, baseRefs };
-}
-
-/** そのサイクルの conductor ブランチ */
-function conductorOf(config: ResolvedConfig, context: CycleContext, branches: KnownBranch[]): KnownBranch | undefined {
-  return branches.find((branch) => {
-    const parsed = parseBranch(config.branch, branch.name);
-    return parsed?.cycle === context.name && parsed.phase === "conductor";
-  });
-}
-
-async function isAncestorOfBase(repoRoot: string, branch: KnownBranch, baseRefs: string[]): Promise<boolean> {
-  for (const baseRef of baseRefs) {
-    if (await isAncestor(repoRoot, branch.ref, baseRef)) return true;
-  }
-  return false;
-}
-
-export interface IntegrationBranch {
-  /** ブランチ名（PR の base・表示に使う） */
-  name: string | undefined;
-  /** ブランチを切るときに渡す ref。追跡参照しか無ければ origin/<name> */
-  ref: string | undefined;
-}
-
-/**
- * サイクルの統合ブランチ。まだ base に取り込まれていない conductor ブランチがあればそれ、
- * 無ければ base（サイクルの base_branch か、デフォルトブランチ）。
- *
- * patch がどこからブランチを切るかに使う。統合ブランチから切れば、PR の base は
- * stackParent が同じ conductor ブランチを導く（pr base と食い違わない）。
- *
- * 取り込み済みかは stackParent と別の規則で決める。stackParent は「切ったばかりの conductor」を
- * 取り込み済みと読まないことが要るので、祖先関係と base の完了の記録の両方を条件にしている。
- * それだけだと squash merge で取り込んだ conductor（先端が base の祖先にならない）を、
- * 未マージと読む。patch が知りたいのは「統合ブランチにまだ base に無い成果があるか」なので、
- * conductor の先端の tasklist で完了しているのに base で完了していないビルドがあるかで決める。
- * conductor を building の途中から始めたサイクル（先に main へ入ったビルドがある）でも、
- * conductor で完了したビルドが base に無いうちは未マージと読める。conductor でまだビルドを
- * 1つも終えていなければ、取り込む成果が無いので base を返す。base の完了の記録を読めないときは、
- * 取り込み済みと言えないので conductor ブランチを返す。
- */
-export async function integrationBranch(
-  config: ResolvedConfig,
-  context: CycleContext,
-  base: string | undefined,
-  options: { fetch: boolean; inputs?: StackInputs },
-): Promise<IntegrationBranch> {
-  const inputs = options.inputs ?? (await stackInputs(config, context, base, options));
-  const fallback = async (): Promise<IntegrationBranch> => ({
-    name: base,
-    ref: base === undefined ? undefined : await resolvableRef(config.repoRoot, base),
-  });
-  const conductor = conductorOf(config, context, inputs.branches);
-  if (conductor === undefined) return fallback();
-
-  const merged = inputs.views.mergedIds;
-  if (merged !== undefined) {
-    const atTip = await readFileAtRef(config.repoRoot, conductor.ref, inputs.views.relativePath);
-    // 先端の記録を読めなければ、取り込んでいない成果があるとみなす（conductor ブランチを返す向き）
-    const done =
-      atTip.state !== "found"
-        ? []
-        : await buildsAtRef(config.repoRoot, { ...atTip, state: "found" }, inputs.views.relativePath)
-            .then((builds) => builds.filter((build) => build.pr.trim() !== ""))
-            .catch(() => undefined);
-    if (done === undefined) return { name: conductor.name, ref: conductor.ref };
-    if (!done.some((build) => !merged.has(build.id))) return fallback();
-  }
-  return { name: conductor.name, ref: conductor.ref };
-}
-
-/**
- * HEAD が conductor ブランチから切られていて、conductor ブランチがまだ base に取り込まれていないか。
- * base の祖先でも、base で完了したビルドが無ければ（切った直後や、base だけが進んだとき）
- * 取り込み済みにしない
- *
- * 「切られている」は、conductor の先端が HEAD の祖先か、両者の分岐点が base に無い（conductor にだけある
- * コミットの上に HEAD が載っている）かで読む。並列のビルドでは、相手のビルドを先に取り込むと conductor の先端が
- * 進んで HEAD の祖先でなくなる。先端だけで判定すると、取り込み済みの architect のブランチや base を
- * スタック元に選んでしまう
- */
-async function isUnmergedConductor(
-  repoRoot: string,
-  conductor: KnownBranch,
-  baseRefs: string[],
-  mergedIds: Set<string> | undefined,
-): Promise<boolean> {
-  if (!(await isCutFromConductor(repoRoot, conductor, baseRefs))) return false;
-  if (mergedIds === undefined || mergedIds.size === 0) return true;
-  return !(await isAncestorOfBase(repoRoot, conductor, baseRefs));
-}
-
-async function isCutFromConductor(repoRoot: string, conductor: KnownBranch, baseRefs: string[]): Promise<boolean> {
-  if (await isAncestor(repoRoot, conductor.ref, "HEAD")) return true;
-  // HEAD が conductor の祖先なら、HEAD は conductor の上に積んだのではなく、conductor が HEAD の上に積んでいる
-  // （conductor を切った元の、未マージの plan のブランチなど）。分岐点が HEAD そのものになるので、下の判定より先に外す
-  if (await isAncestor(repoRoot, "HEAD", conductor.ref)) return false;
-  const fork = await mergeBaseOf(repoRoot, conductor.ref);
-  if (fork === undefined) return false;
-  for (const baseRef of baseRefs) {
-    if (await isAncestor(repoRoot, fork, baseRef)) return false;
-  }
-  // base を解決できないときは、分岐点が base に無いと言い切れないので切られていないとみなす（従来どおり）
-  return baseRefs.length > 0;
 }
 
 /**
@@ -381,8 +254,8 @@ export interface BranchCheck {
   parsed: ParsedBranch | undefined;
   /** デフォルトブランチ（base_branch か origin/HEAD）。特定できなければ undefined */
   base: string | undefined;
-  /** ブランチを切る元。patch では統合ブランチ、それ以外は base */
-  start: IntegrationBranch;
+  /** ブランチを切る元（base と、ローカルで解決できる ref） */
+  start: { name: string | undefined; ref: string | undefined };
   startPoint: string | undefined;
   /** 切る元に居るか。切る元が分からなければ null（推測しない） */
   onBaseBranch: boolean | null;
@@ -406,13 +279,8 @@ export async function verifyBranch(
   const ok = actual === expected;
 
   const base = config.baseBranch ?? defaultBranch(config.repoRoot);
-  // 判定の材料（tasklist の断面とブランチの一覧）は1回だけ集め、統合ブランチとスタック元で共有する
   const inputs = context === undefined ? undefined : await stackInputs(config, context, base, { fetch: false });
-  // patch はサイクルの統合ブランチから切る（未マージの conductor ブランチがあればそれ）
-  const start =
-    isPatchPhase(phase) && context !== undefined && inputs !== undefined
-      ? await integrationBranch(config, context, base, { fetch: false, inputs })
-      : { name: base, ref: base === undefined ? undefined : await resolvableRef(config.repoRoot, base) };
+  const start = { name: base, ref: base === undefined ? undefined : await resolvableRef(config.repoRoot, base) };
   const startPoint = start.name;
   const onBaseBranch = startPoint === undefined || actual === undefined ? null : actual === startPoint;
 

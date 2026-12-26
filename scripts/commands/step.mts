@@ -11,7 +11,7 @@
  * 判定は scripts/lib/steps/ にある。ここは引数の解釈と出力だけを行う。
  */
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
@@ -27,8 +27,10 @@ import {
   type StepResult,
 } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
+import { recordGateConsent, syncAnswers, type RecordMeta } from "../lib/question-answers.mts";
+import { readStdin } from "../lib/stdin.mts";
 import { openCycle } from "../lib/workspace.mts";
-import { formatTokens, measureCurrent } from "../lib/session.mts";
+import { CURRENT_SESSION_VARIABLE, formatTokens, measureCurrent } from "../lib/session.mts";
 import { parseTokenAmount } from "../lib/tokens.mts";
 import { assertCurrentConfig } from "../lib/config.mts";
 import { checkEscalation, describeEscalationProblems } from "../lib/escalation.mts";
@@ -46,7 +48,6 @@ import {
 } from "../lib/steps/engine.mts";
 import { checkpointsOf, CHECKPOINT_STEPS } from "../lib/steps/checkpoints.mts";
 import {
-  childAnswer,
   nextItemId,
   openItem,
   readLedger,
@@ -71,8 +72,11 @@ import { stopReason, type StopInput } from "../lib/steps/hook.mts";
 import { directiveOf, findUnits } from "../lib/steps/locate.mts";
 import { instructionPath, SKILL_STEPS, stepsOf } from "../lib/steps/index.mts";
 
-function emitDirective(directive: Directive, extra: Record<string, unknown> = {}, prefix = ""): void {
-  emit({ ...extra, directive }, () => `${prefix}${renderDirective(directive)}`);
+/** 通し実行の、1段階の手順書の上限（バイト）。メインの文脈に最後まで残り、往復のたびに読み直されるため */
+const MANUAL_LIMIT = 8_000;
+
+function emitDirective(directive: Directive, extra: Record<string, unknown> = {}, prefix = "", full = false): void {
+  emit({ ...extra, directive }, () => `${prefix}${renderDirective(directive, { full })}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -81,7 +85,7 @@ function emitDirective(directive: Directive, extra: Record<string, unknown> = {}
 register({
   name: "step next",
   summary: "フェーズの中の次の1手を、設定と進捗から決めて返す",
-  usage: "hikyaku step next <phase> [<cycle>] [--skill <内部スキル>] [--json]",
+  usage: "hikyaku step next <phase> [<cycle>] [--skill <内部スキル>] [--full] [--json]",
   details: [
     "スキルの転送ループが呼びます。返った1手（directive）を行い、step report で結果を返します。",
     "状態は保存せず、作業単位のディレクトリの progress.jsonl と成果物から毎回導出します。",
@@ -100,11 +104,13 @@ register({
     "区切り（G8・実装開始前・レビュー前）では、現在のセッションのコンテキストを測り、",
     "[context] の目安と比べます（context）。超えていても止めません。",
     "",
+    "通し実行のゲートは、異議の案内の全文を、セッションの最初のゲートでだけ出します。--full でもう一度出せます。",
+    "",
     `いま step に移っているスキル: ${SKILL_STEPS.map((entry) => entry.skill).join(" / ")}`,
   ].join("\n"),
   run: ({ args, operands }) => {
     const opened = open(args, operands[0], operands[1]);
-    emitDirective(buildDirective(opened, evaluate(opened.skill, opened.ctx)));
+    emitDirective(buildDirective(opened, evaluate(opened.skill, opened.ctx)), {}, "", flagBoolean(args, "full"));
   },
 });
 
@@ -132,7 +138,7 @@ register({
     "plan-review では任意です。上限（[context] limit）を超えると、builder は分割の検討に進むかを尋ねるステップ（split）を返します",
     "（上限超えに合意した予測ピーク以下では返しません）。",
     "--findings と --adopted は、中間レビュー（planner の review・architecture-review・tasklist-review・",
-    "plan-review・test-spec-review）の done で必須です。指摘の件数と、そのうち成果物に反映した件数で、",
+    "plan-review）の done で必須です。指摘の件数と、そのうち成果物に反映した件数で、",
     "反映しなかった指摘（主観的として無視したものも）は件数にだけ入ります。集計は review findings で見ます。",
     "--pr は作った PR の URL か番号です。PR を作ってから完了を記録するステップ（init・create-cycle・patch・token-guide の pr）の",
     "done では必須です。planner・architect・builder・close-cycle の pr は PR を作る前に完了を記録するので、添えません。",
@@ -148,6 +154,8 @@ register({
     "同じディレクトリの progress.local.jsonl に書きます（.git/info/exclude に入れます）。",
   ].join("\n"),
   run: ({ args, operands }) => {
+    // 報告の前に写す（pr の完了の条件が、写した決定の番号を引くため）。報告が受け付けられなくても、答えは答えなので残してよい
+    const copied = syncThroughAnswers(open(args, operands[0], operands[2]), operands[1], flagBoolean(args, "dry-run"));
     const opened = open(args, operands[0], operands[2]);
     const stepId = operands[1];
     if (stepId === undefined) throw new HikyakuError("ステップを指定してください");
@@ -159,7 +167,7 @@ register({
         `ステップ: ${opened.skill.steps.map((step) => step.id).join(" / ")}`,
       );
     }
-    const notes: string[] = [];
+    const notes: string[] = copied.length === 0 ? [] : [`決定の記録（decisions.jsonl）に写しました: ${copied.join(", ")}`];
     const event = buildEvent(opened, evaluation, evaluated, args, notes);
     const after: Opened = { ...opened, ctx: { ...opened.ctx, events: [...opened.ctx.events, event] } };
     const deferred = deferredRiskRecord(opened, after, evaluated, event, args, notes);
@@ -174,6 +182,12 @@ register({
     if (evaluated.definition.localRecord === true) {
       notes.push("この記録はコミットしません（progress.local.jsonl。git の除外に入れてあります）。記録だけのコミットと push は要りません");
     }
+    if (opened.skill.skill === "through" && opened.ctx.cycle !== undefined && event.approval === "consent") {
+      const consent = consentOf(evaluated.definition, opened.ctx);
+      const reason = consent === false ? "" : consent.reason;
+      const id = recordGateConsent(opened.ctx.cycle.directory, { id: stepId, title: evaluated.definition.title, reason, input: event.input ?? "承認" }, recordMeta(stepId));
+      notes.push(`同意を決定の記録に写しました: ${id}`);
+    }
     if (deferred !== undefined) {
       // 進捗を書いたあとに積む（事項の at が done より後になり、G3・G4 の consent がこの回の事項として数える）
       const record = { ...deferred.record, at: new Date().toISOString() };
@@ -184,6 +198,14 @@ register({
     emitDirective(buildDirective(after, evaluate(after.skill, after.ctx)), { recorded: event }, `${prefix}\n\n`);
   },
 });
+
+const recordMeta = (step: string): RecordMeta => ({ step, session: process.env[CURRENT_SESSION_VARIABLE], hikyaku: pluginVersion() });
+
+/** 通し実行で、questions.md の答えを decisions.jsonl に写す（同じ決定を2か所に書かせないため） */
+function syncThroughAnswers(opened: Opened, step: string | undefined, dryRun: boolean): string[] {
+  if (dryRun || opened.skill.skill !== "through" || opened.ctx.cycle === undefined) return [];
+  return syncAnswers(opened.ctx.cycle.directory, recordMeta(step ?? ""));
+}
 
 /**
  * done の報告で、上限を超える受け入れを事後同意の事項（risk）として積むか（defers のステップ）。報告を足した後の
@@ -287,7 +309,7 @@ function buildEvent(opened: Opened, evaluation: Evaluation, evaluated: Evaluated
   }
   // 現在地のほか、完了したステップを done で報告し直せる（成果物を作り直したとき）。
   // そこから後ろはやり直しになる。現在地より後ろへは進めない
-  const redo = (evaluated.status === "complete" || evaluated.status === "skipped") && result === "done";
+  const redo = (evaluated.status === "complete" || evaluated.status === "skipped") && (result === "done" || (result === "skipped" && definition.abandons === true));
   // 割り込みのゲート（delegation）が現在地のあいだは、報告し直しも受け付けない（同意の前に作業を記録しない）
   const interrupted = evaluation.current?.definition.interrupt !== undefined && evaluation.current !== evaluated;
   if (interrupted) {
@@ -334,7 +356,7 @@ function buildEvent(opened: Opened, evaluation: Evaluation, evaluated: Evaluated
   const refused = completing ? definition.accepts?.(opened.ctx) : undefined;
   if (refused !== undefined) throw new HikyakuError(`${definition.id} の完了の条件を満たしていません: ${refused}`);
   if (definition.kind === "gate" && result === "approved") assertObjectionsSettled(opened, definition.id);
-  if (definition.kind === "gate" && (result === "approved" || result === "rejected")) assertSupervisorAnswerRecorded(opened, definition.id);
+
   if (result === "done" && !hasEvidence(definition, opened.ctx)) {
     const missing = missingRequirement(definition, opened.ctx);
     throw new HikyakuError(
@@ -350,6 +372,7 @@ function buildEvent(opened: Opened, evaluation: Evaluation, evaluated: Evaluated
     // 承認したあとに同意が要る変更が出たとき、確認として受けた承認では足りないと分かるように残す（reopens）
     const consent = consentOf(definition, opened.ctx);
     event.approval = consent !== false && consent.timing === "now" ? "consent" : "confirm";
+    Object.assign(event, definition.records?.(opened.ctx) ?? {});
   }
   recordG1Consent(opened, evaluation, evaluated, event, notes);
 
@@ -452,38 +475,6 @@ function readRiskDeclaration(definition: EvaluatedStep["definition"], result: St
     }
     event.paths = list;
   }
-}
-
-/**
- * 監督の答えで再開された子が、そのゲートの結果を報告する前に、答えを記録しているか。
- * 記録（ledger conductor-answer）が無いと、G8 のように step report だけで完了するゲートでは、子が記録を省いて進めてしまう。
- * 読むだけで、decisions.jsonl には書かない
- */
-function assertSupervisorAnswerRecorded(opened: Opened, gate: string): void {
-  const answer = childAnswer();
-  if (answer === undefined || answer.from !== "supervisor" || answer.ask !== gate || answer.token === undefined) return;
-  const cycle = opened.ctx.cycle;
-  if (cycle === undefined) return;
-  let recorded: boolean;
-  try {
-    const ledger = readLedger(cycle.directory);
-    recorded = [...ledger.items.flatMap((item) => item.decisions), ...ledger.orphans].some(
-      (record) => record.by === "supervisor" && record.token === answer.token,
-    );
-  } catch (error) {
-    throw new HikyakuError(
-      `${gate} の結果を受け付けません: 未決事項の記録を読めず、監督の答えが記録されたかを確かめられません`,
-      `${error instanceof Error ? error.message : String(error)}（hikyaku ledger list で確かめてください）`,
-    );
-  }
-  if (recorded) return;
-  throw new HikyakuError(
-    `${gate} の結果を受け付けません: 監督の答えがまだ記録されていません`,
-    [
-      "監督の答えで再開されたので、先に答えを記録してください（答えは回答の先頭のコマンドにそのまま渡す）:",
-      `  ${CLI} ledger conductor-answer ${opened.phase}${cycleArg(opened.ctx)} --input='<監督の答えの全文>'`,
-    ].join("\n"),
-  );
 }
 
 /**
@@ -714,7 +705,8 @@ register({
     "プラグイン本体の開発用です。CI（check-scripts）が実行します。",
     "",
     "scripts/lib/steps/ の各ステップに skills/<skill>/steps/<id>.md があるか、",
-    "定義に無い指示ファイルが残っていないかを検査します。",
+    "定義に無い指示ファイルが残っていないかを検査します。段階ごとに手順書をまとめたスキル（through）では、",
+    "ステップごとの節と、1ファイルの大きさの上限を見ます。",
     `区切りの定義（${Object.keys(CHECKPOINT_STEPS).join(" / ")}）が実在するステップを指しているかも見ます。`,
     "gate が承認の種類（consent。確認なら false）を持つか、gate でないステップが consent / enabled を",
     "持っていないかも検査します。",
@@ -727,6 +719,17 @@ register({
       const duplicated = ids.filter((id, index) => ids.indexOf(id) !== index);
       for (const id of new Set(duplicated)) problems.push(`${skill.skill}: ステップ ${id} が重複しています`);
       problems.push(...lintApproval(skill));
+      if (skill.manual !== undefined) {
+        for (const id of ids) {
+          const file = skill.manual[id];
+          const path = join(pluginRoot(), "skills", file ?? "");
+          const text = file !== undefined && existsSync(path) ? readFileSync(path, "utf8") : "";
+          if (!text.split("\n").some((line) => line.trim() === `## ${id}`)) problems.push(`skills/${file ?? "?"} に ${id} の節（## ${id}）がありません`);
+          const size = Buffer.byteLength(text, "utf8");
+          if (size > MANUAL_LIMIT) problems.push(`skills/${file ?? "?"} が ${size} バイトです（1段階の手順書の上限は ${MANUAL_LIMIT}）`);
+        }
+        continue;
+      }
       for (const id of ids) {
         if (!existsSync(instructionPath(skill.skill, id))) problems.push(`skills/${skill.skill}/steps/${id}.md がありません`);
       }
@@ -808,7 +811,7 @@ register({
     "  - その作業単位の次の1手が run か call（gate・done・stop なら止まってよい）。内部スキルを",
     "    呼んでいる最中なら、呼ばれたスキルの1手で判定する",
     "  - 同じターンでまだ止めていない（stop_hook_active が true なら止めない）",
-    "  - 最後の出力が、conductor の非対話規約のブロック（gate / done / blocked）で終わっていない",
+    "  - 最後の出力が、ユーザーへの問い（文末の疑問符か、答えを求める言い回し）で終わっていない",
     "",
     "判定できないとき（Hikyaku を使っていないリポジトリ、壊れた記録など）は止めません。",
     "エラーは標準エラーに書き、終了コードは 0 のままにします。",
@@ -831,13 +834,6 @@ register({
     if (reason !== undefined) process.stdout.write(`${JSON.stringify({ decision: "block", reason })}\n`);
   },
 });
-
-async function readStdin(): Promise<string> {
-  if (process.stdin.isTTY === true) return "";
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString("utf8");
-}
 
 /** PR を出したあとの修正の記録（step feedback） */
 function feedbackOf(opened: Opened): { at: string; summary: string; sources: string[] }[] {

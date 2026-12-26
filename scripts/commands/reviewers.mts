@@ -1,7 +1,6 @@
 /** pr request-reviewers — 設定に従って、作成した PR にレビュアーをアサインする */
 
 import { flagBoolean, flagString } from "../lib/args.mts";
-import { branchName } from "../lib/branch.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { ghFailure, type GhFailure } from "../lib/gh-failure.mts";
 import { fetchPrGraphql, ghRest, isGraphqlUnavailable, parsePrReviewState, parseRestPull, prRef, reviewerLogin, run } from "../lib/github.mts";
@@ -17,14 +16,6 @@ register({
   details: [
     "PR を作成した直後に、各スキルが呼びます。設定が空、またはこのフェーズのアサインが",
     "オフ（[pr] reviewers_skip）なら、gh を呼ばずに何もしません。",
-    "",
-    "どの一覧を使うかは、PR の実際のマージ先で決めます。",
-    "",
-    "  conductor ブランチ向け   [conductor] phase_reviewers",
-    "  それ以外                 [pr] reviewers（デフォルトブランチ向けの PR）",
-    "",
-    "conductor ブランチ向けを分けるのは、ユーザーのレビュアーを入れると、/hikyaku:conductor が",
-    "フェーズごとの取り込みで、レビューが付くまで止まってしまうためです。",
     "",
     "次のレビュアーには依頼しません。理由は excluded に返します。",
     "",
@@ -53,15 +44,12 @@ register({
     const phase = requirePhase(operands[0]);
     const pr = flagString(args, "pr");
     if (pr === undefined) throw new HikyakuError("--pr に PR の番号か URL を指定してください");
-    const { config, cycle } = scopeFor(args, phase, operands[1]);
+    const { config } = scopeFor(args, phase, operands[1]);
     const dryRun = flagBoolean(args, "dry-run");
-    const conductorBranch = cycle === undefined ? undefined : branchName(config.branch, "conductor", cycle);
     const settings = {
       phase,
-      conductorBranch,
       reviewers: config.pr.reviewers,
       skip: config.pr.reviewersSkip,
-      phaseReviewers: config.conductor.phaseReviewers,
     };
 
     const names = (list: unknown): string[] =>
@@ -73,20 +61,11 @@ register({
       return;
     }
 
-    /** gh の失敗。マージ先が分からなければ、どちらの一覧を依頼すればよいかも両方示す */
+    /** gh の失敗 */
     const fail = (failure: GhFailure, plan?: ReviewerPlan, number?: number): void => {
       const target = number === undefined ? `PR ${pr}` : `PR #${number}`;
-      const lists =
-        plan !== undefined
-          ? [plan.request.join(", ") || "（新しく依頼するレビュアーはいません）"]
-          : conductorBranch !== undefined
-            ? [
-                // conductor ブランチ向けに [pr] reviewers を依頼すると、監督の取り込みがレビュー待ちで止まる
-                `${conductorBranch} 向けなら [conductor] phase_reviewers: ${config.conductor.phaseReviewers.join(", ") || "（依頼しない）"}`,
-                `それ以外なら [pr] reviewers: ${config.pr.reviewers.join(", ") || "（依頼しない）"}`,
-              ]
-            : [config.pr.reviewers.join(", ")];
-      const manual = [`GitHub の ${target} の画面で、次のレビュアーに依頼してください（PR の作成者本人と依頼済みの人は除く）:`, ...lists.map((line) => `  ${line}`)].join("\n");
+      const list = plan === undefined ? config.pr.reviewers : plan.request;
+      const manual = [`GitHub の ${target} の画面で、次のレビュアーに依頼してください（PR の作成者本人と依頼済みの人は除く）:`, `  ${list.join(", ") || "（新しく依頼するレビュアーはいません）"}`].join("\n");
       emit(
         { phase, pr: number ?? null, dryRun, requested: false, applied: false, reason: failure.reason, stage: failure.stage, error: failure.error, manual },
         () => [`レビュアーの依頼をできませんでした（${failure.stage}: ${failure.error}）。PR 自体は作成済みです。`, manual].join("\n"),
@@ -145,15 +124,14 @@ register({
       try {
         requestedLogins = names((await fetchPrGraphql(config.repoRoot, state.number)).reviewRequests);
       } catch (error) {
-        // マージ先は分かっているので、依頼済みを除けないだけの一覧を示す
-        fail(ghFailure("gh api graphql", error), planReviewers({ ...settings, baseRefName: state.baseRefName, author: state.author, requested: [], reviewed: names(state.latestReviews) }), state.number);
+        // 依頼済みを除けないだけの一覧を示す
+        fail(ghFailure("gh api graphql", error), planReviewers({ ...settings, author: state.author, requested: [], reviewed: names(state.latestReviews) }), state.number);
         return;
       }
     }
 
     const plan = planReviewers({
       ...settings,
-      baseRefName: state.baseRefName,
       author: state.author,
       requested: requestedLogins!,
       reviewed: names(state.latestReviews),
@@ -202,7 +180,7 @@ function emitPlan(output: ReviewerPlan & { phase: string; pr: number | null; bas
     if (output.skipped) return `${output.phase} のレビュアーのアサインはオフです（[pr] reviewers_skip）`;
     if (output.source === "none") return "アサインするレビュアーは設定されていません";
     const lines = [
-      `${output.source === "conductor" ? "[conductor] phase_reviewers" : "[pr] reviewers"} から選びました（PR #${output.pr} → ${output.base}）`,
+      `[pr] reviewers から選びました（PR #${output.pr} → ${output.base}）`,
       output.request.length === 0
         ? "新しく依頼するレビュアーはいません"
         : `${output.dryRun ? "依頼予定（--dry-run）" : "依頼しました"}: ${output.request.join(", ")}`,

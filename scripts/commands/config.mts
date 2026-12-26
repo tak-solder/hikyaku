@@ -3,9 +3,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
-import { migrateConductor } from "../lib/config-migrate.mts";
+import { removeConductor } from "../lib/config-migrate.mts";
 import { repoRoot } from "../lib/paths.mts";
 import {
+  IGNORED_HINT,
   describeProvider,
   inspectConfigFile,
   loadConfig,
@@ -44,7 +45,7 @@ register({
     "--no-cycle はサイクルに属さない patch 用です。選択済みのサイクルも参照せず、ルート設定を返します。",
     "",
     "profile は承認ゲートとレビューの既定値をまとめて与えます。",
-    "個別キー（architecture_gate, plan_review, test_spec_review など）で上書きできます。",
+    "個別キー（architecture_gate, plan_review, code_review など）で上書きできます。",
     "--profile は what-if の確認用で、cycles.md の値より優先されます。",
     "",
     "ルート設定の ask に並べたキーは create-cycle が尋ねます。答えはそのサイクルの",
@@ -80,6 +81,7 @@ register({
 
     const retired = config.retired.map((error) => error.message);
     for (const error of config.retired) warn(`${error.message}（v3 の作業では止まります）`);
+    for (const name of config.ignored) warn(`${name} は廃止したので効きません。${IGNORED_HINT}`);
 
     emit({ ...config, retired, cycle: opened?.context.name, cycleSource: opened?.context.source, unsafeSplit, deferredConsent: deferred }, () => {
       const lines: string[] = [];
@@ -98,7 +100,7 @@ register({
         "  G1 user-stories      常に有効（同意）",
         `  G2 codebase-survey   ${onOff(config.gates.codebaseSurvey)}`,
         `  G3 設計案の選択      ${onOff(config.gates.designChoice)}（差し戻しからの再設計の回と、options の申告が上限を超える・重い領域に当たる・欠けている回は同意で常に有効）`,
-        `  G4 architecture      ${onOff(config.gates.architecture)}（差し戻しからの再設計の回と、設計が G3 の申告に無い重い領域・外との境界に触れる回は同意で常に有効）`,
+        `  G4 architecture      ${onOff(config.gates.architecture)}（差し戻しからの再設計の回と、設計が G3 の申告に無い重い領域・外との境界に触れる回、運用する人の行動を変える回は同意で常に有効）`,
         `  G7 plan（単独）      ${onOff(config.gates.plan)}`,
         `  G10 昇格             ${onOff(config.gates.promotion)}（decisions・constraints の変更か、ユーザーが決める未決の事項がある回は同意で常に有効）`,
         "  ※ G6 tasklist・issue 変更 / G8 plan+test-spec は profile の管轄外で常に有効",
@@ -108,7 +110,6 @@ register({
         `  architecture_review  ${onOff(config.reviews.architecture)}`,
         `  tasklist_review      ${onOff(config.reviews.tasklist)}`,
         `  plan_review          ${onOff(config.reviews.plan)}`,
-        `  test_spec_review     ${onOff(config.reviews.testSpec)}`,
         `  code_review          ${onOff(config.reviews.code)}`,
         `  security_review      ${config.reviews.security}`,
         `  retrospective        ${config.reviews.retrospective}`,
@@ -174,47 +175,34 @@ register({
 
 register({
   name: "config migrate",
-  summary: "リポジトリルートの .hikyaku.config にある v2 の conductor の設定を、v3 の形に移す",
-  usage: "hikyaku config migrate [--drop] [--dry-run] [--json]",
+  summary: "リポジトリルートの .hikyaku.config から、廃止した [conductor] の設定を消す",
+  usage: "hikyaku config migrate [--dry-run] [--json]",
   writes: true,
-  options: ["drop"],
+  options: [],
   details: [
-    "v2 の [conductor] はプロバイダごとにモデルを分けていました。v3 は [conductor] model と [conductor.models] だけです。",
-    "  [conductor.claude] model          → [conductor] model",
-    "  [conductor.claude.models]         → [conductor.models]",
-    "  [conductor] provider・[conductor.codex]（model / models）→ 削除（移し先が無い）",
+    "[conductor] と [conductor.*] のテーブル、[pr] reviewers_skip の \"conductor\" を消します。4.0.0 で廃止したので、残っていても効きません。",
+    "書き換えは行単位の最小限で、ほかのテーブルとコメントは変えません。書き換えたあとの内容を解析し直し、ほかの値が",
+    "変わっていないことを確かめてから書きます。",
     "",
-    "--drop は、変換せずに旧キーを消すだけにします（claude の値も取り込まない）。取り込まないと決めたときに使います。",
-    "旧キーが残っていると、ルートの設定を読む全てのコマンドが止まります。",
-    "",
-    "移し先（[conductor] model、[conductor.models] のキー）に別の値が既にあるときは、上書きせずに止めて衝突を示します。",
-    "何も書き込みません。どちらを残すか決めて片方を手で消すか、--drop を使ってください。",
-    "書き換えは行単位の最小限で、旧キーの行・テーブルを消し、移す値を足すだけです（コメントや他のテーブルは変えません）。",
-    "書き換えたあとの内容を解析し直し、旧キーが残っていないことと、移した値が合っていることを確かめてから書きます。",
-    "",
-    "対象はリポジトリルートの .hikyaku.config だけです。サイクルの .hikyaku.config に残った旧キーは、",
-    "閉じたサイクルなら読み飛ばされます。進行中のサイクルに残っていれば、同じ形に手で書き換えてください。",
-    "--dry-run は書かずに、変換の前後（どのキーをどうするか）だけを表示します。",
+    "対象はリポジトリルートの .hikyaku.config だけです。サイクルの .hikyaku.config に残っていれば、手で消してください。",
+    "--dry-run は書かずに、何を消すかだけを表示します。",
   ].join("\n"),
   run: ({ args }) => {
     const path = join(repoRoot(), ".hikyaku.config");
     if (!existsSync(path)) {
       throw new HikyakuError(`リポジトリルートに .hikyaku.config がありません: ${path}`, "/hikyaku:init を実行して生成してください。");
     }
-    const drop = flagBoolean(args, "drop");
     const dryRun = flagBoolean(args, "dry-run");
-    const result = migrateConductor(readFileSync(path, "utf8"), { drop });
+    const result = removeConductor(readFileSync(path, "utf8"));
     if (result.changed && !dryRun) writeFileSync(path, result.content, "utf8");
-    for (const note of result.notes) warn(note);
-    emit({ path, drop, changed: result.changed, written: result.changed && !dryRun, changes: result.changes, notes: result.notes }, () => {
-      if (!result.changed) return `${path} に、v2 の [conductor] の設定（provider / [conductor.claude] / [conductor.codex]）はありません。`;
-      const lines = [path, drop ? "旧キーを消します（取り込まない）:" : "v2 の [conductor] の設定を移します:"];
-      for (const change of result.changes) {
-        const value = change.value === undefined ? "" : ` = ${change.value}`;
-        lines.push(change.action === "move" ? `  ${change.from}${value} → ${change.to}` : `  ${change.from}${value} → 削除`);
-      }
-      lines.push(dryRun ? "(--dry-run のため書き込んでいません)" : "書き換えました。差分を確認してコミットしてください。");
-      return lines.join("\n");
+    emit({ path, changed: result.changed, written: result.changed && !dryRun, removed: result.removed }, () => {
+      if (!result.changed) return `${path} に、廃止した [conductor] の設定はありません。`;
+      return [
+        path,
+        "廃止した設定を消します:",
+        ...result.removed.map((name) => `  ${name}`),
+        dryRun ? "(--dry-run のため書き込んでいません)" : "書き換えました。差分を確認してコミットしてください。",
+      ].join("\n");
     });
   },
 });
@@ -247,7 +235,7 @@ register({
     "示す問題:",
     "  - 存在しないキー（綴りの近いキーがあれば「もしかして」で候補を添える）",
     "  - 型の誤り・値の範囲外（使用できる値を添える）",
-    "  - 廃止したキー（移行先を案内する）",
+    "  - 廃止したキー（移行先を案内する）。廃止した [conductor] は読み飛ばすので、警告だけを出す",
     "  - その設定ファイルには書けないキー（サイクル設定の profile、ルート設定の [consent] など）",
     "  - キー同士の関係（[context] の merge_ratio < estimate_ratio など）。ほかの問題が無いときだけ、",
     "    実際に読み込んで確かめる。サイクルの設定はルートの設定に重ねた結果で確かめる",
@@ -266,9 +254,10 @@ register({
 
     const files: InspectedFile[] = [];
     const rootInspection = inspectConfigFile(repoConfigPath, "root");
-    const rootFile: InspectedFile = { path: repoConfigPath, scope: "root", problems: rootInspection.problems.map((problem) => ({ ...problem, severity: "error" })) };
+    const rootFile: InspectedFile = { path: repoConfigPath, scope: "root", problems: rootInspection.problems.map((problem) => ({ ...problem, severity: problem.kind === "ignored" ? "warning" : "error" })) };
     files.push(rootFile);
-    if (rootFile.problems.length === 0) rootFile.problems.push(...loadProblems(() => loadConfig({ root: rootFlag, allowMissingRoot: true })));
+    const rootFailed = (): boolean => rootFile.problems.some((problem) => problem.severity === "error");
+    if (!rootFailed()) rootFile.problems.push(...loadProblems(() => loadConfig({ root: rootFlag, allowMissingRoot: true })));
 
     // HIKYAKU_ROOT はルートの設定に問題があっても引けるかぎり引き、サイクルの設定も検査する
     const declared = rootInspection.table?.["hikyaku_root"] ?? rootInspection.table?.["doc_root"];
@@ -288,12 +277,12 @@ register({
         problems: inspectConfigFile(path, "cycle").problems.map((problem) => ({
           ...problem,
           // 閉じたサイクルの読み込みが読み飛ばすもの（知らないキーと v3 で廃止したキー）だけを警告にする
-          severity: closed && (problem.kind === "unknown" || problem.kind === "retired") ? "warning" : "error",
+          severity: problem.kind === "ignored" || (closed && (problem.kind === "unknown" || problem.kind === "retired")) ? "warning" : "error",
         })),
       };
       // ルートの設定に問題があると、重ねた結果の問題がどちらのものか分からないので確かめない。
       // 閉じたサイクルの知らないキーは読み込みも読み飛ばすので、それだけなら確かめる
-      if (file.problems.every((problem) => problem.severity === "warning") && rootFile.problems.length === 0) {
+      if (file.problems.every((problem) => problem.severity === "warning") && !rootFailed()) {
         file.problems.push(...loadProblems(() => loadConfig({ root: rootFlag, cycleDir: directory, closedCycle: closed })));
       }
       files.push(file);

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { HikyakuError } from "../scripts/lib/errors.mts";
-import { type BuildRecord, blockedBuilds, directDependentCounts, graphEdges, isLegacyTasklist, nextBuildId, orderForStart, parseTasklist, readyBuilds, renderGraph, renderTasklistFile, validateGraph } from "../scripts/lib/tasklist.mts";
-import { build } from "./helpers.mts";
+import { type BuildRecord, blockedBuilds, directDependentCounts, graphEdges, isLegacyTasklist, nextBuildId, orderForStart, parseTasklist, readyBuilds, renderGraph, renderTasklistFile, serialChains, validateGraph } from "../scripts/lib/tasklist.mts";
+import { build, cli, succeeds, workspace, write } from "./helpers.mts";
 
 test("tasklist: ビルド ID と依存 ID の接頭辞・ゼロ埋めを同じように正規化する", () => {
   const source = `| buildID | title | 予測ピーク | dependencies | PR |
@@ -192,4 +194,52 @@ test("tasklist: 並行するビルドの done はコンフリクトせず、マ�
 
 test("tasklist: tasklist.md に色の凡例を載せる", () => {
   assert.match(renderTasklistFile("001-test", [build("1")]), /紫: 完了（merged）/);
+});
+
+// ---------------------------------------------------------------------------
+// serialChains（直列だけの鎖）と、複数のビルドの一括の追加
+
+const chainBuild = (id: string, dependsOn: string[], pr = ""): BuildRecord => ({ id, title: `b${id}`, peak: 200_000, dependsOn, pr });
+
+test("serialChains: 分けても並行が増えない直列の依存だけを鎖にする", () => {
+  assert.deepEqual(serialChains([chainBuild("1", []), chainBuild("2", ["1"]), chainBuild("3", ["1", "2"])]), [["1", "2", "3"]], "経由して届く依存は除く");
+  assert.deepEqual(serialChains([chainBuild("1", []), chainBuild("2", ["1"]), chainBuild("3", ["1"])]), [], "分岐は並行に進められる");
+  assert.deepEqual(serialChains([chainBuild("1", []), chainBuild("2", []), chainBuild("3", ["1", "2"]), chainBuild("4", ["3"])]), [["3", "4"]]);
+  assert.deepEqual(serialChains([chainBuild("1", [], "#1"), chainBuild("2", ["1"]), chainBuild("3", ["2"])]), [["2", "3"]], "完了したビルドは含めない");
+});
+
+test("CLI: tasklist add --from は新しいビルド同士の依存を含む一覧と鎖を、書き込まずに示せる", (t) => {
+  const directory = workspace(t, true);
+  const tasklist = join(directory, "docs/hikyaku/cycles/001-test/tasklist.md");
+  write(directory, "builds.json", JSON.stringify([
+    { title: "API", peak: "320k" },
+    { title: "画面", peak: "280k", deps: ["new:1"] },
+  ]));
+  const dry = succeeds(directory, "tasklist", "add", "001", "--from", "builds.json", "--dry-run");
+  assert.match(dry, /build-02（予測ピーク: 280k \/ 依存: build-01）/);
+  assert.match(dry, /直列だけの鎖[\s\S]*build-01 → build-02/);
+  assert.equal(existsSync(tasklist), false);
+
+  const written = JSON.parse(succeeds(directory, "tasklist", "add", "001", "--from", "builds.json", "--json"));
+  assert.deepEqual(written.serialChains, [["1", "2"]]);
+  assert.deepEqual(written.changed.map((build: BuildRecord) => build.dependsOn), [[], ["1"]]);
+
+  for (const [content, message] of [
+    ['[{"title":"x","dep":["1"]}]', /知らないキーがあります: dep/],
+    ['[{"title":"x","deps":["new:2"]}]', /範囲の外/],
+    ['{"title":"x"}', /1件以上の配列/],
+  ] as const) {
+    write(directory, "bad.json", content);
+    const bad = cli(directory, "tasklist", "add", "001", "--from", "bad.json");
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, message);
+  }
+  assert.match(cli(directory, "tasklist", "add", "001", "--from", "builds.json", "--title", "x").stderr, /一緒に使えません/);
+
+  // 分割: 元のビルドの更新と新しいビルドを1回で示せる。書いていない項目は変えない
+  write(directory, "split.json", JSON.stringify([{ id: "2", peak: "200k" }, { title: "画面の後半", peak: "210k", deps: ["new:1"] }]));
+  const split = JSON.parse(succeeds(directory, "tasklist", "add", "001", "--from", "split.json", "--dry-run", "--json"));
+  assert.deepEqual(split.builds.map((build: BuildRecord) => [build.id, build.title, build.peak, build.dependsOn]), [
+    ["1", "API", 320_000, []], ["2", "画面", 200_000, ["1"]], ["3", "画面の後半", 210_000, ["2"]],
+  ]);
 });

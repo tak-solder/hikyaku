@@ -1,5 +1,5 @@
 /**
- * G10 の同意と確認の区分（build-11）— 同意が要る変更の判定と、G10・write・conductor での扱い
+ * G10 の同意と確認の区分（build-11）— 同意が要る変更の判定と、G10・write での扱い
  */
 
 import assert from "node:assert/strict";
@@ -132,6 +132,9 @@ function closeWorkspace(t: TestContext, profile = "standard"): string {
   writeFileSync(guide, readFileSync(guide, "utf8").replace(/^\| *decisions *\|.*$/m, "| decisions | hikyaku | `docs/adr/` | ADR |"));
   write(directory, ADR, ACCEPTED);
   write(directory, `${CYCLE}/design/design-delta.md`, "# 設計差分\n\n- ADR `20261101-cache-layer.md`\n");
+  // 既存の決まりの見直し（docs review）は doc-review.test.mts で確かめるので、見直すものが無かったことにする
+  write(directory, ".git/info/exclude", "/.tmp/\n");
+  write(directory, ".tmp/hikyaku-docs-review-001-test.json", '{"candidates":[],"decisions":{}}\n');
   // close-cycle の記録の基準は「最初の記録の1秒前までのコミット」なので、architect のコミットはそれより前にする
   commit(directory, "architect", new Date(Date.now() - 60_000).toISOString());
   return directory;
@@ -358,19 +361,21 @@ test("cycle close: ユーザーが決める事項に決定が無ければ止め�
   succeeds(directory, "cycle", "close", "001", "--summary", "テスト");
 });
 
-test("cycle close: 監督に委ねたまま決定の無い事項も、ユーザーが決めるまで止める（決める場が close にはもう無いため）", (t) => {
+test("cycle close: 以前の版で監督に委ねたまま残った事項も、ユーザーが決めるまで止める", (t) => {
   const directory = closeWorkspace(t, "express");
-  const id = openItem(directory, "build-01", "supervisor", "close", "監督に委ねた懸念");
+  const id = "build-01.1-aaaa";
+  write(directory, `${CYCLE}/build-01/decisions.jsonl`, `${JSON.stringify({ record: "open", at: "2026-01-01T00:00:00.000Z", id, unit: "build-01", type: "question", summary: "監督に委ねた懸念", when: "close", who: "supervisor" })}\n`);
   const refused = cli(directory, "cycle", "close", "001", "--summary", "テスト", "--dry-run");
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, new RegExp(id));
+  assert.match(succeeds(directory, "ledger", "list", "001"), /監督（廃止）/);
   succeeds(directory, "ledger", "decide", "close", id, "001", "--decision", "decided", "--by", "user", "--input", "次のサイクルへ持ち越す");
   succeeds(directory, "cycle", "close", "001", "--summary", "テスト", "--dry-run");
 });
 
 test("ledger open: risk の事項は who=user だけ（受け入れたリスクはユーザーが決める）", (t) => {
   const directory = closeWorkspace(t, "express");
-  for (const who of ["supervisor", "ai:build-01"]) {
+  for (const who of ["ai:build-01"]) {
     const refused = cli(directory, "ledger", "open", "build-01", "001", "--type", "risk", "--who", who, "--when", "close", "--summary", "x");
     assert.equal(refused.status, 1, who);
     assert.match(refused.stderr, /risk の事項の決める人は user だけ/);

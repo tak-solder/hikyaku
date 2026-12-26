@@ -28,10 +28,9 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr ready {phase} {cycle} --pr {
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr request-reviewers {phase} {cycle} --pr {PR の URL}
 ```
 
-Ready にするかは CLI が設定と実行元から決める。gh が使えずにできなかったこと（出力の `applied` が `false`）は、
+Ready にするかは CLI が設定から決める。gh が使えずにできなかったこと（出力の `applied` が `false`）は、
 止めずに `manual`（ユーザーが代わりに行うこと）を伝え、公開の完了を報告してよい。終了コードが 1 なら
-`failed` を報告し、エラーと再実行のコマンドを伝えて止まる。conductor の子で PR を作れなければ（認証が無い・権限が
-無いなど）、非対話規約に従って blocked で代行を頼む（下書きは消さずに残す）。
+`failed` を報告し、エラーと再実行のコマンドを伝えて止まる（PR の本文の下書きは消さずに残す）。
 
 - [ ] PR が既に開いていた（統合の回などで、作り直していない）なら、本文の事実の節をいまの差分で作り直す。
   人が書いた部分は残り、GitHub の API で本文を変えるだけなので、コミットも push もしない

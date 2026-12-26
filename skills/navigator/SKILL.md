@@ -13,7 +13,7 @@ argument-hint: "[{cycle}]"
 ```
 /hikyaku:navigator     → 状態を読んで次の一手を提案する  ← あなたはここ
       ↓（ユーザーが選ぶ）
-/hikyaku:init / create-cycle / planner / architect / builder / close-cycle / conductor
+/hikyaku:init / create-cycle / planner / architect / builder / close-cycle
 ```
 
 ## 原則
@@ -54,6 +54,15 @@ git status --porcelain
 `config` の `cycle` / `cycleSource` が、このチェックアウトで作業中のサイクル（ブランチ名か
 `.hikyaku.local` から決まる）。決められなければ `cycle` は無い。それで構わない。
 
+- [ ] 期日の過ぎた・近い再評価条件を取る
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" revisits --json
+```
+
+`revisits` が空でなければ、状態の表の下に「見直しの期日」として1件1行で示す（何を・いつまでに・どの文書か）。扱うには
+新しいサイクルか、進行中の企画に入れる。どれにするかはユーザーが決める。
+
 - [ ] 各サイクルの詳細を取る
 
 ```bash
@@ -90,7 +99,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step where {cycle} --json
 | `building` かつ `returned` あり | `cycle status` の `suggestion`（差し戻し元を指定した architect） |
 | `step where` に `kind` が `run` / `gate` / `call` の作業単位がある | 途中の手順の再開: 下の表でその作業単位のスキルを起動する |
 | `planning` | `/hikyaku:planner {cycle}` |
-| `architecting` | `/hikyaku:architect {cycle}`。ARCHITECT から最後のビルドまで任せたいなら `/hikyaku:conductor {cycle}` も候補 |
+| `architecting` | `/hikyaku:planner {cycle}`（通し実行にできるかをスクリプトが判定し、できれば設計から PR まで進める）。フェーズごとに自分で進めるなら `/hikyaku:architect {cycle}` |
 | `building` かつ `resumeAt` が `build-NN/…` | 途中で止まったビルドの再開: `/hikyaku:builder {cycle} {NN}` |
 | `building` かつ `next` の `available` が1件以上 | `/hikyaku:builder {cycle} {NN}`。複数あれば並行して進められる |
 | `building` かつ `inProgress` のビルドのブランチに今居る | そのビルドの再開: `/hikyaku:builder {cycle} {NN}` |
@@ -105,6 +114,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step where {cycle} --json
 |---|---|
 | `plan` | `/hikyaku:planner {cycle}` |
 | `architect` | `/hikyaku:architect {cycle}` |
+| `through` | `/hikyaku:planner {cycle}`（通し実行の再開） |
 | `build-NN` | `/hikyaku:builder {cycle} {NN}` |
 | `close` | `/hikyaku:close-cycle {cycle}` |
 | `create` | `/hikyaku:create-cycle {cycle}`（作成済みのサイクルの手順の再開。PLAN へ進むかの確認か、単独で終える PR） |
@@ -175,8 +185,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step where {cycle} --json
 - 着手可能なビルドが複数あるときは、ビルドを付けずに `/hikyaku:builder {cycle}` を起動する。
   builder がどのビルドに着手するかを尋ねる。並行して進めたい残りのビルドは、別のセッションで
   `/hikyaku:builder {cycle} {NN}` を実行するよう添える（1ビルド = 1セッションで進めるため）
-- `architecting` は architect を起動する。ARCHITECT から最後のビルドまで任せる `/hikyaku:conductor {cycle}`
-  もあることを一言添える
+- `architecting` は planner を起動する。フェーズごとに自分で進める `/hikyaku:architect {cycle}` もあることを一言添える
 
 **新しいサイクルを始める**: `/hikyaku:planner` を引数なしで起動する（サイクルの作成も代行する）。
 未初期化なら代わりに `/hikyaku:init` を起動する。

@@ -6,7 +6,6 @@ import { FACTS_BEGIN, FACTS_END, replaceFacts } from "../scripts/commands/pr-bod
 import { cli, succeeds, workspace, write } from "./helpers.mts";
 
 // pr body: PR 本文に貼る事実の節をまとめて出し、同意の決定が足りなければ止める
-delete process.env["HIKYAKU_CONDUCTOR_CHILD"];
 
 function openItem(directory: string, type: string, summary: string): string {
   const output = succeeds(

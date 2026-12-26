@@ -14,7 +14,7 @@ import {
   type ReviewKind,
   type ReviewProviderSource,
 } from "../lib/config.mts";
-import { shellQuote } from "../lib/conductor.mts";
+import { shellQuote } from "../lib/shell.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { gitPath, originHeadRef } from "../lib/git.mts";
 import { emit, table } from "../lib/output.mts";
@@ -38,7 +38,7 @@ import {
   type ReviewPlan,
 } from "../lib/review.mts";
 import { requirePhase, resolvePrBase, scopeFor, type Scope } from "../lib/stack.mts";
-import { isPatchPhase, type Phase } from "../lib/branch.mts";
+import type { Phase } from "../lib/branch.mts";
 
 function requireKind(raw: string | undefined): ReviewKind {
   if (raw === undefined || !(REVIEW_KINDS as string[]).includes(raw)) {
@@ -75,8 +75,8 @@ async function resolve(args: ParsedArgs, operands: string[]): Promise<Resolved &
   const kind = requireKind(operands[0]);
   const phase = requirePhase(operands[1]);
   rejectSelf(args);
-  if (kind !== "doc" && !phase.startsWith("build-") && !isPatchPhase(phase)) {
-    throw new HikyakuError(`${kind} のレビューはビルド（build-NN）と patch でだけ実行します: ${phase}`);
+  if (kind !== "doc" && !phase.startsWith("build-")) {
+    throw new HikyakuError(`${kind} のレビューはビルド（build-NN）でだけ実行します: ${phase}`);
   }
   const scope = scopeFor(args, phase, operands[2]);
   const { config } = scope;
@@ -216,7 +216,7 @@ register({
     "レビューの対象はコミット済みの差分です。実行する前にローカルでコミットしてください。",
     "",
     "  --round <n>   何回目のレビューか（既定 1）。max_rounds を超えるとエラーにします",
-    "  --context     doc のときだけ。doc-reviewer に渡す context（plan / test-spec など）",
+    "  --context     doc のときだけ。doc-reviewer に渡す context（plan / agreement など）",
     "  --files       doc のときだけ。レビューするファイルと関連ファイルをカンマ区切りで",
     "",
     "起動するコマンド:",
@@ -241,10 +241,9 @@ register({
     const resolved = await resolve(args, operands);
     const { plan, scope, phase } = resolved;
     const { config } = scope;
-    // サイクルに属さない patch の出力は .git/hikyaku/reviews/patch/<phase>/ に置く
-    const cycle = scope.cycle ?? (isPatchPhase(phase) ? "patch" : undefined);
+    const cycle = scope.cycle;
     if (cycle === undefined) {
-      throw new HikyakuError("レビューはサイクルの中か patch で実行します");
+      throw new HikyakuError("レビューはサイクルの中で実行します");
     }
     if (plan.mode === "agent") {
       throw new HikyakuError(
@@ -392,7 +391,7 @@ function buildPrompt(args: ParsedArgs, resolved: Resolved, config: ResolvedConfi
   return securityPrompt({
     guide: readFileSync(guidePath, "utf8"),
     baseRef: resolved.base?.ref ?? resolved.base?.name ?? "",
-    buildDirectory: isPatchPhase(phase) ? undefined : join(scope.context?.directory ?? "", phase),
+    buildDirectory: join(scope.context?.directory ?? "", phase),
     triggers: config.security.triggers,
   });
 }
@@ -456,7 +455,7 @@ register({
   maxOperands: 1,
   details: [
     "全サイクル（引数があればそのサイクル）の progress.jsonl から、中間レビュー（planner の review・",
-    "architecture-review・tasklist-review・plan-review・test-spec-review）の done に添えた",
+    "architecture-review・tasklist-review・plan-review）の done に添えた",
     "--findings / --adopted を集め、ステップごとに回数・指摘の件数・反映した件数・採用率を返します。",
     "",
     "件数の無い done（記録を始める前の報告）は「件数なし」として回数にだけ数え、採用率には入れません。",

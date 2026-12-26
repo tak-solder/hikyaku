@@ -18,6 +18,7 @@ import { INIT_STEPS } from "./init.mts";
 import { PATCH_STEPS } from "./patch.mts";
 import { PLANNER_STEPS } from "./planner.mts";
 import { RETROSPECTIVE_STEPS } from "./retrospective.mts";
+import { THROUGH_STEPS } from "./through.mts";
 import { TOKEN_GUIDE_STEPS } from "./token-guide.mts";
 
 export const SKILL_STEPS: SkillSteps[] = [
@@ -31,6 +32,7 @@ export const SKILL_STEPS: SkillSteps[] = [
   RETROSPECTIVE_STEPS,
   TOKEN_GUIDE_STEPS,
   PATCH_STEPS,
+  THROUGH_STEPS,
 ];
 
 export function stepsOf(skill: string): SkillSteps | undefined {
@@ -48,5 +50,6 @@ export function ownerOf(phase: Phase): { skill: SkillSteps; directory: string } 
 
 /** ステップの指示ファイル */
 export function instructionPath(skill: string, step: string): string {
-  return join(pluginRoot(), "skills", skill, "steps", `${step}.md`);
+  const manual = stepsOf(skill)?.manual?.[step];
+  return manual === undefined ? join(pluginRoot(), "skills", skill, "steps", `${step}.md`) : join(pluginRoot(), "skills", manual);
 }

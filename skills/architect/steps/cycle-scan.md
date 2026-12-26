@@ -7,12 +7,13 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" cycle list --active
 ```
 
 - [ ] `cycle-scanner` エージェントを起動する
+  - 値 `scannerModel` が null でなければ、そのモデルを指定して起動する（`[agents] cycle_scanner`。null なら指定しない）
   - 渡す情報: 今回の `user-stories.md` のパス / 走行中サイクルのディレクトリ一覧 / `document-guide.md` のパス
   - 出力フォーマットは `${CLAUDE_PLUGIN_ROOT}/agents/cycle-scanner.md` を参照
-- [ ] 重複が報告されたら、ユーザーに提示して方針を確認する（ask: overlap）
+- [ ] 重複が報告されたら、ユーザーに提示して方針を確認する
   - 設計を分ける / どちらかに寄せる / そのまま進める
 - [ ] 相手のサイクルに寄せる（相手のマージを前提に設計する）と決まったら、依存を記録する。このサイクルのビルドは、
-  相手の全ビルドの完了の記録がこのツリーに入るまで待機になる（`next`・`start`・`conductor slots` が理由を返す）。
+  相手の全ビルドの完了の記録がこのツリーに入るまで待機になる（`next`・`start` が理由を返す）。
   issue.md に「着手の条件」を自由文で書かない（スクリプトが読めない）。相手を自分に寄せる場合は、相手のサイクルの
   依存はそのサイクルの architect が決めるので、ここでは記録しない
 

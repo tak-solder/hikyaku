@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { buildDirName, isComplete, normalizeBuildId, type BuildRecord } from "./tasklist.mts";
 import type { CycleRecord } from "./cycles.mts";
 import { checkEscalation } from "./escalation.mts";
+import { throughActive } from "./through.mts";
 
 export type DerivedPhase =
   | "planning"
@@ -42,6 +43,8 @@ export interface CycleState {
   mergePending: string[];
   /** 作業ツリーに差し戻しの記録があれば、その内容。無ければ undefined */
   returned?: ReturnRecord | undefined;
+  /** 通し実行の途中。続きは planner が拾う */
+  through?: true;
 }
 
 /**
@@ -147,6 +150,7 @@ export function deriveState(
       resumeAt: firstMissing(planArtifacts),
       builds,
       mergePending,
+      ...(throughActive(cycleDirectory) ? { through: true as const } : {}),
     };
   }
 
@@ -156,6 +160,7 @@ export function deriveState(
       phase: "architecting",
       artifacts: architectArtifacts,
       resumeAt: firstMissing(architectArtifacts) ?? "tasklist.md（ビルドが1件も登録されていません）",
+      ...(builds.length === 0 && throughActive(cycleDirectory) ? { through: true as const } : {}),
       builds,
       mergePending,
     };
@@ -228,6 +233,7 @@ export function suggestCommand(phase: DerivedPhase, cycle: string): string {
  * 差し戻し元を読めなければビルドを付けない（architect が記録を読んで確かめる）
  */
 export function suggestFor(state: CycleState, cycle: string): string {
+  if (state.through === true) return `/hikyaku:planner ${cycle}`;
   if (state.returned === undefined) return suggestCommand(state.phase, cycle);
   const build = state.returned.buildId;
   return build === undefined
@@ -237,6 +243,7 @@ export function suggestFor(state: CycleState, cycle: string): string {
 
 /** 表示用のフェーズ。差し戻し中はフェーズの値を変えずに注記する */
 export function phaseLabel(state: CycleState): string {
+  if (state.through === true) return "through（通し実行の途中）";
   if (state.returned === undefined) return state.phase;
   const build = state.returned.buildId;
   return `${state.phase}（差し戻し中${build === undefined ? "" : `: ${buildDirName(build)}`}）`;

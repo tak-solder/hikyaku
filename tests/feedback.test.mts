@@ -78,7 +78,7 @@ test("summarizeProgress: ゲートの時間は同じファイルの直前の記�
 
 test("summarizeProgress: 直前の記録が別のスキルなら数えない（内部スキルの作業をゲートの待ちに数えない）", () => {
   const summary = summarizeProgress([[
-    event("2026-11-01T10:00:00Z", "builder", "test-spec-review", "done"),
+    event("2026-11-01T10:00:00Z", "builder", "plan-review", "done"),
     event("2026-11-01T10:05:00Z", "build-manager", "update", "done"),
     event("2026-11-01T10:45:00Z", "build-manager", "write", "done"),
     event("2026-11-01T10:50:00Z", "builder", "G8", "approved"),
@@ -115,7 +115,7 @@ test("summarizeProgress: 先頭・restart の直後・差が負・読めない�
 
 test("summarizeProgress: 同じゲートの rejected の直後（手直しの時間）は数えない", () => {
   const summary = summarizeProgress([[
-    event("2026-11-01T09:50:00Z", "builder", "test-spec-review", "done"),
+    event("2026-11-01T09:50:00Z", "builder", "plan-review", "done"),
     event("2026-11-01T10:00:00Z", "builder", "G8", "rejected"),
     event("2026-11-01T13:00:00Z", "builder", "G8", "approved"),
   ]]);

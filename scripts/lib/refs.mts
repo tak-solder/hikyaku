@@ -49,7 +49,7 @@ export function refUrl(raw: string): string | undefined {
 }
 
 /**
- * PR 本文に入れるサイクルの issue への参照行（close は Closes、ほかは Refs）。参照が無い・外部への参照でない・
+ * PR 本文に入れるサイクルの issue への参照行（close と通し実行は Closes、ほかは Refs）。参照が無い・外部への参照でない・
  * target が none なら空。クローズキーワードは #12 か URL しか解釈しないので、Markdown リンクにしない
  */
 export function cycleRefLine(target: string, reference: string, phase: string): string {
@@ -57,5 +57,5 @@ export function cycleRefLine(target: string, reference: string, phase: string): 
   const url = refUrl(reference);
   const subject = number !== undefined ? `#${number}` : url !== undefined && /^https?:\/\//.test(url) ? url : undefined;
   if (target === "none" || subject === undefined) return "";
-  return `${phase === "close" ? "Closes" : "Refs"} ${subject}`;
+  return `${phase === "close" || phase === "through" ? "Closes" : "Refs"} ${subject}`;
 }

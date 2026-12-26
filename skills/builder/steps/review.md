@@ -42,7 +42,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run code build-{NN} {cyc
 
 `recommended` の場合、対象ビルドの `issue.md` と実際の diff が、`config --json` の
 `security.triggers` の基準に該当するか判定する。該当する場合は、code のレビューを起動したあとで、
-判定根拠を一行で示して `AskUserQuestion` で確認する（ask: security-review）。選択肢は「起動する（推奨）」と
+判定根拠を一行で示して `AskUserQuestion` で確認する。選択肢は「起動する（推奨）」と
 「起動しない」にする。外れることがあるので、ユーザーが上書きできる形にする。
 
 ```
@@ -58,8 +58,6 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run security build-{NN} 
 
   - これも `run_in_background` で起動し、code のレビューと並列に動かす。両方の完了を待ってから指摘を統合する。
     2ラウンド目以降は確認をやり直さず、`review action` が次のラウンドを返した種類を並列に起動する
-  - conductor の子ではバックグラウンドの実行が無効になっているので、code・security の順に1つずつ前景で実行する
-    （問いで止まるのは、code のレビューを終えたあと）
   - 生の出力は `.git` の中に保存され、パスと本文が返る。コミットはしない
   - **終了コード 1 は失敗であって、パス（指摘0件）ではない。** 空の結果やタイムアウトも失敗になる。
     メッセージをユーザーに報告して判断を仰ぐ
@@ -72,22 +70,29 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run security build-{NN} 
   `args.spike` が true（スパイクのサイクル）なら、実験のコードがマージされる・PR に入るという指摘は採らない（pr で
   `spike record` が外す）。実験のコードの中身への指摘は、結果（results.md）の正しさに関わるものだけを採る。
   前ラウンドの保留も確認し、未解決なら今回の指摘に含める
-- [ ] 採った指摘ごとに、重さと引いた rule（無ければ `-`）を控え、handoff の「レビューの記録」に書く
-  （重さと行の形は `${CLAUDE_PLUGIN_ROOT}/skills/close-cycle/references/persistence.md` の「レビューの記録」）
+- [ ] 妥当な指摘に重要度（高・中・低）を付け、採否を決める（基準は `${CLAUDE_PLUGIN_ROOT}/skills/close-cycle/references/persistence.md` の
+  「1. 重要度を決める」と「レビューの記録」）
+  - 高・中は直す。**低は直さない。** 直すたびに差分が増え、まれな場面への備えが積み上がって読みにくくなる
+  - plan.md の「このビルドで備えない障害・場面」に当たる指摘は採らない。ただし、本番のデータを壊す・情報が漏れるなど
+    高に当たるなら、備えないとした判断のほうを疑い、直す
+  - 直すときも、指摘の場面を塞ぐ最小の変更にする。新しい層・再試行・設定を足さない
+  - 直さなかった低の指摘は、handoff の「レビューの記録」に `見送り` を付けて書く。`pr body` が PR 本文に並べる
+- [ ] 記録する指摘ごとに、重さと引いた rule（無ければ `-`）を控え、handoff の「レビューの記録」に書く
+  （統合の回では handoff のステップが無いので、既にある handoff.md の節に足す）
 - [ ] 有効な種類ごとに、対応と次のラウンドを解決する
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review action {code|security} build-{NN} {cycle} --round {n} {判定したフラグ} --json
 ```
 
-妥当かつ承認済みスコープ内の指摘には `--has-findings`、自動修正できない懸念には `--uncertain`、
+承認済みスコープ内で直すと決めた（高・中の）指摘には `--has-findings`、自動修正できない懸念には `--uncertain`、
 前回から繰り返した指摘には `--repeated` を添える。妥当性・重複は自分で判断し、回数の比較は CLI に任せる。
 
 | action | すること |
 |---|---|
 | `done` | その種類のレビューを終える |
 | `fix` | 妥当な指摘を修正し、verify と同じ検証を通してコミットする |
-| `confirm` | 未解決の指摘を提示して対応を決める（ask: review-findings）。修正、新ビルド化、そのまま進める、から選ぶ |
+| `confirm` | 未解決の指摘を提示して対応を決める。修正、新ビルド化、そのまま進める、から選ぶ |
 
 - `deferUncertain` が true なら、自動修正できない懸念を保留する。`nextRound` があるあいだは次のレビューにも含める。
   `nextRound` が null なら、その種類のレビューを終え、懸念を未決事項として記録する（handoff の「残したこと」で扱う。

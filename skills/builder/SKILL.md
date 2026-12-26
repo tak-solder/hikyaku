@@ -60,7 +60,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" next {cycle}
 `next` がこのリポジトリの指示（instructions.md）を示したら、ビルドを選ぶ前に読み、選び方の指示があれば推奨より優先して従う。
 
 `next` が「着手中」と表示したビルドと、待機中で `ブランチあり` のビルドは、他セッションが作業している
-可能性がある。選ぶ前にユーザーに確認する（ask: build-select）。着手可能なビルドがあるのに推奨が無い
+可能性がある。選ぶ前にユーザーに確認する。着手可能なビルドがあるのに推奨が無い
 （すべてがユーザーの答えを待っている）ときも、選ぶ前に確認する。
 
 - [ ] 準備をまとめて行う（作業サイクルの記録・ブランチ・状態の確認・セッション名）
@@ -71,8 +71,8 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" start build-{NN} {cycle}
 
 出力の「次」に従う。
 
-- サイクルを決められずに候補が出たら、推測せずユーザーに尋ねて（ask: cycle）指定し直す（別サイクルへコミットする事故になる）
-- ブランチを尋ねるよう出たら（ask: branch）、現在のブランチが実行環境に割り当てられたものだと分かっていても、
+- サイクルを決められずに候補が出たら、推測せずユーザーに尋ねて指定し直す（別サイクルへコミットする事故になる）
+- ブランチを尋ねるよう出たら、現在のブランチが実行環境に割り当てられたものだと分かっていても、
   **自分で決めずに必ず尋ねる。** セッションの中からは、別の作業のブランチに紛れ込んだ状態と区別できない。
   どれが妥当かの示唆を添えずに3つを示す: 1. 規則どおり期待する名前のブランチを作る（`git switch -c {期待する名前}`）
   / 2. 現在のブランチで作業する（`--keep-branch` を付ける）/ 3. 別のブランチを指定する（切り替える）。
@@ -103,7 +103,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context build-{NN} {cycle}
 
 `overview` / `decisions` / `constraints`（実装済みの現実）は、`issue.md` の「参照する設計ドキュメント」が指す節だけを読む。
 どの節がこのビルドに効くかは、全文を読んで設計した architect が選んでいる。全文を読み直さない。
-選び漏れは plan のレビューが全文と突き合わせて拾う。実装中に指されていない制約や判断に
+選び漏れは plan のレビューが、永続ドキュメントの見出しの一覧と突き合わせて拾う。実装中に指されていない制約や判断に
 関わりそうだと感じたら、`document-guide.md`（または AGENTS.md の索引）から所在を引いて、
 その節を読んでよい。
 
@@ -123,10 +123,9 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" context build-{NN} {cycle}
 
 ### Step 3 以降: step に従って進める
 
-ここから先の手順（plan → レビュー → G8 → 実装 → 検証 → 合意との突き合わせ → コードレビュー → handoff → 振り返り → PR → 公開）は、
+ここから先の手順（plan → test-spec → レビュー → G8 → 実装 → 検証 → 合意との突き合わせ → コードレビュー → handoff → 振り返り → PR → 公開）は、
 `step next` が設定と進捗から1手ずつ返す。**手順を自分で組み立てない。** どのレビューが有効か、
-どのゲートがあるかは step が決める。統合の回（`step restart --round integrate`。完了したビルドの PR をスタック元へ取り込めなかったとき）では、
-取り込みと衝突の解消 → 検証 → 合意との突き合わせ → コードレビュー → PR → 公開だけが返る。
+どのゲートがあるかは step が決める。
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next build-{NN} {cycle}
@@ -159,7 +158,17 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step next build-{NN} {cycle}
   見込みを `[context] limit` と比べ、継続・切り替え・分割のどれかを推奨する。止まらずに推奨に従い、
   違う手を選ぶなら次のゲートの報告で見込みの値と理由を伝える（詳しくは各ステップの指示）
 
-### doc-reviewer の起動（plan-review / test-spec-review）
+### 統合の回（完了したビルドの PR がマージ先と衝突したとき）
+
+完了したビルドの PR がマージ先と衝突したか、取り込んだあとのテストが落ちて、ユーザーがその解消を求めたら、
+そのビルドのブランチで統合の回を始めてから `step next` に従う。返るのは、取り込みと衝突の解消 → 検証 →
+合意との突き合わせ → コードレビュー → PR → 公開だけ。この回を途中まで進めていれば、区切り直さない。
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step restart build-{NN} {cycle} --round integrate --reason "マージ先との衝突"
+```
+
+### doc-reviewer の起動（plan-review / agreement-review）
 
 起動方法は設定で決まる。指示ファイルの `--context` と渡す情報を使う。
 
@@ -174,12 +183,11 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review resolve doc build-{NN} {
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" review run doc build-{NN} {cycle} --context {context} --files <渡す情報のパスをカンマ区切りで>
 ```
 
-明確な不整合・網羅漏れは反映する。主観的な指摘は無視してよい。
+明確な不整合・網羅漏れのうち、重要度が高・中のものを反映する。低と主観的な指摘は反映しない。
 
 ### 完了の案内
 
 「確度: 要確認」の懸念が残る場合は、要点と未決事項の ID（handoff.md の「残したこと」）も伝える。
-conductor の子は done ブロックの本文に含める。
 
 `done` が返ったら、次の状況を案内する。`overruns` があれば、まだ伝えていない超過もここで伝える。
 

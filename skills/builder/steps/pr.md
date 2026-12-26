@@ -22,7 +22,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr body build-{NN} {cycle}
 
   終了コード 2 で止まったら、マージの前にユーザーが同意する項目に決定が足りない（ほかのフェーズで記録した項目は
   同意ゲートに出ないので、ここで見つかる）。出力の手順で一覧をユーザーに示し、項目ごとの決定を記録してから
-  （ask: deferred-consent）やり直す。conductor の子なら、PR を作らずに blocked でユーザーに上げる
+  やり直す
 - [ ] PR の本文の下書きを `.tmp/hikyaku-pr-build-{NN}.md` に書く（コミットしない。PR を作ったあと `pr create` が消す）
   - `pr body` の出力を本文の末尾にそのまま貼る（手で書き直さない）
   - 「確度: 要確認」の懸念が残る場合は、未決事項の ID と要点を本文に入れる。懸念の本文は未決事項の記録

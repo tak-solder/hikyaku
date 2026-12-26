@@ -210,7 +210,7 @@ register({
     "該当しない成分は 0 を渡します。--<成分>-basis で根拠を添えると、表の「根拠」列に入ります。",
     "",
     "判定は [context] の limit に割合を掛けた帯で決まります（hikyaku config --json の peakBands）。",
-    "  mergeHint（limit × merge_ratio）未満          統合を検討（推奨のみ）",
+    "  mergeHint（limit × merge_ratio）未満          統合を検討（推奨のみ。直列だけの依存は判定に関わらずまとめる）",
     "  mergeHint〜estimateLimit                      狙いの帯",
     "  estimateLimit（見積もりの上限。limit × estimate_ratio）超  分割を検討（原則として分割する）",
     "",

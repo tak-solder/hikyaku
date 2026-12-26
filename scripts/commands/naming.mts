@@ -22,7 +22,7 @@ register({
     "",
     "init と token-guide はサイクルに属さないため {prefix}{separator}{phase} になります。",
     "patch（patch-YYYYMM-slug）はサイクルの有無に関わらず {prefix}{separator}patch{separator}YYYYMM{separator}slug です。",
-    "進行中のサイクルの patch では、startPoint がブランチを切る元（統合ブランチ）を示します。",
+
     "",
     "**生成と検証を兼ねます。** 不一致のときは期待するブランチ名と切り替えコマンドを",
     "返すので、ブランチの作成にもこのコマンドを使ってください。名前を生成するだけの",
@@ -79,7 +79,7 @@ register({
     const { config, cycle, context } = scopeFor(args, phase, operands[1]);
     const { ok, expected, actual, parsed, base, start, startPoint, onBaseBranch, stacked, prBase } = await verifyBranch(config, phase, cycle, context);
     // サイクルのフェーズで PR のマージ先を決められないなら、ブランチ名が合っていても先へ進ませない
-    // （ok だけを見て進むと、マージ先の無いまま PR を作ろうとする。conductor の Step 2 など）
+    // （ok だけを見て進むと、マージ先の無いまま PR を作ろうとする）
     const baseResolved = context === undefined || base !== undefined;
 
     emit(
@@ -115,12 +115,9 @@ register({
         "",
       ];
 
-      if (startPoint !== base) lines.splice(3, 0, `切る元（統合ブランチ）: ${startPoint ?? "(特定できません)"}`);
       if (onBaseBranch === true) {
         lines.push(
-          startPoint === base
-            ? "デフォルトブランチに居ます。まだこのフェーズのブランチを切っていないだけなので、"
-            : "統合ブランチに居ます。まだこのフェーズのブランチを切っていないだけなので、",
+          "デフォルトブランチに居ます。まだこのフェーズのブランチを切っていないだけなので、",
           "期待する名前で作成してください。",
           "",
           `作成: git switch -c ${expected}`,
@@ -134,7 +131,7 @@ register({
           : `現在のブランチは ${parsed.cycle ?? "-"} の ${parsed.phase} を指しています。`,
         "",
         "hikyaku の規則に従ったブランチで作業してください",
-        // patch は切る元が決まっている（統合ブランチかデフォルトブランチ）。いまの HEAD から切らない。
+        // patch は切る元が決まっている（デフォルトブランチ）。いまの HEAD から切らない。
         // 切る元は origin/<base> になりうるので、上流が切る元にならないよう --no-track を付ける
         isPatchPhase(phase) && start.ref !== undefined
           ? `git switch ${expected} || git switch --no-track -c ${expected} ${start.ref}`
@@ -174,7 +171,7 @@ register({
     "  {cycle_name}  billing",
     "  {phase}       init / token-guide / create / plan / architect / build-01 / close / patch",
     "  {build_id}    01（builder のみ）",
-    "  {title}       --build-title の値（builder と patch）。conductor は未指定ならサイクルの",
+    "  {title}       --build-title の値（builder と patch）。through は未指定ならサイクルの",
     "                要約（cycles.md の要約）。他フェーズでは空",
     "",
     "空になった変数は前後の区切り文字ごと詰めます。init のようにサイクルを持たない",

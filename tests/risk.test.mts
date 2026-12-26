@@ -239,10 +239,10 @@ test("effectiveDeclaration: スタックした前フェーズのブランチで�
   assert.equal(effective.declaration?.axes.exposure, "public");
 });
 
-test("effectiveDeclaration: conductor ブランチで緩めても緩まない", (t) => {
+test("effectiveDeclaration: 企画のブランチで緩めても緩まない", (t) => {
   const directory = repoWith(t, appConfig("personal", "personal-or-secret", "low"));
   withOrigin(t, directory);
-  loosen(directory, "hikyaku/001-x/conductor", appConfig("personal", "none", "low"));
+  loosen(directory, "hikyaku/001-x/plan", appConfig("personal", "none", "low"));
   git(directory, "checkout", "-q", "-b", "hikyaku/001-x/build-02");
   const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low")));
   assert.equal(effective.declaration?.axes.data, "personal-or-secret");
@@ -261,19 +261,19 @@ test("effectiveDeclaration: base_branch を自分のブランチに書き換え�
 
 test("effectiveDeclaration: origin/HEAD が Hikyaku のブランチを指すと、その基準は読めない扱い", (t) => {
   const directory = repoWith(t, appConfig("public", "none", "low"));
-  const conductor = "hikyaku/001-x/conductor";
-  git(directory, "checkout", "-q", "-b", conductor);
+  const other = "hikyaku/001-x/architect";
+  git(directory, "checkout", "-q", "-b", other);
   put(directory, ".hikyaku.config", appConfig("personal", "none", "low"));
-  commit(directory, "conductor");
+  commit(directory, "other");
   git(directory, "checkout", "-q", "main");
-  withOrigin(t, directory, conductor);
-  git(directory, "remote", "set-head", "origin", conductor);
-  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/build-01", conductor);
+  withOrigin(t, directory, other);
+  git(directory, "remote", "set-head", "origin", other);
+  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/build-01", other);
   const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low"), "main"));
   assert.equal(effective.declaration?.axes.exposure, "public");
-  const fallback = effective.baselines.find((baseline) => baseline.branch === conductor);
+  const fallback = effective.baselines.find((baseline) => baseline.branch === other);
   assert.ok(fallback?.unavailable !== undefined);
-  assert.ok(effective.notices.some((notice) => notice.includes(conductor)));
+  assert.ok(effective.notices.some((notice) => notice.includes(other)));
 });
 
 test("effectiveDeclaration: 2つの基準が両方読めて食い違えば、作業ツリーを含めた軸ごとの最大になる", (t) => {
@@ -399,7 +399,7 @@ test("effectiveDeclaration: 基準の TOML が壊れている・値が不正な�
 test("effectiveDeclaration: 既定の命名規則の Hikyaku のブランチは、サイクルの規則が違っても基準にしない", (t) => {
   const directory = repoWith(t, appConfig("public", "none", "low"));
   withOrigin(t, directory);
-  const other = "hikyaku/002-y/conductor";
+  const other = "hikyaku/002-y/architect";
   loosen(directory, other, appConfig("personal", "none", "low"));
   git(directory, "checkout", "-q", "-b", "feat/001-x/build-01");
   const config = { ...configOf(directory, appConfig("personal", "none", "low"), other), branch: { prefix: "feat", separator: "/" } } as ResolvedConfig;

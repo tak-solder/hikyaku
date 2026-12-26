@@ -76,6 +76,8 @@ export interface ProgressEvent {
    * （LLM の引数では受け取らない）。提示のあとに書き換えた値は false（deferred-consent.mts の g1ConsentRecord）
    */
   deferredConsent?: boolean;
+  /** patch の P1 の承認で提示した、decisions・constraints の文面（diff の行）。書いた差分がこの範囲なら、P2 で尋ね直さない */
+  agreedText?: string;
   /**
    * 中間レビューの指摘の件数と、そのうち成果物に反映した件数（countsFindings のステップの done）。
    * 採らなかった指摘（主観的として無視したものも）は findings − adopted。集計は review findings が行う
@@ -146,7 +148,7 @@ export function appendProgress(unitDirectory: string, event: ProgressEvent, opti
 
 /**
  * ローカルの記録を git の除外（共通の .git/info/exclude。worktree にも効く）に入れる。
- * 未追跡のファイルとして残ると、コミットを促されたり、conductor の子の worktree を外せなくなったりする。
+ * 未追跡のファイルとして残ると、コミットを促される。
  * git を実行できなければ何もしない（記録は書く）
  */
 function excludeLocalProgress(unitDirectory: string): void {

@@ -9,7 +9,7 @@
 
 | 予測ピーク | 判定 | すること |
 |----|------|------|
-| `mergeHint` 未満（既定 400k） | 統合を検討 | 推奨のみ。依存の近いビルドとまとめられないかを見る。並行して進められるビルドが減る、PR が大きくなりすぎるなら分けたままでよい |
+| `mergeHint` 未満（既定 400k） | 統合を検討 | 推奨のみ。並行して進められるなら分けたままでよい（直列だけの依存は、判定に関わらずまとめる） |
 | `mergeHint`〜`estimateLimit`（既定 400k〜540k） | 狙いの帯 | そのまま進める |
 | `estimateLimit`（見積もりの上限）超（既定 540k） | 分割を検討 | 原則として分割する |
 
@@ -49,14 +49,20 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" tokens history
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" tokens estimate {cycle} \
   --fixed 90k --fixed-basis "実測の固定分 48k + 手順の進行分" \
-  --reading 110k --reading-basis "design-delta.md・既存の billing/ 8ファイル・共有型" \
-  --implementation 90k --implementation-basis "新規5ファイル・約600行、既存3ファイルの編集" \
-  --tests 50k --tests-basis "unit 12 シナリオ" \
+  --reading 90k --reading-basis "design-delta.md・既存の billing/ 8ファイル・共有型" \
+  --implementation 30k --implementation-basis "3つの単位を implementer に任せる（指示と報告）+ つなぎ目の編集" \
+  --tests 20k --tests-basis "全体のテストの実行 3 回" \
   --unknown 40k --unknown-basis "決済 SDK の挙動の調査" --markdown
 ```
 
 ビルドが複数のワークスペース（パッケージ）にまたがっても、セッションは1つなので1回で見積もる。
 ワークスペースごとの内訳は根拠に書く。
+
+## 直列のビルドをまとめる
+
+直列に依存するだけのビルドは、まとめた形の予測ピークが `estimateLimit` 以下なら1ビルドにする。`tasklist add` / `update` が
+「直列だけの鎖」として並べる。残してよいのは、移行の段階を別々にリリースしないと本番データを守れないときだけで、
+理由を issue.md の「予測ピーク」の下に書く。まとめた形の見積もりでは、固定費と、重なる読み込みを1回分だけ数える。
 
 ## 分割の判断（予測ピークが `estimateLimit` 超）
 

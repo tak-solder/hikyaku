@@ -38,11 +38,12 @@ import {
   repositoryFiles,
   type Harm,
 } from "../risk.mts";
-import { boundaryChanges, DESIGN_DELTA, designTouchedPaths, UNVERIFIED_NOTICE, type BoundaryChanges } from "../gate-brief.mts";
+import { operationChanges, boundaryChanges, DESIGN_DELTA, designTouchedPaths, unaskedRisks, UNVERIFIED_NOTICE, type BoundaryChanges } from "../gate-brief.mts";
 import { pluginRoot } from "../paths.mts";
 import { describeEscalationProblems } from "../escalation.mts";
 import { readReturn, RETURN_FILE } from "../phase.mts";
 import { buildDirName, loadTasklist } from "../tasklist.mts";
+import { throughAbandoned } from "../through.mts";
 import {
   currentEvents,
   currentRound,
@@ -103,6 +104,16 @@ function addedBuild(ctx: StepContext): string | undefined {
 /** 追加設計で、指摘への対応に設計の変更が要ると判断したか */
 function designChanges(ctx: StepContext): boolean {
   return roundOf(ctx) !== "add" || !skipped(ctx, "design-change");
+}
+
+/**
+ * この回で設計のレビューを終えたあとに、設計をやり直したか。レビューは1つの回に1回だけなので、やり直しても回し直さず、
+ * G4 で「レビューを経ていない変更」として分けて示す（build-manager の revisedAfterReview と同じ考え方）
+ */
+function revisedAfterReview(ctx: StepContext): boolean {
+  const events = currentEvents(ARCHITECT_STEPS, ctx.events).filter((event) => event.skill === "architect" && event.result === "done");
+  const reviewed = events.map((event) => event.step).lastIndexOf("architecture-review");
+  return reviewed !== -1 && events.slice(reviewed + 1).some((event) => ["questions", "options", "adr", "design-delta"].includes(event.step));
 }
 
 const mode = (ctx: StepContext) => ({ round: roundOf(ctx) });
@@ -199,7 +210,7 @@ function isExceeded(judged: ConsentJudgement | Exceeded): judged is Exceeded {
  * そのゲート、その回の積んだステップの最後の done 以後）があり、その前提がいまの判定の前提をすべて覆うときだけ
  * deferred。覆っていなければ（設計の文書が変わって新しい重い領域に触れた、など）その場で同意を取る。
  * 事項は design/ の decisions.jsonl 1つだけを読む。手順の位置だけを読む経路でも同じ結果を返し、G3・G4 の
- * 位置（step next・Stop フック・conductor parse の現在地）をずらさない（同意ゲートの when と同じ種類の例外）
+ * 位置（step next・Stop フック の現在地）をずらさない（同意ゲートの when と同じ種類の例外）
  */
 function timingOf(ctx: StepContext, gate: string, step: string, exceeded: Exceeded["exceeded"]): ConsentJudgement {
   const now = { timing: "now", reason: exceeded.reason } as const;
@@ -350,6 +361,9 @@ function g4Base(ctx: StepContext): ConsentJudgement | Exceeded {
   if (passedOver(ctx, "design-delta", "build-split")) return false;
   const boundary = boundaryConsent(ctx);
   if (boundary !== false) return boundary;
+  // 運用する人の行動を変えることは、承認のあとの報告ではなく、承認の前にユーザーへ示す（express で通り過ぎない）
+  if (unaskedRisks(ctx.unitDirectory).length > 0) return { timing: "now", reason: "設計に、ユーザーに尋ねていない残る危険がある" };
+  if (operationChanges(ctx.unitDirectory).length > 0) return { timing: "now", reason: "設計が運用する人の行動を変える" };
   if (effectiveDeclaration(ctx.config).incomplete) return INCOMPLETE;
   if (undeclared(ctx)) return false;
   const areas = undeclaredAreas(ctx);
@@ -363,6 +377,18 @@ function g4Base(ctx: StepContext): ConsentJudgement | Exceeded {
     };
   }
   return false;
+}
+
+/**
+ * 通し実行（through）の設計に、ユーザーの同意が要る理由。G3・G4 と同じ条件で判定する。通し実行には同意を
+ * 後へ回すゲートが無いので、事後同意を選んだサイクルでもその場の同意にする。要らなければ undefined
+ */
+export function designConsent(ctx: StepContext): string | undefined {
+  const reasons = [g3Base(ctx, true), g4Base(ctx)].flatMap((judged) => {
+    if (judged === false) return [];
+    return [isExceeded(judged) ? judged.exceeded.reason : judged.reason];
+  });
+  return reasons.length === 0 ? undefined : [...new Set(reasons)].join("。");
 }
 
 /** 基準の宣言を読めなかったこと。宣言がどこにも無く、厳しさの分からない基準も無い回は出さない（提示を変えない） */
@@ -401,6 +427,8 @@ export const ARCHITECT_STEPS: SkillSteps = {
   skill: "architect",
   unit: (phase) => (phase === "architect" ? "design" : undefined),
   rounds: ROUNDS,
+  // 通し実行から切り替えたサイクルでは、design-delta.md が下書きとして先にある
+  inherits: (ctx) => ctx.cycle !== undefined && throughAbandoned(ctx.cycle.directory),
   // 差し戻し中なのに再設計の回を始めていなければ、前回の記録のまま進めない
   stop: (ctx) => {
     if (ctx.cycle === undefined) return undefined;
@@ -450,6 +478,8 @@ export const ARCHITECT_STEPS: SkillSteps = {
       kind: "run",
       title: "並行サイクルの確認（cycle-scanner）",
       when: (ctx) => roundOf(ctx) !== "add" && otherActiveCycles(ctx),
+      // null ならエージェントの定義のモデル（軽量モデル）のまま起動する
+      args: (ctx) => ({ scannerModel: ctx.config.agents.cycleScanner ?? null }),
     },
     {
       id: "survey",
@@ -506,7 +536,7 @@ export const ARCHITECT_STEPS: SkillSteps = {
       id: "architecture-review",
       kind: "run",
       title: "doc-reviewer による設計のレビュー",
-      when: (ctx) => designChanges(ctx) && ctx.config.reviews.architecture,
+      when: (ctx) => designChanges(ctx) && ctx.config.reviews.architecture && !revisedAfterReview(ctx),
       countsFindings: true,
     },
     {
@@ -518,7 +548,7 @@ export const ARCHITECT_STEPS: SkillSteps = {
       consent: g4Consent,
       reworks: "design-delta",
       // 当たった領域を G4 の提示に使う（宣言が無ければ空）。手順の位置だけを読む経路では組み立てない
-      // 提示の正は gate brief G4。args は G4.md と conductor の分岐に使う。境界は [app] の宣言の有無より先に組む
+      // 提示の正は gate brief G4。args は G4.md が使う。境界は [app] の宣言の有無より先に組む
       args: (ctx) => {
         if (ctx.positionOnly === true) return { undeclaredAreas: [] };
         const changes = boundaries(ctx);

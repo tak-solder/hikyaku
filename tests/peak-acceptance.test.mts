@@ -15,7 +15,7 @@ function g6(at: string, result: "approved" | "rejected" = "approved"): ProgressE
 }
 
 function supervisor(at: string, unit = "architect"): DecideRecord {
-  return { record: "decide", at, id: `${unit}.1-aaaa`, unit, decision: "decided", by: "supervisor", ask: "G6", choice: "approved" };
+  return { record: "decide", at, id: `${unit}.1-aaaa`, unit, decision: "decided", by: "supervisor" as DecideRecord["by"], ask: "G6" };
 }
 
 function input(overrides: Partial<AcceptanceInput>): AcceptanceInput {
@@ -36,11 +36,11 @@ test("peak-acceptance: split の見送りは、そのとき最後に報告して
   assert.deepEqual(acceptedPeak(input({ buildEvents, tasklistPeak: 400_000 })), { peak: 640_000, source: "split" });
 });
 
-test("peak-acceptance: 最後の G6 の承認が監督の答えなら、それより前のユーザーの承認も数えない", () => {
+test("peak-acceptance: 最後の G6 の承認が廃止した監督の答えなら、それより前のユーザーの承認も数えない", () => {
   const designEvents = [g6("2026-12-01T00:00:01Z"), g6("2026-12-01T00:00:10Z")];
   const decided = input({ designEvents, supervisorDecisions: [supervisor("2026-12-01T00:00:05Z")] });
   assert.equal(acceptedPeak(decided), undefined);
-  // 監督の答えが前の承認のものなら、最後の承認はユーザーのもの
+  // 廃止した監督の答えが前の承認のものなら、最後の承認はユーザーのもの
   const earlier = input({ designEvents, supervisorDecisions: [supervisor("2026-12-01T00:00:00Z")] });
   assert.deepEqual(acceptedPeak(earlier), { peak: 650_000, source: "G6" });
 });

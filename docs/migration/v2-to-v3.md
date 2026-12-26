@@ -93,27 +93,9 @@ v3 では、永続ドキュメントの論理名を `overview` / `decisions` / `
 | `security-model` | 設計を縛る条件は `constraints`、構造は `overview` |
 | `tech-stack` / `db-schema` / `interfaces` | 正はコード側。`overview` にポインタを書く。ファイルは残してもよいが、Hikyaku は読まない |
 
-## conductor のモデル設定
+## conductor の設定
 
-v2 の conductor は、モデルをプロバイダ（claude / codex）ごとに分けて設定できました。v3 では子のセッションが常に Claude Code なので、`[conductor] model` と `[conductor.models]` の1組だけです。
-
-| v2 | v3 |
-|---|---|
-| `[conductor.claude] model` | `[conductor] model` |
-| `[conductor.claude.models]` | `[conductor.models]` |
-| `[conductor] provider`、`[conductor.codex]`（`model` / `models`） | 削除（移し先は無い） |
-
-v2 の設定が残っていると、リポジトリルートの `.hikyaku.config` を読むコマンドは、移行先を示して止まります。黙って無視すると、指定したモデルが効かないまま既定のモデルで動くためです。`[conductor]` に知らないキーを書いたときも同様にエラーになります。閉じたサイクルの `.hikyaku.config` に残っているものは読み飛ばし、進行中のサイクルに残っていれば、そのサイクルの v3 の作業が止まります。
-
-移行は `hikyaku config migrate` が行います。まず `--dry-run` で変換の前後を確かめてください。`/hikyaku:init` も、同じ変換案を示して取り込むかを尋ねます。
-
-```
-hikyaku config migrate --dry-run   # 変換案だけ表示する
-hikyaku config migrate             # 取り込む
-hikyaku config migrate --drop      # 取り込まず、旧キーを消すだけ
-```
-
-移し先に別の値が既にあるときは、上書きせずに止めて衝突を示します。どちらを残すか決めて片方を消してから実行し直してください。サイクルの `.hikyaku.config` は対象外なので、進行中のサイクルに残っていれば同じ形に手で書き換えます。
+conductor は v4 で廃止しました。v2 の `[conductor]` の設定（`provider`・`[conductor.claude]`・`[conductor.codex]` など）を v3 の形に移す必要はなく、テーブルごと消してください（[v3 → v4 移行ガイド](v3-to-v4.md#conductor-の廃止)）。
 
 ## handoff と振り返りの形式
 
@@ -121,17 +103,14 @@ v3 で作るサイクルでは、`handoff.md` と `retrospective.md` の形式�
 
 v2 の形式で書かれた `handoff.md` と `retrospective.md` からは、候補を集められません。進行中のサイクルを v2 のまま終えてから v3 に上げる、という冒頭の手順に従っていれば、対応は要りません。
 
-## 承認と conductor の変更
+## 承認の変更
 
-v3 では、承認を「確認」と「同意」に分けました（[概念と設計思想](../concepts.md#承認ゲートは確認と同意を分ける)）。同意はどのプロファイルでも、個別キーでも、conductor のもとでも省かれません。これに伴って、次のものに対応が要ります。
+v3 では、承認を「確認」と「同意」に分けました（[概念と設計思想](../concepts.md#承認ゲートは確認と同意を分ける)）。同意はどのプロファイルでも、個別キーでも省かれません。これに伴って、次のものに対応が要ります。
 
 - `user_stories_gate` はエラーになります。G1 は常に同意で外せないので、値に関わらず削除してください
 - express では、`decisions`・`constraints` の変更を含まない回の G10 が省かれるようになりました。これまでどおり止めたいなら `promotion_gate = true` を書きます
-- `[conductor] delegate` に `G10` を書けるようになりました。監督が答えるのは確認の回だけで、`decisions`・`constraints` の変更を含む回はユーザーに上がります。新しい同意ゲートの `delegation` と `deferred-consent` は書けません
-- conductor の子は auto モードで起動します（[conductor](../workflow/conductor.md#使う前に)）。auto モードを使えない環境では、子は `git` も `gh` も実行できずに止まります
 - 事後同意の `[consent]` はサイクル設定にだけ書けます。ルートの `.hikyaku.config` に書くとエラーになります
 - 差し戻しの `return.md` と行き詰まりの報告には、「試したこと」「問題を変える選択肢」（各項目に `失うもの:`）「推奨」の3つが要ります。旧テンプレートのままの `return.md` では、builder が止まり、architect も再設計の回を始められません
-- 独自に監督を動かしている場合、`conductor launch --resume` に `--message` を渡すときは `--from user|supervisor` か `--notice` が要ります
 - `tasklist done` は `--id` だけを受け取ります。ビルドの完了は `step report build-NN pr --result done --pr <URL>` で記録し、`PR` 列は `cycle close` がまとめて埋めます
 - `pr request-reviewers` と `pr ready` は、`gh` が使えないときも終了コード 0 で終わり、出力の `applied: false` で失敗を示します。終了コードで判定していたスクリプトは直してください
 

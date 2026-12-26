@@ -3,14 +3,14 @@
 import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
-import { branchName, defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
+import { branchName, isPatchPhase, defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { currentBranch, gitSync } from "../lib/git.mts";
 import { ghRest, prRef } from "../lib/github.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { requirePhase, scopeFor } from "../lib/stack.mts";
-import { composePrBody, FACTS_BEGIN, FACTS_END, replaceFacts } from "./pr-body.mts";
+import { composePrBody, FACTS_BEGIN, FACTS_END, replaceGenerated } from "./pr-body.mts";
 
 /** gh の失敗の stderr（gh api は API のエラーの本文を stderr に出す） */
 function errorText(error: unknown): string {
@@ -26,8 +26,7 @@ function readBody(path: string | undefined): string {
 
 /**
  * 各フェーズの手順が PR の本文を書かせる下書き（.tmp/hikyaku-pr-<phase>.md）を、PR を作ったあとに消す。
- * コミットしない・gitignore もされないので、残ると次のビルドの diff facts に「追加・未追跡」として並び、
- * conductor の子の worktree も未追跡のファイルで外せなくなる。手順の下書き以外のファイルは消さない
+ * コミットしない・gitignore もされないので、残ると次のビルドの diff facts に「追加・未追跡」として並ぶ。手順の下書き以外のファイルは消さない
  */
 function removeDraft(path: string | undefined, repoRoot: string): boolean {
   if (path === undefined) return false;
@@ -70,8 +69,7 @@ register({
   writes: true,
   details: [
     "head はいま居るブランチで、フェーズの命名規則のブランチ（branch verify の expected）でなければ止めます。",
-    "push してから実行してください。base は pr base（conductor の最後の PR は branch verify conductor の",
-    "baseBranch）の値を渡します。タイトルは pr title と同じ規則（--build-title は builder と patch）で決めます。",
+    "push してから実行してください。base は pr baseの値を渡します。タイトルは pr title と同じ規則（--build-title は builder と patch）で決めます。",
     "",
     "GitHub の REST（gh api）で作るので、gh の GraphQL が使えない環境（Claude Code のクラウドのセッションなど）でも",
     "動きます。作る前に、同じ head と base で開いている PR を探し、あれば作らずにそれを返します（created: false）。",
@@ -86,7 +84,8 @@ register({
     "",
     "--body-file がリポジトリの .tmp/hikyaku-pr-<phase>.md（各フェーズの手順が書かせる下書き）なら、PR を作ったあと",
     "（開いている PR を返したときも）そのファイルを消します（draftRemoved: true）。コミットしない下書きが残ると、",
-    "次のビルドの diff facts に並び、conductor の子の worktree を外せなくなるためです。PR を作れなかったときは残します。",
+    "次のビルドの diff facts に並ぶためです。PR を作れなかったときは残します。patch の下書きは、実装とレビューが合意として読み、",
+    "公開の前に仕上げるので消しません。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
@@ -124,14 +123,14 @@ register({
     }
     const existing = (Array.isArray(open) ? open : []).find((pull) => pull?.head?.ref === head);
     if (existing !== undefined) {
-      const draftRemoved = dryRun ? false : removeDraft(bodyFile, cwd);
+      const draftRemoved = dryRun ? false : removeDraft(isPatchPhase(phase) ? undefined : bodyFile, cwd);
       const found = { pr: existing.number, url: existing.html_url, base, head, title: existing.title, draft: existing.draft === true, created: false, dryRun, draftRemoved };
       emit(found, () => `同じ向きの PR が開いています（作りません）: ${found.url}`);
       return;
     }
     const merged = await mergedPull(cwd, base, head);
     if (merged !== undefined) {
-      const draftRemoved = dryRun ? false : removeDraft(bodyFile, cwd);
+      const draftRemoved = dryRun ? false : removeDraft(isPatchPhase(phase) ? undefined : bodyFile, cwd);
       const note = "この PR はマージ済みです。公開とレビュアーの依頼は飛ばし、この URL を --pr に添えて publish の done を報告してください";
       const found = { pr: merged.number, url: merged.html_url, base, head, title: merged.title, draft: false, created: false, merged: true, note, dryRun, draftRemoved };
       emit(found, () => `マージ済みの PR があります（作りません）: ${found.url}\n${note}`);
@@ -165,7 +164,7 @@ register({
     if (!Number.isInteger(created?.number) || typeof created?.html_url !== "string") {
       throw new HikyakuError("PR の作成の応答を読めません", "GitHub の PR の一覧で、作られたかを確かめてください。");
     }
-    const draftRemoved = removeDraft(bodyFile, cwd);
+    const draftRemoved = removeDraft(isPatchPhase(phase) ? undefined : bodyFile, cwd);
     const result = { pr: created.number, url: created.html_url, base, head, title, draft, created: true, dryRun, draftRemoved };
     emit(result, () =>
       [`PR を作りました: ${result.url}`, ...(draft ? [] : ["このリポジトリは Draft に対応していないので、通常の PR で作りました"])].join("\n"),
@@ -187,7 +186,7 @@ register({
     "--body-file は本文を丸ごと差し替えます（追記ではありません）。--dry-run は書き込みません。",
     "",
     `--facts は、いまの PR の本文のうち目印（${FACTS_BEGIN} と ${FACTS_END}）の間だけを、pr body <phase> の出力で`,
-    "作り直します。人が書いた部分には触れません。目印が無ければ（以前の版で作った PR）、末尾に足します。",
+    "作り直します。通し実行では、受け入れ基準ごとの確認の表も、記録があれば作り直します。人が書いた部分には触れません。目印が無ければ（以前の版で作った PR）、末尾に足します。",
     "PR を作ったあとにレビューの指摘で直したとき、差分の事実（テストの削除・アサーションの変更など）を本文に",
     "反映するために使います。コミットも push もしません。--dry-run は差し替えた本文を出して書き込みません。",
     "マージの前にユーザーが同意する項目に決定が足りなければ、pr body と同じく終了コード 2 で止まります。",
@@ -211,7 +210,7 @@ register({
       }
     }
     emit({ pr: ref.number, updated: !dryRun, dryRun }, () =>
-      dryRun ? `PR #${ref.number} の本文を差し替えます（--dry-run）` : `PR #${ref.number} の本文を差し替えました`,
+      dryRun ? `PR #${ref.number} の本文を差し替えます（--dry-run）` : `PR #${ref.number} の本文を、渡したファイルの中身に差し替えました（読み返して確かめなくてよい）`,
     );
   },
 });
@@ -236,7 +235,7 @@ async function updateFacts(
   } catch (error) {
     throw new HikyakuError(`PR ${pr} の本文を読めませんでした`, errorText(error).trim());
   }
-  const body = replaceFacts(current, composed.body);
+  const body = replaceGenerated(current, composed);
   const changed = body !== current;
   if (!dryRun && changed) {
     try {

@@ -34,7 +34,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr update-body build-{NN} {cycl
 ```
 
   終了コード 2 で止まったら、決定が足りない。出力の手順で一覧をユーザーに示し、項目ごとの決定を記録してから
-  （ask: deferred-consent）やり直す。決定の記録も同じコミットに入る
+  やり直す。決定の記録も同じコミットに入る
 - [ ] 修正、ドキュメント更新、retrospective.md、progress.jsonl（と決定の記録）をまとめて1つのコミットにし、1回だけ push する
 - [ ] PR の本文の事実の節（差分の事実・未決事項など）を、いまの差分で作り直す。人が書いた部分は残り、
   GitHub の API で本文を変えるだけなので、コミットも push もしない
