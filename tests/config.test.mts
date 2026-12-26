@@ -301,7 +301,7 @@ test("設定: v3 で廃止した bp_max と [bp_actual] は、移行先を示し
 });
 
 const ROOT = 'hikyaku_root = "docs/hikyaku"\n';
-const APP = '[app]\nexposure = "internal"\ndata = "none"\nimpact = "low"\nmerge_gate = "user"\n';
+const APP = '[app]\nexposure = "internal"\ndata = "none"\nimpact = "low"\n';
 
 test("設定: ルート設定の [app]・[[app.areas]]・[boundaries] を読み、表示する", (t) => {
   const directory = workspace(t);
@@ -309,18 +309,26 @@ test("設定: ルート設定の [app]・[[app.areas]]・[boundaries] を読み�
   const config = JSON.parse(succeeds(directory, "config", "--json"));
   assert.deepEqual(config.app, {
     axes: { exposure: "internal", data: "none", impact: "low" },
-    mergeGate: "user",
     areas: [{ name: "auth", paths: ["src/auth/**"], impact: "high" }],
   });
   assert.deepEqual(config.boundaries, { external: ["api/**"], internal: ["src/lib/**"] });
 
   const text = succeeds(directory, "config");
   assert.match(text, /internal \/ none \/ low/);
-  assert.match(text, /merge_gate\s+user/);
   assert.match(text, /害「中」まで/);
   assert.match(text, /重い領域 auth\s+src\/auth\/\*\*（impact=high）/);
   assert.match(text, /external\s+api\/\*\*/);
   assert.match(text, /この版では検査と表示だけで、ゲートの判定にはまだ使わない/);
+});
+
+test("設定: 廃止した [app] merge_gate は読み飛ばして警告し、config migrate で消せる", (t) => {
+  const directory = workspace(t);
+  write(directory, ".hikyaku.config", `${ROOT}${APP}merge_gate = "user"\n`);
+  const config = JSON.parse(succeeds(directory, "config", "--json"));
+  assert.deepEqual(config.app.axes, { exposure: "internal", data: "none", impact: "low" });
+  assert.ok((config.ignored as string[]).some((entry) => entry.endsWith("[app] merge_gate")), config.ignored.join("\n"));
+  succeeds(directory, "config", "migrate");
+  assert.doesNotMatch(readFileSync(join(directory, ".hikyaku.config"), "utf8"), /merge_gate/);
 });
 
 test("設定: 宣言が無ければ app は無く、boundaries は空で、「宣言なし（上限を設けない）」と出す", (t) => {
@@ -337,7 +345,6 @@ test("設定: [app]・[[app.areas]]・[boundaries] の欠け・不正な値・�
   for (const [body, pattern] of [
     ['[app]\nexposure = "public"\ndata = "none"\n', /exposure・data・impact/],
     ['[app]\nexposure = "world"\ndata = "none"\nimpact = "low"\n', /exposure の値が不正/],
-    ['[app]\nexposure = "public"\ndata = "none"\nimpact = "low"\nmerge_gate = "ci"\n', /merge_gate の値が不正/],
     ['[app]\nexposure = "public"\ndata = "none"\nimpact = "low"\nceiling = "高"\n', /指定できないキーです: ceiling/],
     [area('name = "auth"\npaths = ["src/auth/**"]\ndata = "secret"'), /data の値が不正/],
     [area('name = "auth"\npaths = ["a/**"]\n[[app.areas]]\nname = "auth"\npaths = ["b/**"]'), /name が重複しています: auth/],

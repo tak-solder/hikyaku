@@ -37,7 +37,7 @@ const RETIRED_KEYS = [
   "user_stories_gate", "test_spec_review",
 ];
 /** テーブルの中の廃止したキー */
-const RETIRED_SUBKEYS: Record<string, string[]> = { context: ["estimate_ratio", "merge_ratio"], agents: ["cycle_scanner"] };
+const RETIRED_SUBKEYS: Record<string, string[]> = { context: ["estimate_ratio", "merge_ratio"], agents: ["cycle_scanner"], app: ["merge_gate"] };
 /** [review] で残すのは [review.security] triggers だけ */
 const KEPT_REVIEW = { table: "review.security", key: "triggers" };
 /** [pr] reviewers_skip に書ける作業の種類（config.mts の REVIEWER_SKIP_TARGETS と同じ。循環 import を避けてここにも置く） */

@@ -122,7 +122,7 @@ register({
     ...WHEN_DETAILS,
     "",
     "--premises は拠り所にした外の前提の参照をカンマ区切りで渡します:",
-    "  app.exposure | app.data | app.impact | app.merge_gate | area:<name> | constraints#<anchor> | adr:<file> | assumption:<短い文>",
+    "  app.exposure | app.data | app.impact | area:<name> | constraints#<anchor> | adr:<file> | assumption:<短い文>",
     "--ask はゲートの ID です。",
     "",
     "記録したときのサイクルの現在のステップを step に残します。",

@@ -45,7 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **conductor**: `/hikyaku:conductor` と、監督・子セッション（`claude -p`）でサイクルを進める経路。`hikyaku conductor …` の全コマンド、設定 `[conductor]`
 - **プロファイル**: `profile`・`--profile` と、確認のゲート（G2・G3・G6・G7・G8）、設定 `*_gate`・`*_review`（`security_review` は残る）・`retrospective`・`validate`
 - **Codex でのレビューと `[review]`**: `review resolve` / `run` / `action` / `findings` と、`[review]` の `provider`・`max_rounds`・`auto_fix`・`timeout`・モデルの指定、環境変数 `HIKYAKU_REVIEW_PROVIDER`。`[review.security] triggers` は残る
-- **事後同意**: `[consent] deferred`、`ledger object --defer`、`step report --loses`
+- **事後同意**: `[consent] deferred`、`[app] merge_gate`、`ledger object --defer`、`step report --loses`
 - **安全でない分割とスタック**: `[data_integrity]`、`pr base`・`branch verify` の `stackedOn`
 - **スパイクのサイクル**: `cycle new --spike`、`spike record`
 - **予測ピークの見積もりのガイド**: `/hikyaku:token-guide`、`tokens guide` / `stamp` / `estimate` / `history` / `session`、`{HIKYAKU_ROOT}/token-guide/`、`[context] estimate_ratio`・`merge_ratio`

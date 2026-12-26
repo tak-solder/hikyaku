@@ -287,7 +287,7 @@ build_limit = 20           # ビルドで、この数を超えるエージェン
 | `profile`、`*_gate`、`*_review`（`security_review` を除く）、`retrospective`、`validate` | なし。止まるのは問いと同意だけで、設定では変わらない |
 | `[review]` の `provider`・`max_rounds`・`auto_fix`・`timeout` とモデルの指定 | なし。レビューはサブエージェントが行う。`[review.security] triggers` だけ残る |
 | `[data_integrity]` | なし。PR が1本なので、途中のビルドだけがマージされることがない |
-| `[consent]` | なし。同意は、その場で取る |
+| `[consent]`、`[app] merge_gate` | なし。同意は、その場で取る |
 | `[context] estimate_ratio`・`merge_ratio` | `limit` だけになった |
 | `[agents] cycle_scanner`、`[metrics]`、`[rules]` | なし |
 | `[conductor]` | なし |

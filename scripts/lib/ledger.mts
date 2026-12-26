@@ -188,7 +188,10 @@ export function assertDecider(item: Pick<OpenRecord, "id" | "who">, by: Who, inp
 // ---------------------------------------------------------------------------
 // 前提の参照
 
-/** 前提の参照 `app.<key>` に使える [app] のキー（premises.mts の宣言の差分も同じものを使う） */
+/**
+ * 前提の参照 `app.<key>` に使える [app] のキー（premises.mts の宣言の差分も同じものを使う）。
+ * merge_gate は廃止した設定。以前の記録の参照を読めるように残す
+ */
 export const APP_KEYS = ["exposure", "data", "impact", "merge_gate"];
 
 export type Premise =
@@ -199,7 +202,7 @@ export type Premise =
   | { kind: "assumption"; text: string };
 
 const PREMISE_HINT =
-  "書式: app.exposure | app.data | app.impact | app.merge_gate | area:<name> | constraints#<anchor> | adr:<file> | assumption:<短い文>";
+  "書式: app.exposure | app.data | app.impact | area:<name> | constraints#<anchor> | adr:<file> | assumption:<短い文>";
 
 export function parsePremise(raw: string): Premise {
   const value = raw.trim();

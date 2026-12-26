@@ -35,7 +35,7 @@ hikyaku config migrate             # 消す
 | `*_gate`、`*_review`（`security_review` を除く）、`retrospective`、`validate` | 確認のゲート・中間レビュー・振り返りが無くなった |
 | `[review]` の `provider`・`max_rounds`・`auto_fix`・`timeout`・モデルの指定 | レビューはサブエージェントが行う。`[review.security] triggers` だけ残る |
 | `[data_integrity]` | PR が1本になり、途中のビルドだけがマージされることが無くなった |
-| `[consent]` | 同意は、その場で取る |
+| `[consent]`、`[app] merge_gate` | 同意は、その場で取る（`merge_gate` は事後同意の条件だった） |
 | `[context] estimate_ratio`・`merge_ratio` | 上限は `limit` の1つになった |
 | `[agents] cycle_scanner`、`[metrics]`、`[rules]` | 使う仕組みが無くなった |
 | `[conductor]` | conductor が無くなった |

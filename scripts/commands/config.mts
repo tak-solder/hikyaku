@@ -293,7 +293,6 @@ function describeDeclaration(config: ResolvedConfig): string[] {
   } else {
     lines.push(
       `  exposure / data / impact  ${app.axes.exposure} / ${app.axes.data} / ${app.axes.impact}`,
-      `  merge_gate                ${app.mergeGate ?? "(未宣言)"}`,
       `  上限（作業ツリーの宣言）  ${describeCeiling(app)}`,
     );
     for (const area of app.areas) {

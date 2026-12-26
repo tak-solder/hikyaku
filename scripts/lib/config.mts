@@ -193,8 +193,6 @@ export interface AppArea {
 /** [app] — AI に任せてよい害の上限を決める宣言。ルート設定でのみ書ける */
 export interface AppDeclaration {
   axes: AppAxes;
-  /** マージがユーザーの関門である前提（事後同意の前提。"user" だけを受け付ける） */
-  mergeGate: "user" | undefined;
   areas: AppArea[];
 }
 
@@ -393,7 +391,6 @@ const APP_SPEC = tableSpec({
   exposure: oneOf(EXPOSURES),
   data: oneOf(DATA_WEIGHTS),
   impact: oneOf(IMPACTS),
-  merge_gate: oneOf(["user"]),
   areas: {
     kind: "tables",
     item: tableSpec({ name: STRING, paths: PATHS, exposure: oneOf(EXPOSURES), data: oneOf(DATA_WEIGHTS), impact: oneOf(IMPACTS) }),
@@ -784,7 +781,7 @@ export function readAppDeclaration(table: TomlTable | undefined, where = "[app]"
     }
     areas.push(entry);
   });
-  return { axes: { exposure, data, impact }, mergeGate: get<"user">(table, "merge_gate"), areas };
+  return { axes: { exposure, data, impact }, areas };
 }
 
 /** [boundaries] を読む。作業ツリーのルート設定と、基準（merge-base）のルート設定の両方で使う */

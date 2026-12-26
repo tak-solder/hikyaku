@@ -26,7 +26,7 @@ import { repository, temporaryDirectory, testEnvironment } from "./helpers.mts";
 
 const axes = (exposure: string, data: string, impact: string) => ({ exposure, data, impact }) as AppAxes;
 const declaration = (value: AppAxes, overrides: Partial<AppDeclaration> = {}): AppDeclaration => ({
-  axes: value, mergeGate: undefined, areas: [], ...overrides,
+  axes: value, areas: [], ...overrides,
 });
 
 // ---------------------------------------------------------------------------
@@ -93,16 +93,6 @@ test("strictest: 重い領域は和で、同じ name はパスの和と軸の最
   assert.equal(auth?.impact, "high");
   assert.deepEqual(areas.find((area) => area.name === "billing")?.paths, ["src/billing/**"]);
   assert.deepEqual(a.areas[0]?.paths, ["src/auth/**"], "元の宣言は書き換えない");
-});
-
-test("strictest: merge_gate は両方が user のときだけ user（緩める向きの値なので論理積）", () => {
-  const user = declaration(axes("personal", "none", "low"), { mergeGate: "user" });
-  const none = declaration(axes("personal", "none", "low"));
-  assert.equal(strictest(user, user)?.mergeGate, "user");
-  assert.equal(strictest(user, none)?.mergeGate, undefined);
-  const alone = strictest(user, undefined);
-  assert.equal(alone?.mergeGate, undefined, "片方に宣言が無ければ、作業ツリーで足した merge_gate は効かない");
-  assert.deepEqual(alone?.axes, user.axes);
 });
 
 // ---------------------------------------------------------------------------
