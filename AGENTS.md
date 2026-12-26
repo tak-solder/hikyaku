@@ -138,7 +138,7 @@
 ## 設計ドキュメント
 
 - decisions: `.hikyaku/decisions/` — 設計判断（ADR）。コードから復元できない唯一の情報。1判断1ファイル（`{YYYYMMDD}-{slug}.md`）
-- constraints: `.hikyaku/constraints.md` — Hikyaku の作りを縛る条件のうち、ホスト（Claude Code）とモデルの挙動に立つもの。前提と確かめた日
+- constraints: `.hikyaku/constraints.md` — Hikyaku の作りを縛る条件。ホスト（Claude Code）とモデルの挙動に立つ前提と確かめた日、作りの形として受け入れたこと
 - conventions: `AGENTS.md` — リポジトリ全体に効く取り決め（設計の原則・スクリプト規約・ドキュメントの役割・バージョン運用）
 - glossary: `docs/concepts.md#用語` — 「用語」節だけが対象の用語集。AGENTS.md が唯一の正と宣言している。ほかの節は利用者向けの説明なので、Hikyaku は追記しない
 
