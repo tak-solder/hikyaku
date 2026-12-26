@@ -1,49 +1,50 @@
 /**
- * build-17: 同意ゲートで退けた項目の作り直しの経路（reworkFrom・前のフェーズの差し戻し・ledger return-draft）。
+ * マージの前に同意する項目を退けたときの、作り直しの経路（戻り先のステップ・pr の accepts・同意ゲートの args）。
+ *
+ * サイクル（through）は同意ゲートのステップを持たないので、退けは pr の accepts（consentProblem）が止める。
+ * 同意ゲートのステップは patch の定義にだけ残る。
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 // ledger.mts を先に読む（steps/<skill>.mts から読むと、steps/index.mts との循環 import で未初期化の値を読む）
 import { type DecideRecord, type LedgerItem, type OpenRecord, LEDGER_FILE } from "../scripts/lib/ledger.mts";
-import { checkEscalation } from "../scripts/lib/escalation.mts";
-import { ARCHITECT_STEPS } from "../scripts/lib/steps/architect.mts";
-import { BUILDER_STEPS } from "../scripts/lib/steps/builder.mts";
 import { consentProblem, consentRejections, reworkStepOf } from "../scripts/lib/steps/consent.mts";
-import type { SkillSteps, StepContext, StepDefinition } from "../scripts/lib/steps/engine.mts";
+import { lintApproval, type SkillSteps, type StepContext } from "../scripts/lib/steps/engine.mts";
+import { INIT_STEPS } from "../scripts/lib/steps/init.mts";
 import { PATCH_STEPS } from "../scripts/lib/steps/patch.mts";
-import { cli, snapshot, succeeds, temporaryDirectory, workspace, write } from "./helpers.mts";
+import { THROUGH_STEPS } from "../scripts/lib/steps/through.mts";
+import { cli, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
-const BUILD = `${CYCLE}/build-01`;
+const PATCH = "patch-202611-fix";
+const PATCH_DIR = "patches/202611/fix";
 
 // ---------------------------------------------------------------------------
 // 単体
 
-function builderContext(t: TestContext, overrides: Partial<StepContext> = {}, estimateLimit = 450_000): StepContext {
+/** サイクルの ctx。unit が through ならサイクルの直下、patch ならサイクルの中の patch の作業単位 */
+function context(t: TestContext, unit = "through", overrides: Partial<StepContext> = {}): StepContext {
   const cycleDirectory = temporaryDirectory(t);
-  const unitDirectory = join(cycleDirectory, "build-01");
+  const unitDirectory = join(cycleDirectory, unit === "through" ? "" : PATCH_DIR);
   mkdirSync(unitDirectory, { recursive: true });
-  const config = {
-    reviews: { plan: true, retrospective: "auto" },
-    peakBands: { estimateLimit },
-    gates: { plan: false },
-  } as unknown as StepContext["config"];
-  return { config, cycle: { directory: cycleDirectory } as StepContext["cycle"], unit: "build-01", unitDirectory, events: [], ...overrides };
+  const config = { repoRoot: cycleDirectory } as unknown as StepContext["config"];
+  return { config, cycle: { directory: cycleDirectory } as StepContext["cycle"], unit, unitDirectory, events: [], ...overrides };
 }
 
 const at = (minute: number) => `2026-11-17T00:${String(minute).padStart(2, "0")}:00.000Z`;
 
 function open(id: string, overrides: Partial<OpenRecord> = {}): OpenRecord {
   return {
-    record: "open", at: at(0), id, unit: "build-01", step: "implement", type: "risk", summary: "キャッシュの無効化を遅らせる",
-    when: "merge@build-01", who: "user", premises: ["app.data"], loses: "古いデータを返さない", ...overrides,
+    record: "open", at: at(0), id, unit: "through", step: "build", type: "risk", summary: "キャッシュの無効化を遅らせる",
+    when: "merge@through", who: "user", premises: ["app.data"], loses: "古いデータを返さない", ...overrides,
   };
 }
 
-function rejected(o: OpenRecord, when = at(10)): LedgerItem {
-  const d: DecideRecord = { record: "decide", at: when, id: o.id, unit: "build-01", decision: "rejected", by: "user", input: "受け入れない" };
+function rejected(o: OpenRecord, when = at(10), unit = "through"): LedgerItem {
+  const d: DecideRecord = { record: "decide", at: when, id: o.id, unit, decision: "rejected", by: "user", input: "受け入れない" };
   return { open: o, decisions: [d], latest: d };
 }
 
@@ -53,22 +54,21 @@ function writeLedger(ctx: StepContext, relative: string, records: (OpenRecord | 
   writeFileSync(join(directory, LEDGER_FILE), records.map((record) => `${JSON.stringify(record)}\n`).join(""));
 }
 
-const done = (step: string, minute: number, skill = "builder") => ({ at: at(minute), skill, step, result: "done" as const });
+const done = (step: string, minute: number, skill = "through") => ({ at: at(minute), skill, step, result: "done" as const });
 
-test("reworkStepOf: ゲートは対応する run へ戻す（G7・G8→plan、P1→scope、G3→options、G4→design-delta）", (t) => {
-  const ctx = builderContext(t);
-  assert.equal(reworkStepOf(BUILDER_STEPS, "G8", ctx), "plan");
-  assert.equal(reworkStepOf(BUILDER_STEPS, "G7", ctx), "plan");
-  assert.equal(reworkStepOf(PATCH_STEPS, "P1", ctx), "scope");
-  const architect = { ...ctx, unit: "architect" };
-  // architect の when は設定を広く読むので、評価が投げても手順に入っているとみなす（安全側）
-  assert.equal(reworkStepOf(ARCHITECT_STEPS, "G3", architect), "options");
-  assert.equal(reworkStepOf(ARCHITECT_STEPS, "G4", architect), "design-delta");
+test("reworkStepOf: ゲートは対応する run へ戻す（G1→stories、G4→design、G10→candidates、P1→scope、P2→docs）", (t) => {
+  const ctx = context(t);
+  assert.equal(reworkStepOf(THROUGH_STEPS, "G1", ctx), "stories");
+  assert.equal(reworkStepOf(THROUGH_STEPS, "G4", ctx), "design");
+  assert.equal(reworkStepOf(THROUGH_STEPS, "G10", ctx), "candidates");
+  const patch = context(t, PATCH);
+  assert.equal(reworkStepOf(PATCH_STEPS, "P1", patch), "scope");
+  assert.equal(reworkStepOf(PATCH_STEPS, "P2", patch), "docs");
 });
 
 test("reworkStepOf: 対応先が手順から外れていれば、ゲートより前で最も近い手順に入っている run へ戻す", () => {
   const skill: SkillSteps = {
-    skill: "architect",
+    skill: "synthetic",
     steps: [
       { id: "questions", kind: "run", title: "t" },
       { id: "options", kind: "run", title: "t", when: () => false },
@@ -78,30 +78,63 @@ test("reworkStepOf: 対応先が手順から外れていれば、ゲートより
   assert.equal(reworkStepOf(skill, "G3", {} as StepContext), "questions");
 });
 
-test("reworkStepOf: 同意ゲートより後ろ（pr）で記録した事項は、ゲートより前で最も近い run へ戻す", (t) => {
-  const ctx = builderContext(t);
-  assert.equal(reworkStepOf(BUILDER_STEPS, "pr", ctx), "handoff");
-  assert.equal(reworkStepOf(BUILDER_STEPS, "publish", ctx), "handoff");
-  assert.equal(reworkStepOf(PATCH_STEPS, "publish", ctx), "docs");
-  // 同意ゲートの無いスキルは、PR を作るステップより前の run
-  const planner: SkillSteps = {
-    skill: "planner",
-    steps: [{ id: "write", kind: "run", title: "t" }, { id: "G1", kind: "gate", title: "t", consent: false }, { id: "pr", kind: "run", title: "t" }],
+test("reworkStepOf: PR を作るステップから後ろで記録した事項は、その前で最も近い run へ戻す", (t) => {
+  // サイクルは同意ゲートを持たないので、pr より前の run
+  const ctx = context(t);
+  assert.equal(reworkStepOf(THROUGH_STEPS, "pr", ctx), "candidates");
+  assert.equal(reworkStepOf(THROUGH_STEPS, "publish", ctx), "candidates");
+  // patch は publish より前の run。Draft PR を作る pr は実装より前なので、そのまま
+  const patch = context(t, PATCH);
+  assert.equal(reworkStepOf(PATCH_STEPS, "publish", patch), "docs");
+  assert.equal(reworkStepOf(PATCH_STEPS, "pr", patch), "pr");
+});
+
+test("reworkStepOf: reworks の無いゲートは、それより前で最も近い手順に入っている run へ戻し、無ければ最初の run", () => {
+  const skill: SkillSteps = {
+    skill: "synthetic",
+    steps: [
+      { id: "G0", kind: "gate", title: "t", consent: false },
+      { id: "a", kind: "run", title: "t" },
+      { id: "b", kind: "run", title: "t", when: () => false },
+      { id: "G", kind: "gate", title: "t", consent: false },
+    ],
   };
-  assert.equal(reworkStepOf(planner, "pr", {} as StepContext), "write");
+  assert.equal(reworkStepOf(skill, "G", {} as StepContext), "a");
+  assert.equal(reworkStepOf(skill, "G0", {} as StepContext), "a");
 });
 
-test("reworkStepOf: 同じ ID を持つ内部スキル（write）は、記録の時刻までに最後に記録を残した内部スキルで見分ける", (t) => {
-  const over = { at: at(1), skill: "builder", step: "plan", result: "done" as const, peak: 500_000 };
-  const retro = { at: at(5), skill: "retrospective", step: "analyze", result: "done" as const };
-  const manager = { at: at(3), skill: "build-manager", step: "load", result: "done" as const };
-  assert.equal(reworkStepOf(BUILDER_STEPS, "write", builderContext(t, { events: [over, manager, retro] }), at(6)), "retrospective");
-  assert.equal(reworkStepOf(BUILDER_STEPS, "write", builderContext(t, { events: [over, manager, retro] }), at(4)), "split");
-  assert.equal(reworkStepOf(BUILDER_STEPS, "write", builderContext(t, { events: [over] }), at(4)), "split", "見分けられなければ手順で前の call");
+test("reworkStepOf: 手順に入っている run はそのまま、外れた run は前の run へ戻す", (t) => {
+  const ctx = context(t);
+  assert.equal(reworkStepOf(THROUGH_STEPS, "build", ctx), "build");
+  assert.equal(reworkStepOf(THROUGH_STEPS, "design", ctx), "design");
+  // fit は、予測ピークか並行サイクルとの重なりに当たった回だけ手順に入る
+  assert.equal(reworkStepOf(THROUGH_STEPS, "fit", ctx), "design");
+  assert.equal(reworkStepOf(THROUGH_STEPS, "fit", { ...ctx, events: [done("fit", 1)] }), "fit");
 });
 
-test("lintApproval: ゲートの reworks は、それより前の run ステップでなければならない", async () => {
-  const { lintApproval } = await import("../scripts/lib/steps/engine.mts");
+test("reworkStepOf: 内部スキルのステップは、それを呼ぶ call として扱い、同じ ID は記録の時刻までに最後に記録を残した内部スキルで見分ける", (t) => {
+  // いまの定義に call は無いので、登録済みのスキル（through・patch。どちらも build を持つ）を呼ぶ合成の手順で確かめる
+  const skill: SkillSteps = {
+    skill: "synthetic",
+    steps: [
+      { id: "a", kind: "run", title: "t" },
+      { id: "first", kind: "call", title: "t", call: "through" },
+      { id: "b", kind: "run", title: "t" },
+      { id: "second", kind: "call", title: "t", call: "patch" },
+      { id: "off", kind: "call", title: "t", call: "init", when: () => false },
+    ],
+  };
+  const ctx = context(t);
+  assert.equal(reworkStepOf(skill, "G4", ctx), "first");
+  assert.equal(reworkStepOf(skill, "P1", ctx), "second");
+  assert.equal(reworkStepOf(skill, "register", ctx), "b", "call が手順から外れていれば前の run");
+  const events = [done("design", 3, "through"), done("scope", 5, "patch")];
+  assert.equal(reworkStepOf(skill, "build", { ...ctx, events }, at(6)), "second");
+  assert.equal(reworkStepOf(skill, "build", { ...ctx, events }, at(4)), "first");
+  assert.equal(reworkStepOf(skill, "build", ctx, at(4)), "first", "見分けられなければ手順で前の call");
+});
+
+test("lintApproval: ゲートの reworks は、それより前の run ステップでなければならない", () => {
   const bad: SkillSteps = {
     skill: "synthetic",
     steps: [
@@ -116,39 +149,13 @@ test("lintApproval: ゲートの reworks は、それより前の run ステッ�
   assert.ok(problems.some((problem) => problem.includes("G の reworks")));
   assert.ok(problems.some((problem) => problem.includes("H の reworks")));
   assert.ok(problems.some((problem) => problem.includes("c は gate でないのに reworks")));
-  for (const skill of [ARCHITECT_STEPS, BUILDER_STEPS, PATCH_STEPS]) assert.deepEqual(lintApproval(skill), [], skill.skill);
-});
-
-test("reworkStepOf: 表に無いゲートは、それより前で最も近い手順に入っている run へ戻す", (t) => {
-  const ctx = builderContext(t);
-  assert.equal(reworkStepOf(BUILDER_STEPS, "consent", ctx), "handoff");
-  // delegation（割り込みのゲート）は前に run が無いので、最初の run
-  assert.equal(reworkStepOf(BUILDER_STEPS, "delegation", ctx), "plan");
-});
-
-test("reworkStepOf: 手順に入っている run・call はそのまま、外れた run は前の run へ戻す", (t) => {
-  const ctx = builderContext(t);
-  assert.equal(reworkStepOf(BUILDER_STEPS, "implement", ctx), "implement");
-  assert.equal(reworkStepOf(BUILDER_STEPS, "retrospective", ctx), "retrospective");
-  assert.equal(reworkStepOf(ARCHITECT_STEPS, "build-split", { ...ctx, unit: "architect" }), "build-split");
-  const noReview = { ...ctx, config: { ...ctx.config, reviews: { ...ctx.config.reviews, plan: false } } } as StepContext;
-  assert.equal(reworkStepOf(BUILDER_STEPS, "plan-review", noReview), "test-spec");
-});
-
-test("reworkStepOf: 内部スキルのステップは、それを呼ぶ call として扱う", (t) => {
-  const ctx = builderContext(t);
-  assert.equal(reworkStepOf(ARCHITECT_STEPS, "G6", { ...ctx, unit: "architect" }), "build-split");
-  assert.equal(reworkStepOf(BUILDER_STEPS, "analyze", ctx), "retrospective");
-  // split は予測ピークが見積もりの上限を超えたときだけ手順に入る
-  const over = { ...ctx, events: [{ at: at(1), skill: "builder", step: "plan", result: "done" as const, peak: 500_000 }] };
-  assert.equal(reworkStepOf(BUILDER_STEPS, "G6", over), "split");
-  assert.equal(reworkStepOf(BUILDER_STEPS, "G6", ctx), "plan-review", "split が外れていれば前の run");
+  for (const skill of [INIT_STEPS, THROUGH_STEPS, PATCH_STEPS]) assert.deepEqual(lintApproval(skill), [], skill.skill);
 });
 
 test("reworkStepOf: 記録の無い step・手順に無い step は最初の run、when が投げたら入っているとみなす", (t) => {
-  const ctx = builderContext(t);
-  assert.equal(reworkStepOf(BUILDER_STEPS, undefined, ctx), "plan");
-  assert.equal(reworkStepOf(BUILDER_STEPS, "unknown-step", ctx), "plan");
+  const ctx = context(t);
+  assert.equal(reworkStepOf(THROUGH_STEPS, undefined, ctx), "stories");
+  assert.equal(reworkStepOf(THROUGH_STEPS, "unknown-step", ctx), "stories");
   const throwing: SkillSteps = {
     skill: "synthetic",
     steps: [{ id: "a", kind: "run", title: "t" }, { id: "b", kind: "run", title: "t", when: () => { throw new Error("x"); } }],
@@ -157,74 +164,62 @@ test("reworkStepOf: 記録の無い step・手順に無い step は最初の run
 });
 
 test("consentRejections: 同じ単位は戻り先を退けより後に done で報告し直したかで分け、別の単位は returns", (t) => {
-  const same = rejected(open("build-01.1-aaaa", { step: "G8" }));
-  const other = rejected(open("architect.1-bbbb", { unit: "architect", step: "options" }));
-  const before = consentRejections("builder", [same, other], builderContext(t, { events: [done("plan", 5)] }));
-  assert.deepEqual(before, { rework: [{ id: same.open.id, step: "plan" }], reworked: [], returns: [other.open.id], resumed: [] }, "退けの前の報告は再開に数えない");
-  const resumed = consentRejections("builder", [other], builderContext(t, { events: [done("plan", 11)] }));
+  const same = rejected(open("through.1-aaaa", { step: "G4" }));
+  const other = rejected(open(`${PATCH}.1-bbbb`, { unit: PATCH, step: "build" }));
+  const before = consentRejections("through", [same, other], context(t, "through", { events: [done("design", 5)] }));
+  assert.deepEqual(before, { rework: [{ id: same.open.id, step: "design" }], reworked: [], returns: [other.open.id], resumed: [] }, "退けの前の報告は再開に数えない");
+  const resumed = consentRejections("through", [other], context(t, "through", { events: [done("design", 11)] }));
   assert.deepEqual(resumed.resumed, [other.open.id], "退けのあとに報告がある（再開した）");
   // skippable な戻り先を作り直しで skipped にした回も作り直しに数える
-  const skipped = consentRejections("builder", [same], builderContext(t, { events: [{ at: at(11), skill: "builder", step: "plan", result: "skipped" as const, reason: "x" }] }));
-  assert.deepEqual(skipped.reworked, [same.open.id]);
-  const equal = consentRejections("builder", [same], builderContext(t, { events: [done("plan", 10)] }));
+  const late = rejected(open("through.2-cccc", { step: "pr" }));
+  const skipped = consentRejections("through", [late], context(t, "through", { events: [{ at: at(11), skill: "through", step: "candidates", result: "skipped" as const, reason: "x" }] }));
+  assert.deepEqual(skipped.reworked, [late.open.id]);
+  const equal = consentRejections("through", [same], context(t, "through", { events: [done("design", 10)] }));
   assert.deepEqual(equal.reworked, [], "同じ時刻は作り直していない扱い");
-  const after = consentRejections("builder", [same], builderContext(t, { events: [done("plan", 11)] }));
+  const after = consentRejections("through", [same], context(t, "through", { events: [done("design", 11)] }));
   assert.deepEqual(after, { rework: [], reworked: [same.open.id], returns: [], resumed: [] });
   // step restart の区切りより前の報告し直しは数えない
-  const restart = { at: at(12), skill: "builder", step: "*", result: "restart" as const };
-  const restarted = consentRejections("builder", [same], builderContext(t, { events: [done("plan", 11), restart] }));
+  const restart = { at: at(12), skill: "through", step: "*", result: "restart" as const };
+  const restarted = consentRejections("through", [same], context(t, "through", { events: [done("design", 11), restart] }));
   assert.deepEqual(restarted.reworked, []);
 });
 
-test("consentStep(args): 退けがあるときだけ reworkFrom・rework・returns を足す", (t) => {
-  const gate = BUILDER_STEPS.steps.find((step) => step.id === "consent") as StepDefinition;
-  const ctx = builderContext(t);
-  const a = open("build-01.1-aaaa", { step: "implement" });
-  const b = open("build-01.2-bbbb", { step: "G8" });
-  writeLedger(ctx, "build-01", [a, b]);
-  assert.deepEqual(gate.args?.(ctx), { items: [a.id, b.id] });
-  writeLedger(ctx, "build-01", [a, b, ...rejected(a).decisions, ...rejected(b).decisions]);
-  assert.deepEqual(gate.args?.(ctx), {
-    items: [a.id, b.id], reworkFrom: "plan", rework: [{ id: a.id, step: "implement" }, { id: b.id, step: "plan" }],
-  });
-  const c = open("architect.1-cccc", { unit: "architect" });
-  writeLedger(ctx, "design", [c]);
-  writeLedger(ctx, "build-01", [a, b, ...rejected(c).decisions]);
-  assert.deepEqual(gate.args?.(ctx), { items: [c.id, a.id, b.id], returns: [c.id] }, "記録の読み順（design が build-01 より前）");
-});
-
-test("consentProblem: 作り直していない退けは戻り先、前のフェーズの退けは差し戻しの案内。作り直せば resolved の前でも受け付ける", (t) => {
-  const ctx = builderContext(t);
-  const a = open("build-01.1-aaaa", { step: "G7" });
-  writeLedger(ctx, "build-01", [a, ...rejected(a).decisions]);
-  const problem = consentProblem("builder")(ctx) ?? "";
-  assert.match(problem, /build-01\.1-aaaa → plan/);
+test("consentProblem: 作り直していない退けは戻り先、別の単位で記録した退けは resolved まで受け付けない。作り直せば resolved の前でも受け付ける", (t) => {
+  const ctx = context(t);
+  const a = open("through.1-aaaa", { step: "G4" });
+  writeLedger(ctx, "", [a, ...rejected(a).decisions]);
+  const problem = consentProblem("through")(ctx) ?? "";
+  assert.match(problem, /through\.1-aaaa → design/);
+  assert.match(problem, /戻り先のステップ（design）/);
   assert.match(problem, /done で報告し直して/);
-  assert.equal(consentProblem("builder")({ ...ctx, events: [done("plan", 20)] }), undefined, "作り直したあと");
+  assert.doesNotMatch(problem, /ユーザーの決定がありません/, "退けた項目を、決定の無い項目として重ねて挙げない");
+  assert.equal(consentProblem("through")({ ...ctx, events: [done("design", 20)] }), undefined, "作り直したあと");
 
-  const c = open("architect.1-cccc", { unit: "architect" });
-  writeLedger(ctx, "design", [c]);
-  writeLedger(ctx, "build-01", [...rejected(c).decisions]);
-  const back = consentProblem("builder")(ctx) ?? "";
-  assert.match(back, /architect\.1-cccc/);
-  assert.match(back, /references\/return\.md/);
+  // 戻り先が複数あれば、手順で最も前のものを示す
+  const b = open("through.2-bbbb", { step: "build" });
+  writeLedger(ctx, "", [a, b, ...rejected(a).decisions, ...rejected(b).decisions]);
+  assert.match(consentProblem("through")(ctx) ?? "", /through\.1-aaaa → design, through\.2-bbbb → build）。戻り先のステップ（design）/);
+
+  // サイクルの中の patch で記録した項目は、サイクルの手順では作り直せない
+  const c = open(`${PATCH}.1-cccc`, { unit: PATCH });
+  writeLedger(ctx, PATCH_DIR, [c]);
+  writeLedger(ctx, "", [...rejected(c).decisions]);
+  const back = consentProblem("through")(ctx) ?? "";
+  assert.match(back, /patch-202611-fix\.1-cccc/);
+  assert.match(back, /記録した作業単位で作り直して/);
   assert.match(back, /resolved/);
-  // patch・architect は記録したフェーズで作り直す
-  const patch = consentProblem("patch")(ctx) ?? "";
-  assert.doesNotMatch(patch, /return\.md/);
-  assert.match(patch, /記録したフェーズで作り直して/);
-  // 退けのあとに作業を再開していれば（差し戻しの再設計を経た）、もう一度差し戻さず resolved を尋ねる
-  const resumedProblem = consentProblem("builder")({ ...ctx, events: [done("plan", 20)] }) ?? "";
-  assert.doesNotMatch(resumedProblem, /return\.md/);
+  // 退けのあとに作業を再開していれば、作り直しが済んだかを尋ねる
+  const resumedProblem = consentProblem("through")({ ...ctx, events: [done("design", 20)] }) ?? "";
+  assert.doesNotMatch(resumedProblem, /記録した作業単位で作り直して/);
   assert.match(resumedProblem, /作業を再開しています/);
   assert.match(resumedProblem, /--decision resolved/);
-  const resolved: DecideRecord ={ record: "decide", at: at(30), id: c.id, unit: "build-01", decision: "resolved", by: "user", input: "作り直した" };
-  writeLedger(ctx, "build-01", [...rejected(c).decisions, resolved]);
-  assert.equal(consentProblem("builder")(ctx), undefined);
+  const resolved: DecideRecord = { record: "decide", at: at(30), id: c.id, unit: "through", decision: "resolved", by: "user", input: "作り直した" };
+  writeLedger(ctx, "", [...rejected(c).decisions, resolved]);
+  assert.equal(consentProblem("through")(ctx), undefined);
 });
 
 // ---------------------------------------------------------------------------
-// CLI（builder の手順）
+// CLI（サイクルの手順）
 
 interface Directive {
   kind: string;
@@ -232,166 +227,71 @@ interface Directive {
   args?: Record<string, unknown>;
 }
 
-function built(t: TestContext): string {
-  const directory = workspace(t, true);
-  const path = join(directory, ".hikyaku.config");
-  writeFileSync(path, `retrospective = "skip"\n${readFileSync(path, "utf8")}`);
-  succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
-  succeeds(directory, "tasklist", "add", "001", "--title", "画面", "--peak", "350k");
-  write(directory, `${BUILD}/issue.md`);
-  return directory;
+function git(directory: string, ...args: string[]): void {
+  const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: directory, encoding: "utf8", env: testEnvironment() });
+  assert.equal(result.status, 0, result.stderr);
 }
 
 function report(directory: string, step: string, ...extra: string[]): Directive {
-  const result = cli(directory, "step", "report", "build-01", step, "001", ...extra, "--json");
+  const result = cli(directory, "step", "report", "through", step, "001", ...extra, "--json");
   assert.equal(result.status, 0, result.stderr);
   return (JSON.parse(result.stdout) as { directive: Directive }).directive;
 }
 
-function upToG8(directory: string): void {
-  write(directory, `${BUILD}/plan.md`, "# plan\n");
-  report(directory, "plan", "--result", "done", "--peak", "350k");
-  write(directory, `${BUILD}/test-spec.md`, "# test-spec\n");
-  report(directory, "test-spec", "--result", "done");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
+/** 要件の合意まで終えたサイクル（現在地は design） */
+function agreed(t: TestContext): string {
+  const directory = workspace(t, true);
+  const path = join(directory, ".hikyaku.config");
+  writeFileSync(path, `base_branch = "main"\n${readFileSync(path, "utf8")}`);
+  write(directory, "src/a.ts", "export const a = 1;\n");
+  git(directory, "add", "-A");
+  git(directory, "commit", "-qm", "x");
+  succeeds(directory, "start", "through", "001", "--no-fetch");
+  write(directory, `${CYCLE}/planning/user-stories.md`, "# stories\n\n## ユーザーストーリー\n\n### US-1: 登録\n\n- [ ] US-1.1: 登録できる（出所: チケット）\n");
+  report(directory, "stories", "--result", "done");
+  assert.equal(report(directory, "G1", "--result", "approved", "--input", "OK").step, "design");
+  write(directory, `${CYCLE}/design/design-delta.md`, "# 設計差分\n\n## 運用する人の行動を変えること\n\nなし\n");
+  write(directory, ".tmp/hikyaku-pr-through.md", "# x\n\n| 基準 | 確認 |\n|---|---|\n| US-1.1 | t |\n\nビルドの実行: Workflow（エージェント 3 体）\n");
+  return directory;
 }
 
-function fromG8ToHandoff(directory: string): Directive {
-  report(directory, "G8", "--result", "approved", "--input", "OK");
-  report(directory, "implement", "--result", "done");
-  report(directory, "verify", "--result", "done");
-  write(directory, `${BUILD}/agreement.md`);
-  report(directory, "agreement-review", "--result", "done");
-  report(directory, "review", "--result", "done");
-  write(directory, `${BUILD}/handoff.md`);
-  return report(directory, "handoff", "--result", "done");
-}
-
-function openRisk(directory: string, phase = "build-01", when = "merge"): string {
-  const output = succeeds(
-    directory, "ledger", "open", phase, "001", "--type", "risk", "--when", when, "--who", "user",
-    "--summary", "キャッシュの無効化を遅らせる", "--premises", "app.data", "--loses", "古いデータを返さない", "--json",
-  );
-  return (JSON.parse(output) as { record: OpenRecord }).record.id;
+/** design からビルドを終え、永続化の候補を skipped にする */
+function fromDesign(directory: string): Directive {
+  assert.equal(report(directory, "design", "--result", "done", "--peak", "200k", "--harm", "中", "--paths", "src/a.ts").step, "build");
+  report(directory, "build", "--result", "done");
+  return report(directory, "candidates", "--result", "skipped", "--reason", "同意が要る候補なし");
 }
 
 function decideByUser(directory: string, id: string, decision: string): void {
-  succeeds(directory, "ledger", "decide", "build-01", id, "001", "--decision", decision, "--by", "user", "--input", "一覧を見て決めた");
+  succeeds(directory, "ledger", "decide", "through", id, "001", "--decision", decision, "--by", "user", "--input", "一覧を見て決めた");
 }
 
-const PR = "https://github.com/o/r/pull/12";
-
-test("CLI: 同じ単位の退けは reworkFrom を示し、戻り先を報告し直すまで承認も pr も完了しない。作り直したあとも resolved まで未解決の退けに出る", (t) => {
-  const directory = built(t);
-  upToG8(directory);
-  const id = openRisk(directory); // 現在地は G8
-  const gate = fromG8ToHandoff(directory);
-  assert.equal(gate.step, "consent");
-  decideByUser(directory, id, "rejected");
-  const back = JSON.parse(succeeds(directory, "step", "next", "build-01", "001", "--json")) as { directive: Directive };
-  assert.equal(back.directive.args?.["reworkFrom"], "plan");
-  const refused = cli(directory, "step", "report", "build-01", "consent", "001", "--result", "approved", "--input", "OK");
+test("CLI: 退けた項目は、戻り先を報告し直すまで pr を完了できない。作り直したあとも resolved まで未解決の退けに出る", (t) => {
+  const directory = agreed(t);
+  // 現在地は design
+  const id = (JSON.parse(succeeds(
+    directory, "ledger", "open", "through", "001", "--type", "risk", "--when", "merge", "--who", "user",
+    "--summary", "キャッシュの無効化を遅らせる", "--premises", "app.data", "--loses", "古いデータを返さない", "--json",
+  )) as { record: OpenRecord }).record;
+  assert.equal(id.step, "design");
+  assert.equal(fromDesign(directory).step, "G10", "決定の無いあいだは G10 が尋ねる");
+  decideByUser(directory, id.id, "rejected");
+  succeeds(directory, "cycle", "close", "001");
+  const refused = cli(directory, "step", "report", "through", "pr", "001", "--result", "done");
   assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /→ plan/);
+  assert.match(refused.stderr, /→ design/);
+  assert.match(refused.stderr, /退けた項目を作り直していません/);
 
-  // 戻り先を報告し直すと、後ろはやり直し。同意ゲートに戻ってくれば承認も pr も通る
-  assert.equal(report(directory, "plan", "--result", "done", "--peak", "350k").step, "test-spec");
-  report(directory, "test-spec", "--result", "done");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
-  const again = fromG8ToHandoff(directory);
-  assert.equal(again.step, "consent");
-  assert.equal(again.args?.["reworkFrom"], undefined, "作り直したので戻り先は示さない");
-  assert.equal(report(directory, "consent", "--result", "approved", "--input", "作り直しを確認").step, "pr");
-  assert.equal(report(directory, "pr", "--result", "done", "--pr", PR).step, "publish");
+  // 戻り先を報告し直すと、後ろはやり直し。pr に戻ってくれば通る
+  assert.equal(fromDesign(directory).step, "pr");
+  assert.equal(report(directory, "pr", "--result", "done").step, "publish");
 
-  const section = JSON.parse(succeeds(directory, "ledger", "pr-section", "build-01", "001", "--json")) as { section: string; rejected: string[] };
-  assert.deepEqual(section.rejected, [id]);
+  const section = JSON.parse(succeeds(directory, "ledger", "pr-section", "through", "001", "--json")) as { section: string; rejected: string[] };
+  assert.deepEqual(section.rejected, [id.id]);
   assert.match(section.section, /## 未解決の退け/);
   const status = JSON.parse(succeeds(directory, "cycle", "status", "001", "--json")) as { ledger: { rejected: { id: string }[] } };
-  assert.deepEqual(status.ledger.rejected.map((item) => item.id), [id]);
-  decideByUser(directory, id, "resolved");
-  const cleared = JSON.parse(succeeds(directory, "ledger", "pr-section", "build-01", "001", "--json")) as { rejected: string[] };
+  assert.deepEqual(status.ledger.rejected.map((item) => item.id), [id.id]);
+  decideByUser(directory, id.id, "resolved");
+  const cleared = JSON.parse(succeeds(directory, "ledger", "pr-section", "through", "001", "--json")) as { rejected: string[] };
   assert.deepEqual(cleared.rejected, []);
-});
-
-test("CLI: 前のフェーズの退けは returns に出て、resolved を記録するまで同意ゲートも pr も受け付けない", (t) => {
-  const directory = built(t);
-  upToG8(directory);
-  const own = openRisk(directory);
-  const other = openRisk(directory, "architect", "merge@build-01");
-  assert.equal(fromG8ToHandoff(directory).step, "consent");
-  decideByUser(directory, own, "consented");
-  decideByUser(directory, other, "rejected");
-  const back = JSON.parse(succeeds(directory, "step", "next", "build-01", "001", "--json")) as { directive: Directive };
-  assert.deepEqual(back.directive.args?.["returns"], [other]);
-  const refused = cli(directory, "step", "report", "build-01", "consent", "001", "--result", "approved", "--input", "OK");
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /references\/return\.md/);
-  decideByUser(directory, other, "resolved");
-  assert.equal(report(directory, "consent", "--result", "approved", "--input", "作り直しを確認").step, "pr");
-});
-
-// ---------------------------------------------------------------------------
-// ledger return-draft
-
-test("ledger return-draft: 前のフェーズの退けから下書きを出し、書き込まない。不正な入力はエラー", (t) => {
-  const directory = built(t);
-  const own = openRisk(directory);
-  const other = openRisk(directory, "architect", "merge@build-01");
-  const pending = openRisk(directory, "architect", "merge@build-01");
-  decideByUser(directory, own, "rejected");
-  decideByUser(directory, other, "rejected");
-
-  const before = snapshot(directory);
-  const draft = succeeds(directory, "ledger", "return-draft", "build-01", "001", "--items", other);
-  assert.deepEqual(snapshot(directory), before, "書き込まない");
-  assert.match(draft, /^# 差し戻し: build-01/);
-  for (const heading of ["## 何が崩れたか", "## 退けた項目", "## 試したこと", "## 問題を変える選択肢", "## 推奨", "## このビルドの状態"]) {
-    assert.ok(draft.includes(heading), heading);
-  }
-  assert.match(draft, new RegExp(`${other.replace(".", "\\.")}: キャッシュの無効化を遅らせる（記録: architect`));
-  assert.match(draft, /拠り所: app\.data/);
-  assert.match(draft, /一覧を見て決めた/);
-  assert.match(draft, /作り直しが要るもの: handoff\.md/);
-  const json = JSON.parse(succeeds(directory, "ledger", "return-draft", "build-01", "001", "--items", other, "--json")) as { draft: string; items: string[] };
-  assert.equal(json.draft.trim(), draft.trim());
-  assert.deepEqual(json.items, [other]);
-
-  const fails = (...args: string[]) => {
-    const result = cli(directory, "ledger", "return-draft", ...args);
-    assert.equal(result.status, 1, args.join(" "));
-    return result.stderr;
-  };
-  assert.match(fails("build-01", "001", "--items", own), /reworkFrom/, "同じ単位");
-  assert.match(fails("build-01", "001", "--items", pending), /rejected ではありません/);
-  const question = (JSON.parse(succeeds(
-    directory, "ledger", "open", "architect", "001", "--type", "question", "--when", "merge@build-01", "--who", "user", "--summary", "文言", "--json",
-  )) as { record: OpenRecord }).record.id;
-  decideByUser(directory, question, "rejected");
-  assert.match(fails("build-01", "001", "--items", question), /同意ゲートの項目ではありません/);
-  assert.match(fails("build-01", "001", "--items", "architect.99-ffff"), /ありません/);
-  assert.match(fails("architect", "001", "--items", other), /builder/);
-  fails("build-01", "001");
-});
-
-test("ledger return-draft: 下書きのままでは検査を通らず、選択肢と推奨を書けば architect の再設計の回を始められる", (t) => {
-  const directory = built(t);
-  const other = openRisk(directory, "architect", "merge@build-01");
-  decideByUser(directory, other, "rejected");
-  const draft = succeeds(directory, "ledger", "return-draft", "build-01", "001", "--items", other);
-  const check = checkEscalation(draft);
-  assert.equal(check.ok, false);
-  assert.ok(!check.problems.some((problem) => problem.includes("試したこと")), "試したことは下書きがそろえる");
-
-  write(directory, `${CYCLE}/return.md`, draft);
-  const restart = () => cli(directory, "step", "restart", "architect", "001", "--round", "return", "--reason", "build-01 からの差し戻し");
-  assert.equal(restart().status, 1);
-  const filled = draft
-    .replace(/- （退けた判断をどう決め直すか[^\n]*/, "- キャッシュを使わない設計に改める 失うもの: 応答の速さ")
-    .replace("（どの選択肢を勧めるかと理由）", "キャッシュを使わない設計に改める。ユーザーが古いデータを受け入れないため");
-  write(directory, `${CYCLE}/return.md`, filled);
-  assert.equal(checkEscalation(filled).ok, true);
-  const result = restart();
-  assert.equal(result.status, 0, result.stderr);
-  assert.ok(existsSync(join(directory, CYCLE, "design", "progress.jsonl")));
 });

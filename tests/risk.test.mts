@@ -230,21 +230,20 @@ test("effectiveDeclaration: 作業ブランチで宣言を緩めても、基準�
   assert.deepEqual(effective.notices, []);
 });
 
-test("effectiveDeclaration: スタックした前フェーズのブランチで緩めても緩まない", (t) => {
+test("effectiveDeclaration: サイクルのブランチで緩め、そこから切った patch のブランチでも緩まない", (t) => {
   const directory = repoWith(t, appConfig("public", "none", "low"));
   withOrigin(t, directory);
   loosen(directory, "hikyaku/001-x/through", appConfig("personal", "none", "low"));
-  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/through");
+  git(directory, "checkout", "-q", "-b", "hikyaku/patch/202611/y");
   const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low")));
   assert.equal(effective.declaration?.axes.exposure, "public");
 });
 
-test("effectiveDeclaration: 企画のブランチで緩めても緩まない", (t) => {
+test("effectiveDeclaration: サイクルのブランチで緩めても緩まない", (t) => {
   const directory = repoWith(t, appConfig("personal", "personal-or-secret", "low"));
   withOrigin(t, directory);
-  loosen(directory, "hikyaku/001-x/through", appConfig("personal", "none", "low"));
-  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/through");
-  const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low")));
+  const source = loosen(directory, "hikyaku/001-x/through", appConfig("personal", "none", "low"));
+  const effective = effectiveDeclaration(configOf(directory, source));
   assert.equal(effective.declaration?.axes.data, "personal-or-secret");
 });
 
@@ -268,7 +267,7 @@ test("effectiveDeclaration: origin/HEAD が Hikyaku のブランチを指すと�
   git(directory, "checkout", "-q", "main");
   withOrigin(t, directory, other);
   git(directory, "remote", "set-head", "origin", other);
-  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/through", other);
+  git(directory, "checkout", "-q", "-b", "hikyaku/patch/202611/y", other);
   const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low"), "main"));
   assert.equal(effective.declaration?.axes.exposure, "public");
   const fallback = effective.baselines.find((baseline) => baseline.branch === other);

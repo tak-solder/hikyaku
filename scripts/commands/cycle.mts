@@ -197,6 +197,8 @@ register({
     "                           [--base-branch <name>] [--branch-prefix <text>] [--branch-separator <text>]\n" +
     "                           [--pr-title <template>] [--session-title <template>]\n" +
     `                           [--external <${EXTERNAL_TARGETS.join("|")}>] [--external-repo <owner/repo>] [--dry-run]`,
+  options: ["ticket", "depends", "summary", "base-branch", "branch-prefix", "branch-separator", "pr-title", "session-title", "external", "external-repo"],
+  maxOperands: 1,
   writes: true,
   details: [
     "ルート設定の ask に並べたキーは「作成時に決める」という宣言です。--dry-run の",

@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ResolvedConfig } from "../scripts/lib/config.mts";
-import { buildDirective, type Opened } from "../scripts/lib/steps/directive.mts";
+import { buildDirective, renderDirective, type Opened } from "../scripts/lib/steps/directive.mts";
 import {
   consentOf,
   evaluate,
@@ -17,16 +17,17 @@ import {
   type StepContext,
   type StepDefinition,
 } from "../scripts/lib/steps/engine.mts";
+import { SKILL_STEPS } from "../scripts/lib/steps/index.mts";
 import { PATCH_STEPS } from "../scripts/lib/steps/patch.mts";
-import { ARCHITECT_STEPS } from "../scripts/lib/steps/architect.mts";
-import { cli, cliWith, repository, returnRecord, snapshot, succeeds, temporaryDirectory, write } from "./helpers.mts";
+import { THROUGH_STEPS } from "../scripts/lib/steps/through.mts";
+import { spawnSync } from "node:child_process";
+import { cli, cliWith, repository, snapshot, succeeds, temporaryDirectory, testEnvironment, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
-const DESIGN = `${CYCLE}/design`;
-const BUILD = `${CYCLE}/build-01`;
+const DELTA = `${CYCLE}/design/design-delta.md`;
 const SESSION = "s-1";
 
-const ctx = { config: {} as ResolvedConfig, cycle: undefined, unit: "design", unitDirectory: "/unused", events: [] } as StepContext;
+const ctx = { config: {} as ResolvedConfig, cycle: undefined, unit: "through", unitDirectory: "/unused", events: [] } as StepContext;
 
 function gate(overrides: Partial<StepDefinition>): StepDefinition {
   return { id: "G9", kind: "gate", title: "t", ask: "G9", ...overrides };
@@ -42,9 +43,9 @@ test("engine: consent を持たない・false の定義は確認になり、関�
   assert.equal(consentOf({ id: "x", kind: "run", title: "t" }, ctx), false);
   assert.equal(consentOf(gate({ consent: false }), ctx), false);
   assert.deepEqual(consentOf(gate({ consent: () => ({ timing: "now", reason: "要件の合意" }) }), ctx), { timing: "now", reason: "要件の合意" });
-  const byUnit = gate({ consent: (c) => (c.unit === "design" ? { timing: "now", reason: "r" } : false) });
+  const byUnit = gate({ consent: (c) => (c.unit === "through" ? { timing: "now", reason: "r" } : false) });
   assert.deepEqual(consentOf(byUnit, ctx), { timing: "now", reason: "r" });
-  assert.equal(consentOf(byUnit, { ...ctx, unit: "build-01" }), false);
+  assert.equal(consentOf(byUnit, { ...ctx, unit: "patch-202611-fix" }), false);
 });
 
 test("engine: on = when && (consent が now || enabled !== false)", () => {
@@ -77,7 +78,7 @@ function opened(definition: StepDefinition): Opened {
   const config = {
     retired: [], context: { limit: 600_000, estimateRatio: 0.9, mergeRatio: 2 / 3 }, consent: { deferred: undefined }, user: { engineer: true },
   } as unknown as ResolvedConfig;
-  return { phase: "build-01", skill, ctx: { ...ctx, config } };
+  return { phase: "through", skill, ctx: { ...ctx, config } };
 }
 
 test("directive: deferred の回は確認として示し、now は同意と理由を示す", () => {
@@ -93,6 +94,13 @@ test("directive: deferred の回は確認として示し、now は同意と理�
 
   const run = opened({ id: "x", kind: "run", title: "t" });
   assert.equal(buildDirective(run, evaluate(run.skill, run.ctx), { measure: false }).approval, undefined);
+
+  // テキストの directive は、確認と同意を言い分ける
+  const confirm = opened(gate({ consent: false }));
+  const text = renderDirective(buildDirective(confirm, evaluate(confirm.skill, confirm.ctx), { measure: false }));
+  assert.match(text, /承認: 確認/);
+  assert.doesNotMatch(text, /承認: 同意/);
+  assert.match(renderDirective(now_), /承認: 同意（r）/);
 });
 
 test("patch: P1（対応方針の合意）と P2（decisions・constraints の変更）は同意", () => {
@@ -102,13 +110,15 @@ test("patch: P1（対応方針の合意）と P2（decisions・constraints の�
   }
 });
 
-test("architect: options をスキップした回でも、G3 を行う設定なら designChoiceGate は true のまま", () => {
-  const pr = ARCHITECT_STEPS.steps.find((definition) => definition.id === "pr") as StepDefinition;
-  const events = [{ at: "2026-11-16T00:00:00Z", skill: "architect", step: "options", result: "skipped" as const, reason: "分岐なし" }];
-  // pr の args は宣言の変更（declarationChanged）も読むので、git の無い repoRoot を渡す
-  const config = (designChoice: boolean) => ({ gates: { designChoice }, repoRoot: "/nonexistent" }) as unknown as ResolvedConfig;
-  assert.equal(pr.args?.({ ...ctx, config: config(true), events })["designChoiceGate"], true);
-  assert.equal(pr.args?.({ ...ctx, config: config(false), events })["designChoiceGate"], false);
+test("through: G1（要件の合意）と G10 は同意で、G4 は確認の回を持たない（enabled は常に false）", () => {
+  for (const id of ["G1", "G10"]) {
+    const judged = consentOf(THROUGH_STEPS.steps.find((step) => step.id === id) as StepDefinition, ctx);
+    assert.ok(judged !== false && judged.timing === "now" && judged.reason !== "", id);
+  }
+  const g4 = THROUGH_STEPS.steps.find((step) => step.id === "G4") as StepDefinition;
+  assert.equal(consentOf(g4, ctx), false, "design の done が無ければ判定するものが無い");
+  assert.equal(g4.enabled?.(ctx), false);
+  assert.equal(isOn(g4, ctx), false, "同意が要らない回は手順に入らない");
 });
 
 // ---------------------------------------------------------------------------
@@ -130,23 +140,34 @@ test("step lint: gate は consent を持ち、gate でないステップは cons
   assert.match(problems[2] ?? "", /y は gate でないのに enabled/);
 });
 
-test("step lint: プラグイン本体のゲートはすべて承認の種類を持つ", (t) => {
-  const directory = temporaryDirectory(t);
-  assert.match(succeeds(directory, "step", "lint"), /揃っています/);
+test("step lint: プラグイン本体のゲートはすべて承認の種類を持つ", () => {
+  // step lint（CLI）は手順書の節の検査も含むので、承認の種類の検査だけを全スキルに掛ける
+  assert.deepEqual(SKILL_STEPS.map((skill) => skill.skill).sort(), ["init", "patch", "through"]);
+  for (const skill of SKILL_STEPS) assert.deepEqual(lintApproval(skill), [], skill.skill);
 });
 
 // ---------------------------------------------------------------------------
 // CLI
 
-/** 指定の profile のサイクル 001-test を持つワークスペース */
+function git(directory: string, ...args: string[]): void {
+  const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: directory, encoding: "utf8", env: testEnvironment() });
+  assert.equal(result.status, 0, result.stderr);
+}
+
+/** 指定の profile のサイクル 001-test を始めたワークスペース（profile は cycles.md が正） */
 function workspaceWith(t: TestContext, profile: string, ...rootLines: string[]): string {
   const directory = repository(t);
   succeeds(directory, "init", "--root", "docs/hikyaku");
-  succeeds(directory, "cycle", "new", "test", "--profile", profile);
-  if (rootLines.length > 0) {
-    const path = join(directory, ".hikyaku.config");
-    writeFileSync(path, `${rootLines.join("\n")}\n${readFileSync(path, "utf8")}`);
-  }
+  succeeds(directory, "cycle", "new", "test");
+  const cycles = join(directory, "docs/hikyaku/cycles.md");
+  writeFileSync(cycles, readFileSync(cycles, "utf8").replace("| active | standard |", `| active | ${profile.padEnd(8)} |`));
+  const path = join(directory, ".hikyaku.config");
+  writeFileSync(path, `${['base_branch = "main"', ...rootLines].join("\n")}\n${readFileSync(path, "utf8")}`);
+  assert.equal(JSON.parse(succeeds(directory, "config", "001", "--json")).profile, profile);
+  write(directory, "src/a.ts", "export const a = 1;\n");
+  git(directory, "add", "-A");
+  git(directory, "commit", "-qm", "x");
+  succeeds(directory, "start", "through", "001", "--no-fetch");
   return directory;
 }
 
@@ -174,39 +195,44 @@ function statuses(directory: string, phase: string): string[] {
     .map((entry) => `${entry.id}:${entry.status}`);
 }
 
-/** planner を G1 の手前まで進める */
+/** 企画を G1 の手前まで進める */
 function upToG1(t: TestContext, directory: string): Directive {
-  step(t, directory, "report", "plan", "inputs", "001", "--result", "done");
-  step(t, directory, "report", "plan", "scope", "001", "--result", "done");
-  write(directory, `${CYCLE}/planning/user-stories.md`);
-  let directive = step(t, directory, "report", "plan", "user-stories", "001", "--result", "done");
-  if (directive.step === "review") directive = step(t, directory, "report", "plan", "review", "001", "--result", "done", "--findings", "0", "--adopted", "0");
-  return directive;
+  write(directory, `${CYCLE}/planning/user-stories.md`, "# stories\n\n## ユーザーストーリー\n\n### US-1: 登録\n\n- [ ] US-1.1: 登録できる（出所: チケット）\n");
+  return step(t, directory, "report", "through", "stories", "001", "--result", "done");
 }
 
+/** 設計を報告する。返り値は次の1手 */
+function design(t: TestContext, directory: string, delta: string): Directive {
+  step(t, directory, "report", "through", "G1", "001", "--result", "approved", "--input", "OK");
+  write(directory, DELTA, delta);
+  return step(t, directory, "report", "through", "design", "001", "--result", "done", "--peak", "200k", "--harm", "中", "--paths", "src/a.ts");
+}
+
+const PLAIN = "# 設計差分\n\n## 運用する人の行動を変えること\n\nなし\n";
+const OPERATION = "# 設計差分\n\n## 運用する人の行動を変えること\n\n- 年に1回、証明書を更新する\n";
+const ALL_OFF = ["user_stories_review = false", "codebase_survey_gate = false", "design_choice_gate = false", "architecture_gate = false", "plan_gate = false"];
+
 for (const profile of ["express", "economy", "standard", "thorough"]) {
-  test(`planner: ${profile} でも G1 は同意として返る`, (t) => {
-    const directory = workspaceWith(t, profile, 'retrospective = "skip"');
+  test(`through: ${profile} でも G1 は同意として返る`, (t) => {
+    const directory = workspaceWith(t, profile);
     const directive = upToG1(t, directory);
     assert.deepEqual([directive.kind, directive.step, directive.approval], ["gate", "G1", "consent"]);
     assert.match(directive.approvalReason ?? "", /要件の合意/);
   });
 }
 
-test("planner: 関連するキーをすべて外しても G1 は外れず、テキストに「承認: 同意（…）」を出す", (t) => {
-  const directory = workspaceWith(
-    t, "express",
-    "user_stories_review = false", "codebase_survey_gate = false", "design_choice_gate = false",
-    "architecture_gate = false", "plan_gate = false", 'retrospective = "skip"',
-  );
+test("through: 関連するキーをすべて外しても G1 は外れず、テキストに「承認: 同意（…）」を出す", (t) => {
+  const directory = workspaceWith(t, "express", ...ALL_OFF);
   assert.equal(upToG1(t, directory).step, "G1");
-  assert.ok(statuses(directory, "plan").includes("G1:pending"));
-  assert.match(succeeds(directory, "step", "next", "plan", "001"), /承認: 同意（要件の合意/);
+  assert.ok(statuses(directory, "through").includes("G1:pending"));
+  assert.match(succeeds(directory, "step", "next", "through", "001"), /承認: 同意（要件の合意/);
 });
 
 test("設定: user_stories_gate は値に関わらず、移行のヒントつきのエラーにして設定を書き換えない", (t) => {
   for (const value of ["false", "true"]) {
-    const directory = workspaceWith(t, "standard", `user_stories_gate = ${value}`);
+    const directory = workspaceWith(t, "standard");
+    const path = join(directory, ".hikyaku.config");
+    writeFileSync(path, `user_stories_gate = ${value}\n${readFileSync(path, "utf8")}`);
     const before = snapshot(directory);
     const result = cli(directory, "config", "--json");
     assert.equal(result.status, 1);
@@ -220,7 +246,7 @@ test("設定: サイクル設定の user_stories_gate は step で止まる", (t
   const directory = workspaceWith(t, "standard");
   write(directory, `${CYCLE}/.hikyaku.config`, "user_stories_gate = false\n");
   const before = snapshot(directory);
-  const directive = step(t, directory, "next", "plan", "001");
+  const directive = step(t, directory, "next", "through", "001");
   assert.equal(directive.kind, "stop");
   assert.match(directive.message ?? "", /user_stories_gate/);
   assert.deepEqual(snapshot(directory), before);
@@ -233,138 +259,29 @@ test("設定: 解決した gates に userStories は無く、表示は G1 を常
   assert.match(succeeds(directory, "config", "001"), /G1 user-stories\s+常に有効（同意）/);
 });
 
-/** 差し戻しからの再設計の回を区切り、options まで報告する。返り値は options の報告の次の1手 */
-function redesignUpToOptions(t: TestContext, directory: string): { options: Directive; next: Directive } {
-  write(directory, `${CYCLE}/return.md`, returnRecord());
-  step(t, directory, "restart", "architect", "001", "--round", "return", "--reason", "build-01 からの差し戻し");
-  step(t, directory, "report", "architect", "delegation", "001", "--result", "approved", "--input", "委任を続ける");
-  write(directory, `${DESIGN}/codebase-survey.md`);
-  step(t, directory, "report", "architect", "survey", "001", "--result", "done");
-  const options = step(t, directory, "report", "architect", "questions", "001", "--result", "done");
-  return { options, next: step(t, directory, "report", "architect", "options", "001", "--result", "done") };
-}
-
-test("architect: express の再設計の回は G3・G4 が同意として返り、options・adr は G3 があることを受け取る", (t) => {
-  const directory = workspaceWith(t, "express", 'retrospective = "skip"');
-  const { options, next } = redesignUpToOptions(t, directory);
-  assert.equal(options.args?.["designChoiceGate"], true);
-  assert.deepEqual([next.kind, next.step, next.approval], ["gate", "G3", "consent"]);
-
-  const adr = step(t, directory, "report", "architect", "G3", "001", "--result", "approved", "--input", "Minimal 案で");
-  assert.equal(adr.step, "adr");
-  assert.equal(adr.args?.["designChoiceGate"], true);
-  step(t, directory, "report", "architect", "adr", "001", "--result", "done");
-  write(directory, `${DESIGN}/design-delta.md`);
-  step(t, directory, "report", "architect", "design-delta", "001", "--result", "done");
-  const g4 = step(t, directory, "report", "architect", "architecture-review", "001", "--result", "done", "--findings", "0", "--adopted", "0");
-  assert.deepEqual([g4.kind, g4.step, g4.approval], ["gate", "G4", "consent"]);
-  assert.match(g4.approvalReason ?? "", /差し戻しからの再設計/);
-});
-
-test("architect: 全ゲートを off にしても再設計の回は G3・G4 が返り、profile と設定は変わらない", (t) => {
-  const directory = workspaceWith(
-    t, "standard",
-    "codebase_survey_gate = false", "design_choice_gate = false", "architecture_gate = false", "plan_gate = false",
-  );
+test("through: express で全ゲートを off にしても、同意が要る設計の回は G4 が同意として返り、profile と設定は変わらない", (t) => {
+  const directory = workspaceWith(t, "express", ...ALL_OFF);
   const cyclesBefore = readFileSync(join(directory, "docs/hikyaku/cycles.md"), "utf8");
-  assert.equal(redesignUpToOptions(t, directory).next.step, "G3");
-  step(t, directory, "report", "architect", "G3", "001", "--result", "approved", "--input", "OK");
-  step(t, directory, "report", "architect", "adr", "001", "--result", "done");
-  write(directory, `${DESIGN}/design-delta.md`);
-  step(t, directory, "report", "architect", "design-delta", "001", "--result", "done");
-  assert.equal(step(t, directory, "report", "architect", "architecture-review", "001", "--result", "done", "--findings", "0", "--adopted", "0").step, "G4");
+  upToG1(t, directory);
+  const g4 = design(t, directory, OPERATION);
+  assert.deepEqual([g4.kind, g4.step, g4.approval], ["gate", "G4", "consent"]);
+  assert.match(g4.approvalReason ?? "", /運用する人の行動を変える/);
+  assert.match(succeeds(directory, "step", "next", "through", "001"), /承認: 同意（.*運用する人/);
 
   const before = snapshot(directory);
-  step(t, directory, "next", "architect", "001");
+  step(t, directory, "next", "through", "001");
   assert.deepEqual(snapshot(directory), before, "step next は何も書き換えない");
   const config = JSON.parse(succeeds(directory, "config", "001", "--json"));
-  assert.deepEqual([config.profile, config.gates.designChoice, config.gates.architecture], ["standard", false, false]);
+  assert.deepEqual([config.profile, config.gates.designChoice, config.gates.architecture], ["express", false, false]);
   assert.equal(readFileSync(join(directory, "docs/hikyaku/cycles.md"), "utf8"), cyclesBefore);
+  assert.equal(step(t, directory, "report", "through", "G4", "001", "--result", "approved", "--input", "よい").step, "build");
 });
 
-test("architect: 再設計の回でも options をスキップすれば G3 は返らない", (t) => {
-  const directory = workspaceWith(t, "express");
-  write(directory, `${CYCLE}/return.md`, returnRecord());
-  step(t, directory, "restart", "architect", "001", "--round", "return", "--reason", "x");
-  step(t, directory, "report", "architect", "delegation", "001", "--result", "approved", "--input", "委任を続ける");
-  write(directory, `${DESIGN}/codebase-survey.md`);
-  step(t, directory, "report", "architect", "survey", "001", "--result", "done");
-  step(t, directory, "report", "architect", "questions", "001", "--result", "done");
-  const next = step(t, directory, "report", "architect", "options", "001", "--result", "skipped", "--reason", "分岐なし");
-  assert.equal(next.step, "design-delta");
-});
-
-test("architect: express の通常の回は G3・G4 を外し、designChoiceGate は false。standard では true", (t) => {
-  const express = workspaceWith(t, "express");
-  write(express, `${DESIGN}/codebase-survey.md`);
-  step(t, express, "report", "architect", "survey", "001", "--result", "done");
-  assert.equal(step(t, express, "report", "architect", "questions", "001", "--result", "done").args?.["designChoiceGate"], false);
-  assert.equal(step(t, express, "report", "architect", "options", "001", "--result", "done").step, "adr");
-  write(express, `${DESIGN}/design-delta.md`);
-  step(t, express, "report", "architect", "adr", "001", "--result", "done");
-  step(t, express, "report", "architect", "design-delta", "001", "--result", "done");
-  assert.equal(step(t, express, "report", "architect", "architecture-review", "001", "--result", "done", "--findings", "0", "--adopted", "0").step, "build-split");
-  const offs = statuses(express, "architect");
-  assert.ok(offs.includes("G3:off") && offs.includes("G4:off"), offs.join(", "));
-
-  const standard = workspaceWith(t, "standard");
-  write(standard, `${DESIGN}/codebase-survey.md`);
-  step(t, standard, "report", "architect", "survey", "001", "--result", "done");
-  assert.equal(step(t, standard, "report", "architect", "questions", "001", "--result", "done").args?.["designChoiceGate"], true);
-});
-
-test("architect: express の追加設計の回では G3 は返らない（同意になるのは差し戻しの回だけ）", (t) => {
-  const directory = workspaceWith(t, "express");
-  step(t, directory, "restart", "architect", "001", "--round", "add", "--reason", "認可の抜け");
-  step(t, directory, "report", "architect", "design-change", "001", "--result", "done");
-  step(t, directory, "report", "architect", "questions", "001", "--result", "done");
-  assert.equal(step(t, directory, "report", "architect", "options", "001", "--result", "done").step, "adr");
-});
-
-test("architect: codebase_survey_gate を有効にすると G2 は確認として返り、テキストに「承認: 確認」を出す", (t) => {
-  const directory = workspaceWith(t, "standard", "codebase_survey_gate = true");
-  write(directory, `${DESIGN}/codebase-survey.md`);
-  const g2 = step(t, directory, "report", "architect", "survey", "001", "--result", "done");
-  assert.deepEqual([g2.step, g2.approval, g2.approvalReason], ["G2", "confirm", null]);
-  const text = succeeds(directory, "step", "next", "architect", "001");
-  assert.match(text, /承認: 確認/);
-  assert.doesNotMatch(text, /承認: 同意/);
-});
-
-test("builder: G7 は plan_gate で確認として外せる", (t) => {
-  for (const [value, expected] of [["false", "test-spec"], ["true", "G7"]] as const) {
-    const directory = workspaceWith(t, "standard", `plan_gate = ${value}`);
-    succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
-    write(directory, `${BUILD}/issue.md`);
-    write(directory, `${BUILD}/plan.md`);
-    const next = step(t, directory, "report", "build-01", "plan", "001", "--result", "done", "--peak", "350k");
-    assert.equal(next.step, expected);
-    if (expected === "G7") assert.equal(next.approval, "confirm");
-    else assert.ok(statuses(directory, "build-01").includes("G7:off"));
+test("through: 同意が要らない設計の回は、thorough で architecture_gate を有効にしても G4 が手順に入らない", (t) => {
+  for (const [profile, lines] of [["express", []], ["thorough", ["architecture_gate = true", "design_choice_gate = true"]]] as const) {
+    const directory = workspaceWith(t, profile, ...lines);
+    upToG1(t, directory);
+    assert.equal(design(t, directory, PLAIN).step, "build", profile);
+    assert.ok(statuses(directory, "through").includes("G4:off"), profile);
   }
 });
-
-test("build-manager と close-cycle: express でも G6 は確認、G10 は同意が要る変更が無ければ省かれる", (t) => {
-  const directory = workspaceWith(t, "express");
-  for (const id of ["load", "scope", "estimate"]) {
-    step(t, directory, "report", "architect", id, "001", "--skill", "build-manager", "--result", "done");
-  }
-  const g6 = step(t, directory, "report", "architect", "dry-run", "001", "--skill", "build-manager", "--result", "done");
-  const gateG6 = g6.step === "tasklist-review"
-    ? step(t, directory, "report", "architect", "tasklist-review", "001", "--skill", "build-manager", "--result", "done", "--findings", "0", "--adopted", "0")
-    : g6;
-  assert.deepEqual([gateG6.step, gateG6.approval, gateG6.approvalReason], ["G6", "confirm", null]);
-
-  // 同意が要る変更（decisions・constraints）が無ければ確認で、express では promotion_gate が off
-  const afterCollect = step(t, directory, "report", "close", "collect", "001", "--result", "done");
-  assert.equal(afterCollect.step, "write");
-});
-
-test("config: G3 は宣言の上限と申告、G4 は申告の裏取りで同意になることを示す", (t) => {
-  const directory = workspaceWith(t, "standard");
-  const config = succeeds(directory, "config", "001");
-  assert.match(config, /G3 設計案の選択.*上限を超える・重い領域に当たる・欠けている/);
-  assert.match(config, /G4 architecture.*G3 の申告に無い重い領域/);
-  assert.doesNotMatch(config, /人間/);
-});
-

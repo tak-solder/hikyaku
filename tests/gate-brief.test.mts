@@ -239,7 +239,7 @@ test("renderG8Brief: 解釈の行と未対応の基準、例外と備えない�
   assert.match(text, /- US-3\.1（解釈）: x/);
   assert.match(text, /- US-3\.2/);
   assert.match(text, /テストで確かめないこと\n\nなし/);
-  assert.match(text, /through\.md に節がありません/);
+  assert.match(text, /plan\.md に節がありません/);
 });
 
 test("renderG8Brief: 追跡できないときは受け入れ基準の節を出す", () => {
@@ -250,52 +250,31 @@ test("renderG8Brief: 追跡できないときは受け入れ基準の節を出�
 
 test("renderG8Brief: test-spec が無ければ plan.md を提示する旨を出し、未対応の一覧は出さない", () => {
   const text = renderG8Brief({ ...G8_BASE, testSpec: false, uncovered: undefined, criteriaSection: "- [ ] a" }, undefined);
-  assert.match(text, /through\.md を提示してください/);
+  assert.match(text, /plan\.md を提示してください/);
   assert.doesNotMatch(text, /どの行にも無い受け入れ基準/);
 });
 
 // ---------------------------------------------------------------------------
-// CLI（G8 と引数の検査。G4 は step-risk-gates.test.mts）
-
-const BUILD = "docs/hikyaku/cycles/001-test";
-
-test("gate brief G8: 要約は解釈と未対応だけで、--full で plan.md と test-spec.md の全文が出る", (t) => {
-  const directory = workspace(t, true);
-  write(directory, `${BUILD}/planning/user-stories.md`, STORIES);
-  write(directory, `${BUILD}/through/issue.md`, ISSUE);
-  write(directory, `${BUILD}/through/through.md`, "# plan 本文\n");
-  write(directory, `${BUILD}/through/test-spec.md`, spec(["US-3.1, US-3.3: 印なし", "—（解釈）: 解釈した"]));
-  const brief = succeeds(directory, "gate", "brief", "G8", "through", "001");
-  assert.match(brief, /—（解釈）: 解釈した/);
-  assert.match(brief, /- US-3\.2/);
-  assert.doesNotMatch(brief, /印なし/);
-  const full = succeeds(directory, "gate", "brief", "G8", "through", "001", "--full");
-  assert.match(full, /# plan 本文/);
-  assert.match(full, /印なし/);
-  const json = JSON.parse(succeeds(directory, "gate", "brief", "G8", "through", "001", "--json")) as G8Brief;
-  assert.deepEqual(json.uncovered, ["US-3.2"]);
-});
-
-test("gate brief G8: test-spec.md が未作成でも止めずに plan.md の提示に回す", (t) => {
-  const directory = workspace(t, true);
-  write(directory, `${BUILD}/through/issue.md`, ISSUE);
-  write(directory, `${BUILD}/through/through.md`, "# plan 本文\n");
-  assert.match(succeeds(directory, "gate", "brief", "G8", "through", "001"), /test-spec\.md がありません/);
-  const full = succeeds(directory, "gate", "brief", "G8", "through", "001", "--full");
-  assert.match(full, /# plan 本文/);
-  assert.match(full, /（test-spec\.md がありません）/);
-});
+// CLI（引数の検査。G4 は step-risk-gates.test.mts）
 
 test("gate brief: phase と G の組み合わせが違えばエラー", (t) => {
   const directory = workspace(t, true);
-  const g4 = cli(directory, "gate", "brief", "G4", "through", "001");
+  const g1 = cli(directory, "gate", "brief", "G1", "init");
+  assert.notEqual(g1.status, 0);
+  assert.match(g1.stderr, /G1 は plan・through/);
+  const g4 = cli(directory, "gate", "brief", "G4", "init");
   assert.notEqual(g4.status, 0);
-  assert.match(g4.stderr, /G4 は architect/);
+  assert.match(g4.stderr, /G4 は architect・through/);
+  // G8 はビルドごとのフェーズのゲートだったので、サイクル（through）では出せない
   const g8 = cli(directory, "gate", "brief", "G8", "through", "001");
   assert.notEqual(g8.status, 0);
   assert.match(g8.stderr, /G8 はビルド/);
   const other = cli(directory, "gate", "brief", "G5", "through", "001");
   assert.notEqual(other.status, 0);
+  assert.match(other.stderr, /ゲートの値が不正です/);
+  const missing = cli(directory, "gate", "brief", "G1");
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /フェーズを指定してください/);
 });
 
 test("gate brief G4: 宣言が無く design-delta.md が未作成でも止めずにその旨を出す", (t) => {
@@ -330,10 +309,16 @@ test("g1Brief: 補ったもの・出所の無いもの・回答の無い質問�
   assert.doesNotMatch(text, /US-1\.[12]/);
 });
 
-test("gate brief G1: plan でだけ動き、user-stories.md が無くても止めない", (t) => {
+test("gate brief G1: through では planning/ の user-stories.md を読み、無くても止めない", (t) => {
   const directory = workspace(t, true);
   assert.match(succeeds(directory, "gate", "brief", "G1", "through", "001"), /まだありません/);
-  assert.equal(cli(directory, "gate", "brief", "G1", "through", "001").status, 1);
+  write(directory, "docs/hikyaku/cycles/001-test/planning/user-stories.md", "# 企画の全文\n\n- [ ] US-1.1: 一覧を出せる（出所: チケット）\n- [ ] US-1.2: 空なら案内を出す（出所: 補完）\n");
+  const brief = succeeds(directory, "gate", "brief", "G1", "through", "001");
+  assert.match(brief, /- US-1\.2: 空なら案内を出す/);
+  assert.doesNotMatch(brief, /US-1\.1|# 企画の全文/);
+  assert.match(succeeds(directory, "gate", "brief", "G1", "through", "001", "--full"), /# 企画の全文/);
+  const json = JSON.parse(succeeds(directory, "gate", "brief", "G1", "through", "001", "--json")) as { supplemented: { id: string }[] };
+  assert.deepEqual(json.supplemented.map((item) => item.id), ["US-1.2"]);
 });
 
 test("operationChanges: 節の項目を読み、「なし」とテンプレートの例の括弧は数えない", (t) => {

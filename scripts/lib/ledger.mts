@@ -768,10 +768,11 @@ function phaseTiming(phase: string, item: OpenRecord, timeline: CycleTimeline): 
 
 function closeTiming(at: string, timeline: CycleTimeline): Timing {
   if (!timeline.active) return "overdue";
-  if (eventsAfter("close", at, timeline).some((event) => event.skill === "close-cycle")) return "due";
-  // phase: と同じく、進行中の close（step next の評価で現在地がある）は最初の手（collect）から来たとする
-  const current = timeline.current.get("close");
-  return current === undefined || current === null ? "pending" : "due";
+  // サイクルの永続化の段（candidates から後ろ）に入ったら来たとする。閉じる前に示せるのはここが最後
+  const closing = ["candidates", "G10", "pr", "publish"];
+  if (eventsAfter("through", at, timeline).some((event) => closing.includes(event.step))) return "due";
+  const current = timeline.current.get("through");
+  return typeof current === "string" && closing.includes(current) ? "due" : "pending";
 }
 
 function gateTiming(gate: string, unit: string, at: string, timeline: CycleTimeline): Timing {

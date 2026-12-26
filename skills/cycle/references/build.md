@@ -1,6 +1,6 @@
 # ビルド・レビュー・検証
 
-通し実行と patch で使う。`U` は作業単位（通し実行は `through C`、patch は `patch-YYYYMM-slug`。属すサイクルがあれば後ろに付ける）。
+サイクルと patch で使う。`U` は作業単位（サイクルは `through C`、patch は `patch-YYYYMM-slug`）。
 
 ## build
 
@@ -13,7 +13,7 @@
 HK build input U --tests "<全体のテスト && 型検査 && lint>" [--rules <関わる規約・constraints の節,…>] [--security]
 ```
 
-出力の `args` を JSON の値のまま渡して、Workflow ツールを `name: "hikyaku:build"` で1回起動する。通し実行と patch は、この手順で Workflow を使う。
+出力の `args` を JSON の値のまま渡して、Workflow ツールを `name: "hikyaku:build"` で1回起動する。
 
 - `--security` は、設計から危険があると分かっているときに足す。付けなくても、差分の判定に当たれば専任のレビューが入る
 

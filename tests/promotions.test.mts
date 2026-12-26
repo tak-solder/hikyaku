@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { succeeds, workspace, write } from "./helpers.mts";
+import { cli, succeeds, workspace, write } from "./helpers.mts";
 import {
   REVIEW_RECORD_HEADING,
   collectPromotions,
+  groupCandidates,
   groupUnhelpful,
   parseCandidate,
   parseCriterionReasons,
@@ -15,6 +16,7 @@ import {
 import { parseReviewRecord } from "../scripts/lib/review-records.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
+const PATCH = "patch-202611-list-sort";
 
 test("sectionItems: 同名の節をレベルを問わず拾い、続きの行をつなげ、コードブロックは読まない", () => {
   const source = [
@@ -71,7 +73,7 @@ test("groupUnhelpful: 同じ記述への指摘を束ね、件数の多い順に�
   assert.deepEqual(groups[0]?.sources, ["build-01/retrospective.md", "build-02/retrospective.md"]);
 });
 
-test("promotions: handoff・振り返り・design-delta から集め、読めない行も返す", (t) => {
+test("collectPromotions: handoff・振り返り・design-delta から集め、読めない行も返す", (t) => {
   const directory = workspace(t, true);
   write(directory, `${CYCLE}/design/design-delta.md`, "# 設計差分\n\n## 永続ドキュメントの更新予定\n\n- `overview` の「請求」: キュー経由になる\n");
   write(directory, `${CYCLE}/build-01/handoff.md`, [
@@ -84,28 +86,18 @@ test("promotions: handoff・振り返り・design-delta から集め、読めな
     "- `AGENTS.md`「古い節」: 古い（機能が無い）",
   ].join("\n"));
 
-  const output = JSON.parse(succeeds(directory, "promotions", "001", "--json")) as {
-    sources: string[];
-    candidates: { target: string; items: { importance: string; source: string }[] }[];
-    planned: { text: string }[];
-    unhelpful: { location: string; reasons: Record<string, number> }[];
-    unparsed: { line: string; problem: string }[];
-  };
-  assert.deepEqual(output.sources, ["design/design-delta.md", "build-01/handoff.md", "build-02/retrospective.md"]);
-  assert.equal(output.candidates.length, 1);
-  assert.equal(output.candidates[0]?.target, "constraints");
-  assert.equal(output.candidates[0]?.items[0]?.source, "build-01/handoff.md");
-  assert.equal(output.planned.length, 1);
-  assert.equal(output.unhelpful[0]?.reasons["古い"], 1);
-  assert.equal(output.unparsed.length, 1, "「なし」は候補にも読めない行にも数えない");
-  assert.match(output.unparsed[0]?.problem ?? "", /宛先が不明/);
-
-  const text = succeeds(directory, "promotions", "001");
-  assert.match(text, /constraints（未作成）/);
-  assert.match(text, /読めなかった行/);
+  const collected = collectPromotions(join(directory, CYCLE));
+  assert.deepEqual(collected.sources, ["design/design-delta.md", "build-01/handoff.md", "build-02/retrospective.md"]);
+  const grouped = groupCandidates(collected.candidates);
+  assert.deepEqual([...grouped.keys()], ["constraints"]);
+  assert.equal(grouped.get("constraints")?.[0]?.source, "build-01/handoff.md");
+  assert.deepEqual(collected.planned.map((item) => item.source), ["design/design-delta.md"]);
+  assert.equal(groupUnhelpful(collected.unhelpful)[0]?.reasons["古い"], 1);
+  assert.equal(collected.unparsed.length, 1, "「なし」は候補にも読めない行にも数えない");
+  assert.match(collected.unparsed[0]?.problem ?? "", /宛先が不明/);
 });
 
-test("promotions: upstream と workflow の候補に、出どころの作業単位の記録に現れた版を添える", (t) => {
+test("collectPromotions: 出どころごとに、その作業単位の記録に現れた版を添える", (t) => {
   const directory = workspace(t, true);
   write(directory, `${CYCLE}/build-01/handoff.md`, [
     "# Build 01 申し送り", "", "## 永続化すること", "",
@@ -113,30 +105,21 @@ test("promotions: upstream と workflow の候補に、出どころの作業単�
     "- `constraints` [高]: 1 分あたり 100 件まで（build-01 で確認）",
   ].join("\n"));
   write(directory, `${CYCLE}/build-01/progress.jsonl`, [
-    { at: "2026-12-01T00:00:00Z", skill: "builder", step: "plan", result: "done", hikyaku: "3.3.0" },
-    { at: "2026-12-02T00:00:00Z", skill: "builder", step: "implement", result: "done", hikyaku: "3.3.1" },
-    { at: "2026-12-03T00:00:00Z", skill: "builder", step: "review", result: "done", hikyaku: "3.3.1" },
+    { at: "2026-12-01T00:00:00Z", skill: "through", step: "stories", result: "done", hikyaku: "3.3.0" },
+    { at: "2026-12-02T00:00:00Z", skill: "through", step: "design", result: "done", hikyaku: "3.3.1" },
+    { at: "2026-12-03T00:00:00Z", skill: "through", step: "build", result: "done", hikyaku: "3.3.1" },
   ].map((event) => JSON.stringify(event)).join("\n") + "\n");
   write(directory, `${CYCLE}/build-02/retrospective.md`, "## 永続化すること\n\n- `workflow` [中]: 承認の前に要約を示す\n");
 
-  const output = JSON.parse(succeeds(directory, "promotions", "001", "--json")) as {
-    candidates: { target: string; items: { importance: string; versions?: string[] }[] }[];
-  };
-  const items = (target: string) => output.candidates.find((c) => c.target === target)?.items ?? [];
-  assert.deepEqual(items("upstream")[0]?.versions, ["3.3.0", "3.3.1"]);
-  assert.equal(items("upstream")[0]?.importance, "中");
-  assert.deepEqual(items("workflow")[0]?.versions, [], "記録の無い作業単位は空");
-  assert.equal(items("constraints")[0]?.versions, undefined, "報告に回らない宛先には添えない");
-
-  const text = succeeds(directory, "promotions", "001");
-  assert.match(text, /dry-run が相互依存を評価できない {2}← build-01\/handoff\.md（版: 3\.3\.0, 3\.3\.1）/);
-  assert.match(text, /承認の前に要約を示す {2}← build-02\/retrospective\.md（版: 記録なし）/);
+  const collected = collectPromotions(join(directory, CYCLE));
+  const upstream = collected.candidates.find((candidate) => candidate.target === "upstream");
+  assert.equal(upstream?.importance, "中");
+  assert.deepEqual(collected.versions[upstream?.source ?? ""], ["3.3.0", "3.3.1"], "現れた順に重複なく");
+  assert.deepEqual(collected.versions["build-02/retrospective.md"], [], "記録の無い作業単位は空");
 });
 
-test("context build-NN: overview などは出さず、自動で読み込まれない conventions だけを出す", (t) => {
+test("context: through は conventions を常に出し、patch は自動で読み込まれないときだけ出す。未作成は missingDocs に並べる", (t) => {
   const directory = workspace(t, true);
-  succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
-  write(directory, `${CYCLE}/build-01/issue.md`);
   write(directory, "docs/overview.md");
   write(directory, "docs/conventions.md");
   write(directory, "AGENTS.md");
@@ -148,38 +131,44 @@ test("context build-NN: overview などは出さず、自動で読み込まれ�
       "| constraints | 未作成 | — | 制約 |",
       `| conventions | repo | \`${conventions}\` | 規約 |`, "",
     ].join("\n");
-  const docs = (): string[] =>
-    (JSON.parse(succeeds(directory, "context", "build-01", "001", "--json")) as { suggestions: { ref: string; origin: string }[]; missingDocs: string[] })
-      .suggestions.filter((s) => s.origin === "doc").map((s) => s.ref);
+  const read = (...phase: string[]) => JSON.parse(succeeds(directory, "context", ...phase, "--json")) as { cycle: string | null; suggestions: { ref: string; origin: string }[]; missingDocs: string[] };
+  const docs = (...phase: string[]): string[] => read(...phase).suggestions.filter((s) => s.origin === "doc").map((s) => s.ref);
 
   write(directory, "docs/hikyaku/document-guide.md", guide("docs/conventions.md"));
-  assert.deepEqual(docs(), ["conventions"], "AGENTS.md に無い規約は、自動では読み込まれないので渡す");
+  assert.deepEqual(docs("through", "001"), ["overview", "conventions"]);
+  assert.deepEqual(docs(PATCH), ["overview", "conventions"], "AGENTS.md に無い規約は、自動では読み込まれないので渡す");
+  assert.deepEqual(read("through", "001").missingDocs, ["decisions", "constraints"]);
 
   write(directory, "docs/hikyaku/document-guide.md", guide("AGENTS.md"));
-  assert.deepEqual(docs(), [], "AGENTS.md の規約はホストが読み込むので出さない");
+  assert.deepEqual(docs("through", "001"), ["overview", "conventions"]);
+  assert.deepEqual(docs(PATCH), ["overview"], "AGENTS.md の規約はホストが読み込むので出さない");
+  assert.equal(read(PATCH).cycle, null, "patch はサイクルに属さない");
 });
 
-test("context build-NN: contracts.md は在るときだけ、design-delta.md の後ろに候補として出す", (t) => {
+test("context through: サイクルの文書は在るものだけを候補に出し、patch には出さない", (t) => {
   const directory = workspace(t, true);
-  succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
-  write(directory, `${CYCLE}/build-01/issue.md`);
-  write(directory, `${CYCLE}/design/design-delta.md`);
-  const cycleRefs = (): string[] =>
-    (JSON.parse(succeeds(directory, "context", "build-01", "001", "--json")) as { suggestions: { ref: string; origin: string }[] })
+  const cycleRefs = (...phase: string[]): string[] =>
+    (JSON.parse(succeeds(directory, "context", ...phase, "--json")) as { suggestions: { ref: string; origin: string }[] })
       .suggestions.filter((s) => s.origin === "cycle").map((s) => s.ref);
-  assert.deepEqual(cycleRefs(), ["design/design-delta.md", "build-01/issue.md"], "外との契約を変えないサイクルでは出さない");
-  write(directory, `${CYCLE}/design/contracts.md`);
-  assert.deepEqual(cycleRefs(), ["design/design-delta.md", "design/contracts.md", "build-01/issue.md"]);
+  assert.deepEqual(cycleRefs("through", "001"), []);
+  write(directory, `${CYCLE}/planning/questions.md`);
+  write(directory, `${CYCLE}/planning/user-stories.md`);
+  write(directory, `${CYCLE}/design/design-delta.md`);
+  assert.deepEqual(cycleRefs("through", "001"), ["planning/user-stories.md", "planning/questions.md"]);
+  assert.deepEqual(cycleRefs(PATCH), []);
 });
 
-test("context: どのフェーズでも指示の優先順を添える（#51）", (t) => {
+test("context: through でも patch でも指示の優先順を添え、ほかのフェーズは受け付けない（#51）", (t) => {
   const directory = workspace(t, true);
-  succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
-  write(directory, `${CYCLE}/build-01/issue.md`);
-  for (const phase of ["plan", "architect", "build-01", "close"]) {
-    const json = JSON.parse(succeeds(directory, "context", phase, "001", "--json")) as { precedence: string };
-    assert.match(json.precedence, /^指示の優先順: リポジトリ全体の指示（AGENTS\.md・CLAUDE\.md など）→ instructions\.md → スキルの指示/, phase);
-    assert.match(succeeds(directory, "context", phase, "001"), /指示の優先順: .*上位と食い違えば上位に従う。/, phase);
+  for (const phase of [["through", "001"], [PATCH]]) {
+    const json = JSON.parse(succeeds(directory, "context", ...phase, "--json")) as { precedence: string };
+    assert.match(json.precedence, /^指示の優先順: リポジトリ全体の指示（AGENTS\.md・CLAUDE\.md など）→ instructions\.md → スキルの指示/, phase.join(" "));
+    assert.match(succeeds(directory, "context", ...phase), /指示の優先順: .*上位と食い違えば上位に従う。/, phase.join(" "));
+  }
+  for (const phase of ["init", "plan", "build-01", "close"]) {
+    const refused = cli(directory, "context", phase, "001");
+    assert.equal(refused.status, 1, phase);
+    assert.match(refused.stderr, /読むべきドキュメントを持たないフェーズです/, phase);
   }
 });
 
@@ -243,32 +232,28 @@ test("collectPromotions: 理由は Candidate.reasons に入り、重要度の食
   assert.match(collected.unparsed[0]?.problem ?? "", /食い違って/);
 });
 
-test("見出しと宛先の語: テンプレートと persistence.md と promotions がそろい、置き場の順の先頭が「なくす」", () => {
+test("見出しと宛先の語: persistence.md と promotions がそろい、置き場の順の先頭が「なくす」", () => {
   const read = (path: string): string => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-  const persistence = read("skills/close-cycle/references/persistence.md");
-  const templates = read("skills/builder/references/templates.md");
-  const retrospective = read("skills/retrospective/steps/write.md");
+  const persistence = read("skills/init/references/persistence.md");
   assert.equal(REVIEW_RECORD_HEADING, "レビューの記録");
-  for (const source of [persistence, templates]) assert.match(source, new RegExp(`^## ${REVIEW_RECORD_HEADING}$`, "m"));
+  assert.match(persistence, new RegExp(`^## ${REVIEW_RECORD_HEADING}$`, "m"));
   assert.match(persistence, /`refactor`/);
 
-  // 例の行は書式どおりに読める（テンプレートと解析が食い違うと、候補が黙って読めない行になる）
+  // 例の行は書式どおりに読める（説明と解析が食い違うと、候補が黙って読めない行になる）
   const examples = (source: string, heading: string): string[] =>
     [...source.matchAll(/```markdown\n([\s\S]*?)```/g)].flatMap((m) => sectionItems(m[1] as string, heading));
-  const promoted = [persistence, templates, retrospective]
-    .flatMap((source) => examples(source, "永続化すること"))
-    .filter((item) => !/（文面）|（一行の要約）/.test(item));
+  const promoted = examples(persistence, "永続化すること").filter((item) => !/（文面）|（一行の要約）/.test(item));
   assert.ok(promoted.some((item) => item.includes("防ぐ:")), "理由の欄の例がある");
   for (const item of promoted) assert.equal(typeof parseCandidate(item), "object", item);
-  // テンプレートの例（{名前}・（指摘の要約））は記録として数えないので、書式の確認は persistence.md の例で行う
+  const unhelpful = examples(persistence, "役に立たなかった記述");
+  assert.ok(unhelpful.length > 0);
+  for (const item of unhelpful) assert.equal(typeof parseUnhelpful(item), "object", item);
   const reviewed = examples(persistence, REVIEW_RECORD_HEADING);
   assert.ok(reviewed.length > 0);
   for (const item of reviewed) assert.equal(typeof parseReviewRecord(item), "object", item);
 
-  // 置き場の表の最初の行が「なくす」で、doc-triager と builder は順を写さない
+  // 置き場の表の最初の行が「なくす」
   const firstRow = /## 2\. 置き場を選ぶ[\s\S]*?\|---[^\n]*\n(\|[^\n]*)/.exec(persistence)?.[1] ?? "";
   assert.match(firstRow, /なくす/);
   assert.match(firstRow, /`refactor`/);
-  assert.doesNotMatch(read("agents/doc-triager.md"), /機械で防ぐ → パス指定の rule/);
-  assert.doesNotMatch(read("skills/builder/SKILL.md"), /\| 知見 \| あなたがすること \|/);
 });

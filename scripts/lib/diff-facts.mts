@@ -660,33 +660,6 @@ export async function collectDiffFacts(input: DiffFactsInput): Promise<DiffFacts
 }
 
 // ---------------------------------------------------------------------------
-// agreement.md
-
-/** agreement.md の「## 返した理由」の箇条書き（指摘を直さずに理由を返したもの） */
-export function agreementReasons(markdown: string): string[] {
-  const reasons: string[] = [];
-  let inside = false;
-  let fence = false;
-  for (const line of markdown.split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    if (fence) continue;
-    if (/^##\s/.test(line)) {
-      inside = /^##\s+返した理由\s*$/.test(line);
-      continue;
-    }
-    if (!inside) continue;
-    const bullet = /^[-*]\s+(.*\S)\s*$/.exec(line);
-    if (bullet !== null) {
-      const text = bullet[1] as string;
-      if (!/^(なし|無し|該当なし)[。]?$/.test(text)) reasons.push(text);
-    } else if (/^\s{2,}\S/.test(line) && reasons.length > 0) {
-      reasons[reasons.length - 1] += ` ${line.trim()}`;
-    }
-  }
-  return reasons;
-}
-
-// ---------------------------------------------------------------------------
 // 描画
 
 const STATUS_LABEL: Record<string, string> = { A: "追加", M: "変更", D: "削除", R: "リネーム", C: "コピー", T: "種類の変更" };
@@ -780,17 +753,12 @@ export function renderFactsText(facts: DiffFacts): string {
   for (const section of factSections(facts)) {
     out.push("", `## ${section.title}`, "", ...(section.lines.length === 0 ? ["なし"] : section.lines));
   }
-  if (facts.complete && facts.afterG8.approvedAt === undefined) out.push("", "G8 の承認の記録が無いので、承認後の書き換えは並べていません。");
   if (facts.notices.length > 0) out.push("", "## 注意", "", ...facts.notices.map((notice) => `- ${notice}`));
   return out.join("\n");
 }
 
-/**
- * PR 本文の節。変更ファイルの一覧は PR の diff で読めるので写さない（原則7）。
- * 問題を変えうる事実と、agreement.md に返した理由だけを並べる。
- * agreement は agreement.md の中身（無ければ undefined）
- */
-export function renderFactsPr(facts: DiffFacts, agreement: string | undefined): string {
+/** PR 本文の節。変更ファイルの一覧は PR の diff で読めるので写さない（原則7）。問題を変えうる事実だけを並べる */
+export function renderFactsPr(facts: DiffFacts): string {
   const out = ["## 差分の事実と合意の突き合わせ", ""];
   out.push(`スクリプトが差分から並べた事実です。緩和やスコープの内外は判定していません（全件は \`hikyaku diff facts ${facts.phase}\`）。`);
   const sections = factSections(facts).filter((section) => section.lines.length > 0);
@@ -803,14 +771,6 @@ export function renderFactsPr(facts: DiffFacts, agreement: string | undefined): 
     out.push("", `### ${section.title}`, "", ...limited(section.lines, PR_LIMIT, facts.phase));
   }
   if (facts.notices.length > 0) out.push("", "### 注意", "", ...facts.notices.map((notice) => `- ${notice}`));
-  // 通し実行の合意との突き合わせはレビューが行い、結果は本文の「見てほしいところ」と基準ごとの表に載る
-  if (facts.phase === "through") return out.join("\n");
-  out.push("", "### 合意に無いと指摘された変更と、返した理由", "");
-  if (agreement === undefined) {
-    out.push(`${AGREEMENT_FILE} がありません（agreement-review を終えていません）。`);
-  } else {
-    const reasons = agreementReasons(agreement);
-    out.push(...(reasons.length === 0 ? ["なし"] : reasons.map((reason) => `- ${reason}`)));
-  }
+  // 合意との突き合わせはレビューが行い、結果は本文の「見てほしいところ」と基準ごとの表に載る
   return out.join("\n");
 }

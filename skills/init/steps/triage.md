@@ -1,8 +1,8 @@
 # triage: 既存文書の振り分け
 
 v3 で廃止した論理名の文書（`learnings` など）の中身を、項目ごとに重要度と置き場へ振り分ける。
-判定は `doc-triager` エージェントに委任する。文書とコードを突き合わせる作業で、本セッションの
-コンテキストを使わないため。
+判定は読み取りだけのサブエージェント（組み込みの Explore。無ければ general-purpose）に委任する。
+文書とコードを突き合わせる作業で、本セッションのコンテキストを使わないため。
 
 - [ ] 対象を決める
 
@@ -21,9 +21,10 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" docs list
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" rules check
 ```
 
-- [ ] `doc-triager` を起動する（文書が大きければ、文書ごとに分けて並行で起動する）
+- [ ] サブエージェントを起動する（文書が大きければ、文書ごとに分けて並行で起動する）。最初に
+  `${CLAUDE_PLUGIN_ROOT}/skills/init/references/triage-guide.md` を読み、その進め方と出力の形に従うよう伝える
   - 渡す情報: 対象の文書のパス、`document-guide.md` のパス、判定の基準
-    `${CLAUDE_PLUGIN_ROOT}/skills/close-cycle/references/persistence.md` のパス、既存の rule を対象にする
+    `${CLAUDE_PLUGIN_ROOT}/skills/init/references/persistence.md` のパス、既存の rule を対象にする
     場合は `rules check` の出力
   - エージェントは読み取りだけを行い、項目ごとの判定を表で返す
 - [ ] 返った判定を束ねる。同じ項目への判定が食い違っていれば、根拠を読んで決める

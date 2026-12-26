@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { flagString } from "../lib/args.mts";
 import { loadConfig } from "../lib/config.mts";
-import { cycleDir, cycleDirName, loadCycles } from "../lib/cycles.mts";
+import { cycleDir, cycleDirName, dependencyTarget, loadCycles } from "../lib/cycles.mts";
 import { loadGuide, RENAMED_FILES, validateGuide } from "../lib/docs.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit } from "../lib/output.mts";
@@ -108,9 +108,11 @@ register({
         continue;
       }
 
-      for (const dep of record.dependsOn) {
+      for (const value of record.dependsOn) {
+        // 依存列は ID のほか、ディレクトリ名や slug でも書かれうる
+        const dep = dependencyTarget(records, value)?.id ?? value;
         if (!ids.has(dep)) {
-          problems.push({ scope: `cycles/${name}`, message: `依存先のサイクルが存在しません: ${dep}` });
+          problems.push({ scope: `cycles/${name}`, message: `依存先のサイクルが存在しません: ${value}` });
         }
         if (dep === record.id) {
           problems.push({ scope: `cycles/${name}`, message: "自分自身に依存しています" });

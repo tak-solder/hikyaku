@@ -1,8 +1,11 @@
 /**
- * G3・G4 を宣言の上限で同意にする（build-15。ADR risk-ceiling-table・approval-kind-in-step-definitions）。
+ * 設計に、ユーザーの同意（G4）が要るかの判定（scripts/lib/steps/design-consent.mts。ADR risk-ceiling-table・
+ * approval-kind-in-step-definitions）。
  *
- * options の done の申告（--harm / --paths）を上限と比べて G3 を、設計の文書が触れるパスと申告を照合して G4 を、
- * 同意にするかを確かめる。基準の宣言は origin/HEAD との merge-base から読むので、一時リポジトリに origin を作る
+ * design の done の申告（--harm / --paths）を AI に任せてよい害の上限（[app]）・重い領域（[[app.areas]]）と比べ、
+ * 設計の文書が触れるパスを申告・外との境界（[boundaries]）と照合して、サイクル（through）の G4 が手順に入るかを確かめる。
+ * G4 に確認の回は無く、同意が要る回だけ手順に入る。基準の宣言は origin/HEAD との merge-base から読むので、
+ * 一時リポジトリに origin を作る
  */
 
 import assert from "node:assert/strict";
@@ -10,10 +13,10 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-// steps/index.mts から読む（architect.mts を先に読み込むと、risk.mts 経由の循環で初期化前に参照される）
+// steps/index.mts から読む（steps/<skill>.mts を先に読み込むと、循環で初期化前に参照される）
 import { lintApproval } from "../scripts/lib/steps/engine.mts";
 import { stepsOf } from "../scripts/lib/steps/index.mts";
-import { cli, findingCounts, repository, succeeds, temporaryDirectory, testEnvironment, write } from "./helpers.mts";
+import { cli, repository, succeeds, temporaryDirectory, testEnvironment, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const DESIGN = `${CYCLE}/design`;
@@ -72,6 +75,7 @@ const GUIDE = [
 ].join("\n");
 
 interface Setup {
+  /** cycles.md の profile（G4 はどの profile でも同じ判定） */
   profile?: string;
   /** main にコミットして origin へ push する宣言（undefined なら宣言なし） */
   committed?: string;
@@ -87,17 +91,21 @@ interface Setup {
 function workspace(t: TestContext, setup: Setup): string {
   const directory = repository(t);
   succeeds(directory, "init", "--root", "docs/hikyaku");
-  succeeds(directory, "cycle", "new", "test", "--profile", setup.profile ?? "express");
+  succeeds(directory, "cycle", "new", "test");
+  if (setup.profile !== undefined) {
+    const cycles = join(directory, "docs/hikyaku/cycles.md");
+    writeFileSync(cycles, readFileSync(cycles, "utf8").replace("| active | standard |", `| active | ${setup.profile.padEnd(8)} |`));
+  }
   const config = join(directory, ".hikyaku.config");
   const original = readFileSync(config, "utf8");
-  writeFileSync(config, `retrospective = "skip"\n${original}${setup.committed ?? ""}`);
+  writeFileSync(config, `${original}${setup.committed ?? ""}`);
   if (setup.guide === true) write(directory, "docs/hikyaku/document-guide.md", GUIDE);
   write(directory, "src/api/handler.ts", "export {};\n");
   write(directory, "src/auth/session.ts", "export {};\n");
   write(directory, "src/billing/invoice.ts", "export {};\n");
   commit(directory, "main");
   if (setup.noOrigin !== true) withOrigin(t, directory);
-  if (setup.working !== undefined) writeFileSync(config, `retrospective = "skip"\n${original}${setup.working}`);
+  if (setup.working !== undefined) writeFileSync(config, `${original}${setup.working}`);
   return directory;
 }
 
@@ -116,89 +124,99 @@ function parse(stdout: string): Directive {
 }
 
 function next(directory: string): Directive {
-  return parse(succeeds(directory, "step", "next", "architect", "001", "--json"));
+  return parse(succeeds(directory, "step", "next", "through", "001", "--json"));
 }
 
 function report(directory: string, step: string, ...extra: string[]): Directive {
-  return parse(succeeds(directory, "step", "report", "architect", step, "001", ...extra, "--json"));
+  return parse(succeeds(directory, "step", "report", "through", step, "001", ...extra, "--json"));
+}
+
+/** 企画を終えて、design の directive を返す */
+function toDesign(directory: string): Directive {
+  write(directory, `${CYCLE}/planning/user-stories.md`, "# stories\n\n## ユーザーストーリー\n\n### US-1: 登録\n\n- [ ] US-1.1: 登録できる（出所: チケット）\n");
+  report(directory, "stories", "--result", "done");
+  const directive = report(directory, "G1", "--result", "approved", "--input", "OK");
+  assert.equal(directive.step, "design");
+  return directive;
+}
+
+/** 設計の文書。body は触れるパスなどの本文 */
+function delta(body = ""): string {
+  return `# 設計差分\n\n${body}\n## 運用する人の行動を変えること\n\nなし\n`;
 }
 
 interface Drive {
-  /** options の報告に添える引数（skip なら skipped で報告する） */
-  options?: string[] | "skip";
+  /** design の done に添える申告 */
+  declared?: string[];
   /** design-delta.md の本文 */
   delta?: string;
-  /** design-delta の報告の前に置くファイル（ADR など） */
+  /** design の報告の前に置くファイル（ADR・contracts.md など） */
   files?: Record<string, string>;
 }
 
-/** stop に挙げたステップの directive が返るまで、run を done で、ゲートを承認で進める */
-function driveTo(directory: string, stop: string[], drive: Drive = {}): Directive {
-  let directive = next(directory);
-  for (let i = 0; i < 20; i += 1) {
-    const step = directive.step ?? "";
-    if (stop.includes(step) || directive.kind === "done" || directive.kind === "stop") return directive;
-    if (directive.kind === "gate") {
-      directive = report(directory, step, "--result", "approved", "--input", "OK");
-      continue;
-    }
-    if (step === "survey") write(directory, `${DESIGN}/codebase-survey.md`);
-    if (step === "options") {
-      directive = drive.options === "skip"
-        ? report(directory, step, "--result", "skipped", "--reason", "分岐なし")
-        : report(directory, step, "--result", "done", ...(drive.options ?? []), ...findingCounts(step));
-      continue;
-    }
-    if (step === "design-delta") {
-      for (const [path, content] of Object.entries(drive.files ?? {})) write(directory, path, content);
-      write(directory, `${DESIGN}/design-delta.md`, drive.delta ?? "# 設計差分\n");
-    }
-    directive = report(directory, step, "--result", "done", ...findingCounts(step));
-  }
-  throw new Error(`${stop.join("/")} に着きません（現在: ${directive.step}）`);
-}
-
-/** G3 の位置（G3 が外れていれば adr）まで進める */
-function toG3(directory: string, options: string[]): Directive {
-  return driveTo(directory, ["G3", "adr"], { options });
+/** 企画を終えて design を報告する。返り値は次の1手（同意が要れば G4、要らなければ build） */
+function designed(directory: string, drive: Drive = {}): Directive {
+  toDesign(directory);
+  for (const [path, content] of Object.entries(drive.files ?? {})) write(directory, path, content);
+  write(directory, `${DESIGN}/design-delta.md`, drive.delta ?? delta());
+  return report(directory, "design", "--result", "done", "--peak", "200k", ...(drive.declared ?? []));
 }
 
 function statuses(directory: string): string[] {
-  return (JSON.parse(succeeds(directory, "step", "status", "architect", "001", "--json")).steps as { id: string; status: string }[])
+  return (JSON.parse(succeeds(directory, "step", "status", "through", "001", "--json")).steps as { id: string; status: string }[])
     .map((entry) => `${entry.id}:${entry.status}`);
+}
+
+interface Brief {
+  boundaries: { declared: boolean; external: unknown[]; internal: unknown[] };
+  undeclaredAreas: unknown[];
+  verified: boolean;
+  contracts?: string | null;
+  contractsOutline?: { path: string; items: string[] };
+}
+
+/** gate brief G4 の JSON。境界は、宣言の有無と外・内の変更だけを取り出す */
+function brief(directory: string): Brief {
+  const json = JSON.parse(succeeds(directory, "gate", "brief", "G4", "through", "001", "--json")) as Brief;
+  const { declared, external, internal } = json.boundaries;
+  return { ...json, boundaries: { declared, external, internal } };
+}
+
+function designEvent(directory: string): { harm?: string; paths?: string[] } {
+  const events = readFileSync(join(directory, CYCLE, "progress.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  return events.findLast((event: { step: string }) => event.step === "design");
 }
 
 const AUTH: Area = { name: "auth", paths: ["src/auth/**"] };
 const BILLING: Area = { name: "billing", paths: ["src/billing/**"] };
+const WITHIN = ["--harm", "中", "--paths", "src/api/**"];
 
 // ---------------------------------------------------------------------------
 // step report の申告
 
-test("step report: options の done に --harm と --paths（波括弧の外で区切る）を記録する", (t) => {
+test("step report: design の done に --harm と --paths（波括弧の外で区切る）を記録する", (t) => {
   const directory = workspace(t, { committed: declaration(HIGH) });
-  driveTo(directory, ["options"]);
-  report(directory, "options", "--result", "done", "--harm", "中", "--paths", "src/{api,auth}/**,docs/x.md");
-  const events = readFileSync(join(directory, DESIGN, "progress.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  const options = events.find((event) => event.step === "options");
-  assert.equal(options.harm, "中");
-  assert.deepEqual(options.paths, ["src/{api,auth}/**", "docs/x.md"]);
+  designed(directory, { declared: ["--harm", "中", "--paths", "src/{api,auth}/**,docs/x.md"] });
+  const design = designEvent(directory);
+  assert.equal(design.harm, "中");
+  assert.deepEqual(design.paths, ["src/{api,auth}/**", "docs/x.md"]);
 });
 
-test("step report: 申告が欠けていても options の done は受け付ける", (t) => {
+test("step report: 申告が欠けていても design の done は受け付ける", (t) => {
   const directory = workspace(t, {});
-  driveTo(directory, ["options"]);
-  const directive = report(directory, "options", "--result", "done");
-  assert.notEqual(directive.step, "options");
+  assert.notEqual(designed(directory).step, "design");
 });
 
 test("step report: --harm に高・中以外、--paths に空の要素はエラー", (t) => {
   const directory = workspace(t, {});
-  driveTo(directory, ["options"]);
-  const harm = cli(directory, "step", "report", "architect", "options", "001", "--result", "done", "--harm", "低");
+  toDesign(directory);
+  write(directory, `${DESIGN}/design-delta.md`, delta());
+  const done = ["step", "report", "through", "design", "001", "--result", "done", "--peak", "200k"];
+  const harm = cli(directory, ...done, "--harm", "低");
   assert.equal(harm.status, 1);
   assert.match(harm.stderr, /--harm は 高 か 中/);
   for (const paths of ["src/a/**,,src/b/**", "src/a/**,", ",", "src/{api,web/**,src/auth/**", "src/a}/**"]) {
-    const result = cli(directory, "step", "report", "architect", "options", "001", "--result", "done", "--paths", paths);
+    const result = cli(directory, ...done, "--paths", paths);
     assert.equal(result.status, 1, paths);
     assert.match(result.stderr, /--paths は/);
   }
@@ -206,372 +224,336 @@ test("step report: --harm に高・中以外、--paths に空の要素はエラ�
 
 test("step report: 波括弧の中の空の選択肢は glob として受け付ける", (t) => {
   const directory = workspace(t, {});
-  driveTo(directory, ["options"]);
-  report(directory, "options", "--result", "done", "--harm", "中", "--paths", "src/foo{,.test}.ts,src/{a,,b}/**");
-  const events = readFileSync(join(directory, DESIGN, "progress.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
-  assert.deepEqual(events.find((event) => event.step === "options").paths, ["src/foo{,.test}.ts", "src/{a,,b}/**"]);
+  designed(directory, { declared: ["--harm", "中", "--paths", "src/foo{,.test}.ts,src/{a,,b}/**"] });
+  assert.deepEqual(designEvent(directory).paths, ["src/foo{,.test}.ts", "src/{a,,b}/**"]);
 });
 
-test("step report: options 以外のステップや、options の skipped には申告を添えられない", (t) => {
+test("step report: design 以外のステップや、design の done 以外の報告には申告を添えられない", (t) => {
   const directory = workspace(t, {});
-  write(directory, `${DESIGN}/codebase-survey.md`);
-  const survey = cli(directory, "step", "report", "architect", "survey", "001", "--result", "done", "--harm", "中");
-  assert.equal(survey.status, 1);
-  assert.match(survey.stderr, /survey には --harm \/ --paths を添えられません/);
-  driveTo(directory, ["options"]);
-  const skipped = cli(directory, "step", "report", "architect", "options", "001", "--result", "skipped", "--reason", "x", "--harm", "中");
-  assert.equal(skipped.status, 1);
-  assert.match(skipped.stderr, /done の報告にだけ/);
+  write(directory, `${CYCLE}/planning/user-stories.md`, "# stories\n\n## ユーザーストーリー\n\n### US-1: 登録\n\n- [ ] US-1.1: 登録できる（出所: チケット）\n");
+  const stories = cli(directory, "step", "report", "through", "stories", "001", "--result", "done", "--harm", "中");
+  assert.equal(stories.status, 1);
+  assert.match(stories.stderr, /stories には --harm \/ --paths を添えられません/);
+  toDesign(directory);
+  const failed = cli(directory, "step", "report", "through", "design", "001", "--result", "failed", "--reason", "x", "--harm", "中");
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /done の報告にだけ/);
 });
 
-test("directive: options の done の報告コマンドに申告の欄が載る", (t) => {
+test("directive: design の done の報告コマンドに申告の欄が載る", (t) => {
   const directory = workspace(t, {});
-  const options = driveTo(directory, ["options"]);
-  assert.match(options.report?.["done"] ?? "", /--harm 高\|中 --paths <触れるパスの glob,\.\.\.>/);
-  assert.doesNotMatch(options.report?.["skipped"] ?? "", /--harm/);
+  const design = toDesign(directory);
+  assert.match(design.report?.["done"] ?? "", /--harm 高\|中 --paths <触れるパスの glob,\.\.\.>/);
+  assert.doesNotMatch(design.report?.["failed"] ?? "", /--harm/);
+  assert.match(succeeds(directory, "step", "next", "through", "001"), /done .*--harm 高\|中 --paths/, "テキストの directive でも読める");
 });
 
 test("step lint: gate に declaresRisk を付けた定義は弾く", () => {
   const problems = lintApproval({ skill: "x", steps: [{ id: "G9", kind: "gate", title: "t", consent: false, declaresRisk: true }] });
   assert.ok(problems.some((problem) => problem.includes("declaresRisk")), problems.join("\n"));
-  const architect = stepsOf("architect");
-  assert.ok(architect !== undefined);
-  assert.deepEqual(lintApproval(architect), []);
+  const through = stepsOf("through");
+  assert.ok(through !== undefined);
+  assert.deepEqual(lintApproval(through), []);
 });
 
 // ---------------------------------------------------------------------------
-// G3
+// 害の上限と重い領域（申告）
 
-test("G3: 申告が上限以内で重い領域に当たらなければ、express では省ける", (t) => {
-  const directory = workspace(t, { committed: declaration(MEDIUM, [AUTH]) });
-  const directive = toG3(directory, ["--harm", "中", "--paths", "src/api/**"]);
-  assert.equal(directive.step, "adr");
-  assert.equal(directive.args?.["designChoiceGate"], false);
-  assert.ok(statuses(directory).includes("G3:off"));
+test("G4: 申告が上限以内で重い領域に当たらなければ、どのプロファイルでも手順に入らない", (t) => {
+  for (const profile of ["express", "standard", "thorough"]) {
+    const directory = workspace(t, { profile, committed: declaration(MEDIUM, [AUTH]) });
+    const directive = designed(directory, { declared: WITHIN, delta: delta("- `src/api/handler.ts`\n") });
+    assert.equal(directive.step, "build", profile);
+    assert.ok(statuses(directory).includes("G4:off"), profile);
+  }
 });
 
-test("G3: 害の申告が上限を超えれば、express でも同意として返る", (t) => {
-  const directory = workspace(t, { committed: declaration(MEDIUM) });
-  const directive = toG3(directory, ["--harm", "高", "--paths", "src/api/**"]);
-  assert.deepEqual([directive.step, directive.approval], ["G3", "consent"]);
+test("G4: 害の申告が上限を超えれば、express でも同意として返る", (t) => {
+  const directory = workspace(t, { profile: "express", committed: declaration(MEDIUM) });
+  const directive = designed(directory, { declared: ["--harm", "高", "--paths", "src/api/**"] });
+  assert.deepEqual([directive.kind, directive.step, directive.approval], ["gate", "G4", "consent"]);
   assert.match(directive.approvalReason ?? "", /害の申告（高）が上限（中まで）を超える/);
+  assert.equal(report(directory, "G4", "--result", "approved", "--input", "受け入れる").step, "build");
 });
 
-test("G3: 上限が「何も任せない」なら害が中でも同意", (t) => {
+test("G4: 上限が「何も任せない」なら害が中でも同意", (t) => {
   const directory = workspace(t, { committed: declaration(NONE) });
-  assert.equal(toG3(directory, ["--harm", "中", "--paths", "src/api/**"]).approval, "consent");
+  const directive = designed(directory, { declared: WITHIN });
+  assert.deepEqual([directive.step, directive.approval], ["G4", "consent"]);
+  assert.match(directive.approvalReason ?? "", /上限（何も任せない）を超える/);
 });
 
-test("G3: 3軸すべてが最下段なら害が高でも省ける", (t) => {
+test("G4: 3軸すべてが最下段なら害が高でも手順に入らない", (t) => {
   const directory = workspace(t, { committed: declaration(HIGH) });
-  assert.equal(toG3(directory, ["--harm", "高", "--paths", "src/api/**"]).step, "adr");
+  assert.equal(designed(directory, { declared: ["--harm", "高", "--paths", "src/api/**"] }).step, "build");
 });
 
-test("G3: 申告したパスが重い領域に当たれば、害が中でも同意", (t) => {
+test("G4: 申告したパスが重い領域に当たれば、害が中でも同意", (t) => {
   const directory = workspace(t, { committed: declaration(HIGH, [AUTH]) });
-  const directive = toG3(directory, ["--harm", "中", "--paths", "src/auth/session.ts"]);
+  const directive = designed(directory, { declared: ["--harm", "中", "--paths", "src/auth/session.ts"] });
   assert.equal(directive.approval, "consent");
-  assert.match(directive.approvalReason ?? "", /重い領域（auth）/);
+  assert.match(directive.approvalReason ?? "", /申告したパスが重い領域（auth）に当たる/);
 });
 
-test("G3: --harm か --paths のどちらかが欠ければ同意", (t) => {
-  for (const options of [["--harm", "中"], ["--paths", "src/api/**"], []]) {
+test("G4: --harm か --paths のどちらかが欠ければ同意", (t) => {
+  for (const [declared, missing] of [[["--harm", "中"], /（--paths）/], [["--paths", "src/api/**"], /（--harm）/], [[], /（--harm と --paths）/]] as const) {
     const directory = workspace(t, { committed: declaration(HIGH) });
-    const directive = toG3(directory, options);
-    assert.equal(directive.approval, "consent", options.join(" "));
-    assert.match(directive.approvalReason ?? "", /申告（.*）が欠けている/);
+    const directive = designed(directory, { declared: [...declared] });
+    assert.deepEqual([directive.step, directive.approval], ["G4", "consent"], declared.join(" "));
+    assert.match(directive.approvalReason ?? "", /design の申告（.*）が欠けている/);
+    assert.match(directive.approvalReason ?? "", missing);
   }
 });
 
-test("G3: 宣言が無いワークスペースでは従来どおりプロファイルで決まり、notices を出さない", (t) => {
-  const express = workspace(t, { noOrigin: true });
-  assert.equal(toG3(express, ["--harm", "高", "--paths", "src/auth/**"]).step, "adr");
-  const standard = workspace(t, { profile: "standard", noOrigin: true });
-  const g3 = toG3(standard, []);
-  assert.deepEqual([g3.step, g3.approval], ["G3", "confirm"]);
-  assert.deepEqual(g3.notices, []);
+test("G4: 宣言が無いワークスペースでは、申告が重くても欠けていても手順に入らず、notices を出さない", (t) => {
+  const heavy = workspace(t, { noOrigin: true });
+  const directive = designed(heavy, { declared: ["--harm", "高", "--paths", "src/auth/**"], delta: delta("- `src/auth/session.ts`\n") });
+  assert.equal(directive.step, "build");
+  assert.deepEqual(directive.notices, []);
+  const missing = workspace(t, { profile: "thorough", noOrigin: true });
+  assert.equal(designed(missing).step, "build");
+  assert.deepEqual([brief(missing).undeclaredAreas, brief(missing).verified], [[], true]);
 });
 
-test("G3: 基準の宣言を読めない（incomplete）なら、申告が上限以内でも同意で、notices に出る", (t) => {
-  const directory = workspace(t, {
-    committed: `\n[app]\nexposure = "everyone"\ndata = "none"\nimpact = "low"\n`,
-    working: declaration(HIGH),
-  });
-  const directive = toG3(directory, ["--harm", "中", "--paths", "src/api/**"]);
-  assert.deepEqual([directive.step, directive.approval], ["G3", "consent"]);
-  assert.match(directive.approvalReason ?? "", /基準の宣言を読めず/);
-  assert.ok(directive.notices?.some((notice) => notice.includes("基準 main の宣言を読めません")), JSON.stringify(directive.notices));
-  // 手順の位置だけを読む経路には出さない
-  const where = succeeds(directory, "step", "where", "001");
-  assert.doesNotMatch(where, /宣言を読めません/);
-});
-
-test("G3: origin が無く作業ツリーにだけ宣言があると、上限が分からないので同意", (t) => {
-  const directory = workspace(t, { committed: declaration(HIGH), noOrigin: true });
-  assert.equal(toG3(directory, ["--harm", "中", "--paths", "src/api/**"]).approval, "consent");
-});
-
-test("G3: 作業ツリーで宣言を緩めても、基準の厳しい宣言で判定する", (t) => {
-  const directory = workspace(t, { committed: declaration(MEDIUM), working: declaration(HIGH) });
-  assert.equal(toG3(directory, ["--harm", "高", "--paths", "src/api/**"]).approval, "consent");
-});
-
-test("G3: 通り過ぎた（adr を終えた）あとに宣言を足しても、承認の記録の無い G3 を現在地に戻さない", (t) => {
-  const directory = workspace(t, {});
-  assert.equal(driveTo(directory, ["design-delta"], { options: [] }).step, "design-delta");
-  // 通り過ぎたあとで、main に宣言（上限なし）がマージされた
-  const config = join(directory, ".hikyaku.config");
-  writeFileSync(config, `${readFileSync(config, "utf8")}${declaration(NONE)}`);
-  commit(directory, "宣言を足す");
-  assert.ok(statuses(directory).includes("G3:off"));
-  assert.equal(next(directory).step, "design-delta");
-});
-
-test("G4: 前の回の options で申告した領域は、追加設計の回の裏取りで上げない", (t) => {
-  const directory = workspace(t, { committed: declaration(HIGH, [AUTH]) });
-  const delta = "# 設計差分\n\n- `src/auth/session.ts`\n";
-  driveTo(directory, ["build-split"], { options: ["--harm", "中", "--paths", "src/auth/**"], delta });
-  succeeds(directory, "step", "restart", "architect", "001", "--round", "add", "--reason", "指摘");
-  report(directory, "design-change", "--result", "done");
-  const g4 = driveTo(directory, ["G4", "build-split"], { options: "skip", delta });
-  assert.equal(g4.step, "build-split");
-});
-
-// ---------------------------------------------------------------------------
-// designChoiceGate
-
-test("designChoiceGate: options の done の前は宣言による同意を含めず、done のあとは申告で決まる", (t) => {
-  const directory = workspace(t, { committed: declaration(NONE) });
-  const options = driveTo(directory, ["options"]);
-  assert.equal(options.args?.["designChoiceGate"], false, "申告前なので宣言だけで同意にしない");
-  const g3 = report(directory, "options", "--result", "done", "--harm", "高", "--paths", "src/api/**");
-  assert.equal(g3.step, "G3");
-  const adr = report(directory, "G3", "--result", "approved", "--input", "Minimal 案で");
-  assert.deepEqual([adr.step, adr.args?.["designChoiceGate"]], ["adr", true]);
-});
-
-// ---------------------------------------------------------------------------
-// G4（申告の裏取り）
-
-test("G4: design-delta.md が G3 の申告に無い重い領域に触れれば、express でも同意", (t) => {
-  const directory = workspace(t, { committed: declaration(HIGH, [AUTH, BILLING]) });
-  const g4 = driveTo(directory, ["G4", "build-split"], {
-    options: ["--harm", "中", "--paths", "src/api/**"],
-    delta: "# 設計差分\n\n- `src/api/handler.ts` と `src/billing/invoice.ts` を変える\n",
-  });
-  assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
-  assert.match(g4.approvalReason ?? "", /G3 の申告に無い重い領域（billing）/);
-  assert.deepEqual(g4.args?.["undeclaredAreas"], [{ name: "billing", touched: ["src/billing/invoice.ts"] }]);
-});
-
-test("G4: このサイクルで足した ADR が申告に無い重い領域に触れても同意", (t) => {
-  const directory = workspace(t, { committed: declaration(HIGH, [BILLING]), guide: true });
-  const g4 = driveTo(directory, ["G4", "build-split"], {
-    options: ["--harm", "中", "--paths", "src/api/**"],
-    delta: "# 設計差分\n\n- `src/api/handler.ts`\n",
-    files: { "docs/adr/20261117-billing.md": "# 請求\n\n影響範囲: `src/billing/**`\n" },
-  });
-  assert.equal(g4.approval, "consent");
-  assert.deepEqual(g4.args?.["undeclaredAreas"], [{ name: "billing", touched: ["src/billing/**"] }]);
-});
-
-test("G4: 申告が当たっている領域は除き、express では省く", (t) => {
-  const directory = workspace(t, { committed: declaration(HIGH, [AUTH]) });
-  const after = driveTo(directory, ["G4", "build-split"], {
-    options: ["--harm", "中", "--paths", "src/auth/**"],
-    delta: "# 設計差分\n\n- `src/auth/session.ts`\n",
-  });
-  assert.equal(after.step, "build-split");
-  assert.ok(statuses(directory).includes("G4:off"));
-});
-
-test("G4: options をスキップした回・--paths が無い回は、申告を空とみなして裏取りする", (t) => {
-  for (const options of ["skip", ["--harm", "中"]] as const) {
-    const directory = workspace(t, { committed: declaration(HIGH, [AUTH]) });
-    const g4 = driveTo(directory, ["G4", "build-split"], {
-      options: options === "skip" ? "skip" : [...options],
-      delta: "# 設計差分\n\n- `src/auth/session.ts`\n",
-    });
-    assert.deepEqual([g4.step, g4.approval], ["G4", "consent"], String(options));
-    assert.deepEqual(g4.args?.["undeclaredAreas"], [{ name: "auth", touched: ["src/auth/session.ts"] }]);
-  }
-});
-
-test("G4: 基準の宣言を読めない（incomplete）なら、申告が当たらなくても同意", (t) => {
+test("G4: 基準の宣言を読めない（incomplete）なら、申告が上限以内でも同意", (t) => {
   const directory = workspace(t, {
     committed: `\n[app]\nexposure = "everyone"\ndata = "none"\nimpact = "low"\n`,
     working: declaration(HIGH, [AUTH]),
   });
-  const g4 = driveTo(directory, ["G4", "build-split"], {
-    options: ["--harm", "中", "--paths", "src/api/**"],
-    delta: "# 設計差分\n\n- `src/api/handler.ts`\n",
-  });
-  assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
-  assert.ok(g4.notices?.some((notice) => notice.includes("宣言を読めません")));
+  const directive = designed(directory, { declared: WITHIN, delta: delta("- `src/api/handler.ts`\n") });
+  assert.deepEqual([directive.step, directive.approval], ["G4", "consent"]);
+  assert.equal(directive.approvalReason, "基準の宣言を読めず、AI に任せてよい害の上限が分からない", "申告と文書の両方から同じ理由が出ても重ねない");
 });
 
-test("G4: 宣言が無ければ従来どおりで、undeclaredAreas は空", (t) => {
-  const directory = workspace(t, { profile: "standard" });
-  const g4 = driveTo(directory, ["G4"], { options: [], delta: "# 設計差分\n\n- `src/auth/session.ts`\n" });
-  assert.deepEqual([g4.step, g4.approval], ["G4", "confirm"]);
-  assert.deepEqual(g4.args?.["undeclaredAreas"], []);
-  assert.deepEqual(g4.notices, []);
+test("G4: origin が無く作業ツリーにだけ宣言があると、上限が分からないので同意", (t) => {
+  const directory = workspace(t, { committed: declaration(HIGH), noOrigin: true });
+  assert.equal(designed(directory, { declared: WITHIN }).approval, "consent");
 });
 
-test("G4: ADR の一覧を読めなければ同意に倒し、理由を notices に出す", (t) => {
-  const directory = workspace(t, { committed: declaration(HIGH, [AUTH]) });
-  const g4Before = driveTo(directory, ["architecture-review", "G4", "build-split"], {
-    options: ["--harm", "中", "--paths", "src/api/**"],
-    delta: "# 設計差分\n\n- `src/api/handler.ts`\n",
-  });
-  // ADR の所在を引く document-guide.md を壊す
-  writeFileSync(join(directory, "docs/hikyaku/document-guide.md"), "壊れたガイド\n");
-  const g4 = g4Before.step === "architecture-review" ? report(directory, "architecture-review", "--result", "done", "--findings", "0", "--adopted", "0") : next(directory);
-  assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
-  assert.match(g4.approvalReason ?? "", /裏取りできない/);
-  assert.equal(g4.args?.["verified"], false);
-  assert.ok(g4.notices?.some((notice) => notice.includes("G3 の申告を裏取りできない")), JSON.stringify(g4.notices));
+test("G4: 作業ツリーで宣言を緩めても、基準の厳しい宣言で判定する", (t) => {
+  const directory = workspace(t, { committed: declaration(MEDIUM), working: declaration(HIGH) });
+  const directive = designed(directory, { declared: ["--harm", "高", "--paths", "src/api/**"] });
+  assert.equal(directive.approval, "consent");
+  assert.match(directive.approvalReason ?? "", /上限（中まで）/);
+});
+
+test("G4: ビルドを終えたあとに宣言が変わっても、承認の記録の無い G4 を現在地に戻さない", (t) => {
+  const directory = workspace(t, { noOrigin: true });
+  assert.equal(designed(directory, { declared: WITHIN }).step, "build");
+  const config = join(directory, ".hikyaku.config");
+  const original = readFileSync(config, "utf8");
+  // ビルドの前なら、宣言が足されれば G4 が現れる
+  writeFileSync(config, `${original}${declaration(NONE)}`);
+  assert.equal(next(directory).step, "G4");
+  writeFileSync(config, original);
+  assert.equal(report(directory, "build", "--result", "done").step, "candidates");
+  writeFileSync(config, `${original}${declaration(NONE)}`);
+  assert.ok(statuses(directory).includes("G4:off"));
+  assert.equal(next(directory).step, "candidates");
 });
 
 // ---------------------------------------------------------------------------
-// G4 の境界（[boundaries]。build-12）
+// 申告の裏取り（設計の文書が触れる重い領域）
+
+test("G4: design-delta.md が申告に無い重い領域に触れれば、express でも同意", (t) => {
+  const directory = workspace(t, { profile: "express", committed: declaration(HIGH, [AUTH, BILLING]) });
+  const g4 = designed(directory, { declared: WITHIN, delta: delta("- `src/api/handler.ts` と `src/billing/invoice.ts` を変える\n") });
+  assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
+  assert.match(g4.approvalReason ?? "", /設計が申告に無い重い領域（billing）に触れている/);
+  assert.deepEqual(brief(directory).undeclaredAreas, [{ name: "billing", touched: ["src/billing/invoice.ts"] }]);
+});
+
+test("G4: このサイクルで足した ADR が申告に無い重い領域に触れても同意", (t) => {
+  const directory = workspace(t, { committed: declaration(HIGH, [BILLING]), guide: true });
+  const g4 = designed(directory, {
+    declared: WITHIN,
+    delta: delta("- `src/api/handler.ts`\n"),
+    files: { "docs/adr/20261117-billing.md": "# 請求\n\n影響範囲: `src/billing/**`\n" },
+  });
+  assert.equal(g4.approval, "consent");
+  assert.deepEqual(brief(directory).undeclaredAreas, [{ name: "billing", touched: ["src/billing/**"] }]);
+});
+
+test("G4: 申告が当たっている領域は裏取りから除く", (t) => {
+  const directory = workspace(t, { committed: declaration(HIGH, [AUTH, BILLING]) });
+  const g4 = designed(directory, {
+    declared: ["--harm", "中", "--paths", "src/auth/**"],
+    delta: delta("- `src/auth/session.ts` と `src/billing/invoice.ts`\n"),
+  });
+  // 申告した auth は「申告したパスが重い領域に当たる」で上がり、裏取りは申告に無い billing だけを挙げる
+  assert.match(g4.approvalReason ?? "", /申告したパスが重い領域（auth）に当たる。設計が申告に無い重い領域（billing）に触れている/);
+  assert.deepEqual(brief(directory).undeclaredAreas, [{ name: "billing", touched: ["src/billing/invoice.ts"] }]);
+});
+
+test("G4: --paths が無い回は、申告を空とみなして裏取りする", (t) => {
+  const directory = workspace(t, { committed: declaration(HIGH, [AUTH]) });
+  const g4 = designed(directory, { declared: ["--harm", "中"], delta: delta("- `src/auth/session.ts`\n") });
+  assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
+  assert.match(g4.approvalReason ?? "", /欠けている。設計が申告に無い重い領域（auth）/);
+  assert.deepEqual(brief(directory).undeclaredAreas, [{ name: "auth", touched: ["src/auth/session.ts"] }]);
+});
+
+test("G4: ADR の一覧を読めなければ同意に倒す", (t) => {
+  const directory = workspace(t, { committed: declaration(HIGH, [AUTH]) });
+  toDesign(directory);
+  write(directory, `${DESIGN}/design-delta.md`, delta("- `src/api/handler.ts`\n"));
+  // ADR の所在を引く document-guide.md を壊す
+  writeFileSync(join(directory, "docs/hikyaku/document-guide.md"), "壊れたガイド\n");
+  const g4 = report(directory, "design", "--result", "done", "--peak", "200k", ...WITHIN);
+  assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
+  assert.match(g4.approvalReason ?? "", /申告を裏取りできない/);
+  assert.equal(brief(directory).verified, false);
+});
+
+// ---------------------------------------------------------------------------
+// 尋ねていない残る危険
+
+test("G4: ユーザーの答えを指していない残る危険が設計にあれば同意で、答え（Q の番号）を指せば手順に入らない", (t) => {
+  const risk = (item: string) => `# 設計差分\n\n## 受け入れる危険\n\n- ${item}\n\n## 運用する人の行動を変えること\n\nなし\n`;
+  const unasked = workspace(t, { profile: "express", noOrigin: true });
+  const g4 = designed(unasked, { declared: WITHIN, delta: risk("同時に登録すると片方が失われる") });
+  assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
+  assert.match(g4.approvalReason ?? "", /ユーザーに尋ねていない残る危険/);
+  assert.match(succeeds(unasked, "gate", "brief", "G4", "through", "001"), /同時に登録すると片方が失われる/);
+  const asked = workspace(t, { noOrigin: true });
+  assert.equal(designed(asked, { declared: WITHIN, delta: risk("同時に登録すると片方が失われる（Q3 で受け入れ）") }).step, "build");
+});
+
+// ---------------------------------------------------------------------------
+// 外との境界（[boundaries]）
 
 function boundaries(external: string[], internal: string[] = []): string {
   const list = (paths: string[]) => `[${paths.map((path) => `"${path}"`).join(", ")}]`;
   return `\n[boundaries]\nexternal = ${list(external)}\ninternal = ${list(internal)}\n`;
 }
 
-const PUBLIC_DELTA = "# 設計差分\n\n- `src/api/handler.ts` を変える\n";
+const PUBLIC_DELTA = delta("- `src/api/handler.ts` を変える\n");
 
-test("G4: 外との境界に触れる設計は express でも同意で、args に境界の変更が載る", (t) => {
-  const directory = workspace(t, { committed: declaration(HIGH) + boundaries(["src/api/**"]) });
-  const g4 = driveTo(directory, ["G4", "build-split"], { options: ["--harm", "中", "--paths", "src/api/**"], delta: PUBLIC_DELTA });
+test("G4: 外との境界に触れる設計は express でも同意で、提示に境界の変更が載る", (t) => {
+  const directory = workspace(t, { profile: "express", committed: declaration(HIGH) + boundaries(["src/api/**"]) });
+  const g4 = designed(directory, { declared: WITHIN, delta: PUBLIC_DELTA });
   assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
   assert.match(g4.approvalReason ?? "", /外との境界（src\/api\/\*\*）/);
-  assert.deepEqual(g4.args?.["boundaries"], {
+  assert.deepEqual(brief(directory).boundaries, {
     declared: true,
     external: [{ boundary: "src/api/**", touched: ["src/api/handler.ts"] }],
     internal: [],
   });
 });
 
-test("G4: design-delta.md が触れず contracts.md だけが外との境界に触れても同意で、提示に contracts.md の全文が出る", (t) => {
+test("G4: design-delta.md が触れず contracts.md だけが外との境界に触れても同意で、提示に contracts.md の要点が載り、--full で全文が出る", (t) => {
   const directory = workspace(t, { committed: boundaries(["src/api/**"]) });
   const contracts = "# 外との契約の変更\n\n## API\n\n- `src/api/handler.ts` の応答に `email` を足す\n";
-  const g4 = driveTo(directory, ["G4", "build-split"], {
-    options: [],
-    delta: "# 設計差分\n\n- 外との契約は contracts.md\n",
-    files: { [`${DESIGN}/contracts.md`]: contracts },
-  });
+  const g4 = designed(directory, { delta: delta("- 外との契約は contracts.md\n"), files: { [`${DESIGN}/contracts.md`]: contracts } });
   assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
-  assert.deepEqual(g4.args?.["boundaries"], {
+  const json = brief(directory);
+  assert.deepEqual(json.boundaries, {
     declared: true,
     external: [{ boundary: "src/api/**", touched: ["src/api/handler.ts"] }],
     internal: [],
   });
-  const text = succeeds(directory, "gate", "brief", "G4", "architect", "001");
+  // サイクルでは、書いた本人が提示するので全文の代わりに契約ごとの要点とファイルの場所を添え、--full で全文を出す
+  assert.equal(json.contracts, null);
+  assert.equal(json.contractsOutline?.path, `${DESIGN}/contracts.md`);
+  const text = succeeds(directory, "gate", "brief", "G4", "through", "001");
   assert.match(text, /照合した文書: .*contracts\.md/);
-  assert.match(text, /contracts\.md（外との契約の変更。全文）/);
-  assert.ok(text.includes(contracts.trimEnd()));
-  assert.doesNotMatch(text, /design-delta\.md（全文）/);
-  const json = JSON.parse(succeeds(directory, "gate", "brief", "G4", "architect", "001", "--json"));
-  assert.equal(json.contracts, contracts);
+  assert.ok(!text.includes(contracts.trimEnd()));
+  const full = JSON.parse(succeeds(directory, "gate", "brief", "G4", "through", "001", "--full", "--json")) as Brief;
+  assert.equal(full.contracts, contracts);
+  assert.ok(succeeds(directory, "gate", "brief", "G4", "through", "001", "--full").includes(contracts.trimEnd()));
 });
 
-test("G4: [app] が無く [boundaries] だけのワークスペースでも同意になり、args が揃う", (t) => {
+test("G4: [app] が無く [boundaries] だけのワークスペースでも同意になる", (t) => {
   const directory = workspace(t, { committed: boundaries(["src/api/**"]) });
-  const g4 = driveTo(directory, ["G4", "build-split"], { options: [], delta: PUBLIC_DELTA });
+  const g4 = designed(directory, { delta: PUBLIC_DELTA });
   assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
-  assert.deepEqual(g4.args?.["undeclaredAreas"], []);
-  assert.deepEqual((g4.args?.["boundaries"] as { external: unknown[] }).external.length, 1);
+  const json = brief(directory);
+  assert.deepEqual(json.undeclaredAreas, []);
+  assert.equal(json.boundaries.external.length, 1);
 });
 
-test("G4: 内部の境界にだけ触れるなら確認のままで、express では省ける", (t) => {
-  const standard = workspace(t, { profile: "standard", committed: boundaries([], ["src/auth/**"]) });
-  const g4 = driveTo(standard, ["G4"], { options: [], delta: "# 設計差分\n\n- `src/auth/session.ts`\n" });
-  assert.deepEqual([g4.step, g4.approval], ["G4", "confirm"]);
-  assert.deepEqual(g4.args?.["boundaries"], {
+test("G4: 内部の境界にだけ触れるなら同意にせず、提示には内部の境界の変更として載る", (t) => {
+  const directory = workspace(t, { committed: boundaries([], ["src/auth/**"]) });
+  assert.equal(designed(directory, { delta: delta("- `src/auth/session.ts`\n") }).step, "build");
+  assert.ok(statuses(directory).includes("G4:off"));
+  assert.deepEqual(brief(directory).boundaries, {
     declared: true,
     external: [],
     internal: [{ boundary: "src/auth/**", touched: ["src/auth/session.ts"] }],
   });
-  const express = workspace(t, { committed: boundaries([], ["src/auth/**"]) });
-  const after = driveTo(express, ["G4", "build-split"], { options: [], delta: "# 設計差分\n\n- `src/auth/session.ts`\n" });
-  assert.equal(after.step, "build-split");
 });
 
 test("G4: 作業ツリーで外との境界を消しても、基準の境界で同意になる", (t) => {
   const directory = workspace(t, { committed: boundaries(["src/api/**"]), working: "" });
-  const g4 = driveTo(directory, ["G4", "build-split"], { options: [], delta: PUBLIC_DELTA });
+  const g4 = designed(directory, { delta: PUBLIC_DELTA });
   assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
+  assert.match(g4.approvalReason ?? "", /外との境界（src\/api\/\*\*）/);
 });
 
 test("G4: 作業ツリーだけの境界の宣言で基準を読めなければ、同意に倒す", (t) => {
   const directory = workspace(t, { noOrigin: true, working: boundaries([], ["src/auth/**"]) });
-  const g4 = driveTo(directory, ["G4", "build-split"], { options: [], delta: "# 設計差分\n\n- `src/billing/invoice.ts`\n" });
+  const g4 = designed(directory, { delta: delta("- `src/billing/invoice.ts`\n") });
   assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
   assert.match(g4.approvalReason ?? "", /基準の \[boundaries\] を確かめられず/);
-  assert.ok(g4.notices?.some((notice) => notice.includes("G4 を同意にしています")), JSON.stringify(g4.notices));
 });
 
-test("G4: 基準の [boundaries] だけが壊れていれば、[app] の上限は読めたまま G4 を同意にする", (t) => {
+test("G4: 基準の [boundaries] だけが壊れていれば、[app] の上限は読めたまま同意にする", (t) => {
   const directory = workspace(t, {
     committed: `${declaration(HIGH)}\n[boundaries]\nexternal = ["src/api/**"]\nunknown = ["x"]\n`,
     working: declaration(HIGH),
   });
-  const g3 = toG3(directory, ["--harm", "中", "--paths", "src/api/**"]);
-  assert.equal(g3.step, "adr", "[app] は読めるので、G3 は上限以内で省ける（incomplete にしない）");
-  const g4 = driveTo(directory, ["G4", "build-split"], { delta: "# 設計差分\n" });
+  const g4 = designed(directory, { declared: WITHIN });
   assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
-  assert.ok(g4.notices?.some((notice) => notice.includes("[boundaries] を読めません")), JSON.stringify(g4.notices));
+  assert.match(g4.approvalReason ?? "", /\[boundaries\]/);
+  assert.doesNotMatch(g4.approvalReason ?? "", /害の上限が分からない|上限.*を超える/, "[app] は読めるので、上限は理由にならない（incomplete にしない）");
 });
 
-test("G4: 外との境界と重い領域の裏取りが両方あれば、args に両方が並ぶ", (t) => {
+test("G4: 外との境界と重い領域の裏取りが両方あれば、提示に両方が並ぶ", (t) => {
   const directory = workspace(t, { committed: declaration(HIGH, [BILLING]) + boundaries(["src/api/**"]) });
-  const g4 = driveTo(directory, ["G4", "build-split"], {
-    options: ["--harm", "中", "--paths", "src/api/**"],
-    delta: "# 設計差分\n\n- `src/api/handler.ts` と `src/billing/invoice.ts`\n",
-  });
+  const g4 = designed(directory, { declared: WITHIN, delta: delta("- `src/api/handler.ts` と `src/billing/invoice.ts`\n") });
   assert.equal(g4.approval, "consent");
-  assert.equal((g4.args?.["boundaries"] as { external: unknown[] }).external.length, 1);
-  assert.deepEqual(g4.args?.["undeclaredAreas"], [{ name: "billing", touched: ["src/billing/invoice.ts"] }]);
+  const json = brief(directory);
+  assert.equal(json.boundaries.external.length, 1);
+  assert.deepEqual(json.undeclaredAreas, [{ name: "billing", touched: ["src/billing/invoice.ts"] }]);
 });
 
-test("G4: 宣言が無ければ境界は declared: false で、判定も notices も従来どおり", (t) => {
-  const directory = workspace(t, { profile: "standard" });
-  const g4 = driveTo(directory, ["G4"], { options: [], delta: PUBLIC_DELTA });
-  assert.equal(g4.approval, "confirm");
-  assert.deepEqual(g4.args?.["boundaries"], { declared: false, external: [], internal: [] });
-  assert.deepEqual(g4.notices, []);
+test("G4: 宣言が無ければ境界は declared: false で、手順に入らない", (t) => {
+  const directory = workspace(t, {});
+  const directive = designed(directory, { delta: PUBLIC_DELTA });
+  assert.equal(directive.step, "build");
+  assert.deepEqual(directive.notices, []);
+  assert.deepEqual(brief(directory).boundaries, { declared: false, external: [], internal: [] });
 });
 
-test("G4: 境界を宣言していて ADR を読めなければ同意に倒し、notices に出す", (t) => {
-  const directory = workspace(t, { profile: "standard", committed: boundaries(["src/api/**"]) });
-  const before = driveTo(directory, ["architecture-review", "G4"], { options: [], delta: "# 設計差分\n" });
+test("G4: 境界を宣言していて ADR を読めなければ同意に倒す", (t) => {
+  const directory = workspace(t, { committed: boundaries(["src/api/**"]) });
+  toDesign(directory);
+  write(directory, `${DESIGN}/design-delta.md`, delta());
   writeFileSync(join(directory, "docs/hikyaku/document-guide.md"), "壊れたガイド\n");
-  const g4 = before.step === "architecture-review" ? report(directory, "architecture-review", "--result", "done", "--findings", "0", "--adopted", "0") : next(directory);
+  const g4 = report(directory, "design", "--result", "done", "--peak", "200k");
   assert.deepEqual([g4.step, g4.approval], ["G4", "consent"]);
-  assert.ok(g4.notices?.some((notice) => notice.includes("外との境界を照合できない")), JSON.stringify(g4.notices));
+  assert.match(g4.approvalReason ?? "", /外との境界を照合できない/);
 });
 
 test("G4: 境界を宣言していなければ、ADR を読めなくても境界を理由に同意にしない", (t) => {
-  const directory = workspace(t, { profile: "standard" });
-  const before = driveTo(directory, ["architecture-review", "G4"], { options: [], delta: "# 設計差分\n" });
+  const directory = workspace(t, {});
+  toDesign(directory);
+  write(directory, `${DESIGN}/design-delta.md`, delta());
   writeFileSync(join(directory, "docs/hikyaku/document-guide.md"), "壊れたガイド\n");
-  const g4 = before.step === "architecture-review" ? report(directory, "architecture-review", "--result", "done", "--findings", "0", "--adopted", "0") : next(directory);
-  assert.equal(g4.approval, "confirm");
-  assert.doesNotMatch(`${g4.approvalReason ?? ""}${JSON.stringify(g4.notices)}`, /境界/);
+  const directive = report(directory, "design", "--result", "done", "--peak", "200k");
+  assert.equal(directive.step, "build");
+  assert.doesNotMatch(JSON.stringify(directive.notices), /境界/);
 });
 
 test("gate brief G4: 境界の変更と裏取りを JSON で出し、テキストは外と内を分ける", (t) => {
   const directory = workspace(t, { committed: boundaries(["src/api/**"], ["src/auth/**"]) });
-  driveTo(directory, ["G4", "build-split"], { options: [], delta: "# 設計差分\n\n- `src/api/handler.ts` と `src/auth/session.ts`\n" });
-  const json = JSON.parse(succeeds(directory, "gate", "brief", "G4", "architect", "001", "--json"));
+  designed(directory, { delta: delta("- `src/api/handler.ts` と `src/auth/session.ts`\n") });
+  const json = brief(directory);
   assert.deepEqual(json.boundaries.external, [{ boundary: "src/api/**", touched: ["src/api/handler.ts"] }]);
   assert.deepEqual(json.boundaries.internal, [{ boundary: "src/auth/**", touched: ["src/auth/session.ts"] }]);
   assert.deepEqual([json.undeclaredAreas, json.verified], [[], true]);
-  const text = succeeds(directory, "gate", "brief", "G4", "architect", "001");
+  const text = succeeds(directory, "gate", "brief", "G4", "through", "001");
   assert.match(text, /外との境界の変更（同意が要る）\n\n- src\/api\/\*\*: src\/api\/handler\.ts/);
   assert.doesNotMatch(text, /全文/);
-  assert.match(succeeds(directory, "gate", "brief", "G4", "architect", "001", "--full"), /design-delta\.md（全文）/);
+  assert.match(succeeds(directory, "gate", "brief", "G4", "through", "001", "--full"), /design-delta\.md（全文）/);
 });

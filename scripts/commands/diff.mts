@@ -1,9 +1,7 @@
 /** diff facts — ビルドの差分から、問題を変えうる変更を事実として並べる（読み取り専用） */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { flagString } from "../lib/args.mts";
-import { AGREEMENT_FILE, collectDiffFacts, factsUnit, renderFactsPr, renderFactsText } from "../lib/diff-facts.mts";
+import { collectDiffFacts, factsUnit, renderFactsPr, renderFactsText } from "../lib/diff-facts.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { emit, isJsonMode } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
@@ -22,7 +20,7 @@ register({
   maxOperands: 2,
   details: [
     "PR のマージ先（hikyaku pr base と同じ）と HEAD の merge-base から、作業ツリーまでを比べます。",
-    "未コミットの変更と未追跡のファイルも含めます。このビルドの成果物（plan.md・progress.jsonl など）は一覧から除きます。",
+    "未コミットの変更と未追跡のファイルも含めます。",
     "through（通し実行）では、サイクルのディレクトリをまるごと一覧から除きます（企画と設計の文書も同じ PR に入るため）。patch では、その記録のディレクトリを除きます。",
     "あわせて、セキュリティ専任のレビューが要るかを、設計（patch では差分）が触れる外との境界と、差分のパス・増減した行の語から判定します",
     "（security_review が on なら常に要り、off なら起動しません。差分を読めなければ要る側に倒します。JSON は security）。",
@@ -32,14 +30,13 @@ register({
     "  テストファイルの削除（リネームでテストの分類から外れたものを含む）",
     "  削除されたテストの宣言・追加されたスキップの印・アサーションの行の変更（[diff] の印）",
     "  設定の宣言（[app]・[[app.areas]]・[boundaries]・[consent]）の変更",
-    "  issue.md の変更と、G8 の承認より後の plan.md・test-spec.md の書き換え",
     "",
     "スコープの内か外か、アサーションの変更が緩和かどうかは判定しません。",
-    "合意との突き合わせは、builder の agreement-review で doc-reviewer（context: agreement）が行います。",
+    "合意との突き合わせは、作った本人ではないレビュー（change-reviewer）が行います。",
     "",
     "  --format text  既定。レビュアーとユーザーが読む形",
     "  --format json  事実の全件（--json と同じ）",
-    `  --format pr    PR 本文の節。変更ファイルの一覧は写さず、事実と ${AGREEMENT_FILE} の「返した理由」を並べる`,
+    "  --format pr    PR 本文の節。変更ファイルの一覧は写さず、事実だけを並べる",
     "",
     "  --format security  through と patch だけ。セキュリティ専任のレビューが要るかの判定（required と signals）を1行の JSON で出す",
     "  --since <コミット>  through と patch だけ。マージ先ではなく、そのコミットからの差分を見る（ビルドの段ごとのレビュー）",
@@ -59,7 +56,7 @@ register({
     if (!assembled && (since !== undefined || format === "security")) throw new HikyakuError("--since と --format security は through と patch でだけ使えます");
     const scope = scopeFor(args, phase, operands[1]);
     const { unit, directory: buildDirectory } = factsUnit(scope, phase);
-    // マージ先を決められなくても止めない（agreement-review と PR の手順が事実の欠けを注意として読めるように）
+    // マージ先を決められなくても止めない（PR の手順が事実の欠けを注意として読めるように）
     let base: { name: string; ref: string | undefined };
     const notices: string[] = [];
     if (since !== undefined) base = { name: since, ref: since };
@@ -80,9 +77,7 @@ register({
       notices,
     });
     if (format === "pr") {
-      const agreementPath = join(buildDirectory, AGREEMENT_FILE);
-      const agreement = existsSync(agreementPath) ? readFileSync(agreementPath, "utf8") : undefined;
-      process.stdout.write(`${renderFactsPr(facts, agreement)}\n`);
+      process.stdout.write(`${renderFactsPr(facts)}\n`);
       return;
     }
     // 専任のセキュリティレビューが要るか。通し実行はこの出力を見てレビューを起動するので、同じ1回で返す

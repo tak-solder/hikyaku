@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { draftPath } from "./patch-agreement.mts";
 import type { ResolvedConfig } from "./config.mts";
-import { cycleDir, cycleDirName, loadCycles } from "./cycles.mts";
+import { cycleDir, cycleDirName, dependencyTarget, loadCycles } from "./cycles.mts";
 import { definedCriteria } from "./traceability.mts";
 import { consentDecided, readLedger } from "./ledger.mts";
 import { isLegacyCycle, LEGACY_NOTICE } from "./phase.mts";
@@ -70,7 +70,10 @@ export function cycleFit(config: ResolvedConfig, cycle: CycleContext): CycleFit 
   if (isLegacyCycle(cycle.directory)) return { fit: false, reasons: [LEGACY_NOTICE], notices };
   if (events.length > 0) return { fit: true, reasons, notices };
 
-  const waits = loadCycles(config.hikyakuRoot).filter((record) => record.status === "active" && cycle.record.dependsOn.includes(record.id));
+  // 依存列は ID のほか、ディレクトリ名や slug でも書かれうる（cycle status と同じく、解決した ID で比べる）
+  const records = loadCycles(config.hikyakuRoot);
+  const depends = new Set(cycle.record.dependsOn.map((value) => dependencyTarget(records, value)?.id ?? value));
+  const waits = records.filter((record) => record.status === "active" && depends.has(record.id));
   if (waits.length > 0) reasons.push(`依存しているサイクルが終わっていません（${waits.map(cycleDirName).join(", ")}）`);
   // 足りなくなっても、新しいセッションで続きから再開できるので止めない
   const tokens = measureCurrent(process.env).tokens;

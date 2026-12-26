@@ -161,7 +161,6 @@ const OBJECTION_GUIDE = [
   "高は、ユーザーが何を受け入れるかを自分の言葉で書くまで承認を報告しない（受け入れの言葉を AI が代わりに書かない）",
   "害が中でも、AI に任せてよい上限（[app] の宣言）を超えると ledger object が判定した異議は、高と同じく受け入れの言葉（--accepts）と前提（--premises）が要る",
   "異を唱えたら、ユーザーの決定を聞いてから、承認を報告する前に下のコマンドで異議と決定を対で記録する",
-  "事後同意（[consent] deferred）が有効なサイクルで、ユーザーが上限を超える異議の同意をマージの前に回すと選んだら、--decision・--input の代わりに --defer で記録する（同意ゲートの一覧に載る）",
 ];
 
 /** 照合に使える宣言・記録。登録されていない文書は指さない */
@@ -176,10 +175,7 @@ function objectionPointers(opened: Opened, cycle: CycleContext): string[] {
   } catch {
     // document-guide.md が読めなくても、ほかのポインタは示す
   }
-  pointers.push(
-    `見積もり（予測ピーク）: ${relative(opened.ctx.config.repoRoot, join(cycle.directory, "tasklist.md"))}`,
-    `受け入れ・決定・異議の記録: ${CLI} ledger list ${cycle.name}`,
-  );
+  pointers.push(`受け入れ・決定・異議の記録: ${CLI} ledger list ${cycle.name}`);
   return pointers;
 }
 
@@ -201,8 +197,7 @@ function objectionGuide(opened: Opened, cycle: CycleContext): ObjectionGuide {
     shown: shownBefore(opened),
     command:
       `${CLI} ledger object ${opened.phase} ${cycle.name} --summary "<異議>" --basis "<食い違う宣言・記録>" --loses "<失うもの>" ` +
-      `--harm 高|中 --decision consented|decided --input "<ユーザーの答え>" [--accepts "<ユーザーが受け入れると書いた言葉>" --premises <前提の参照,...>]` +
-      `（マージの前に回すなら --decision・--input・--accepts の代わりに --defer --premises <app.*|area:*,...>）`,
+      `--harm 高|中 --decision consented|decided --input "<ユーザーの答え>" [--accepts "<ユーザーが受け入れると書いた言葉>" --premises <前提の参照,...>]`,
   };
 }
 
@@ -260,7 +255,7 @@ export interface BuildOptions {
 
 /** ユーザーに尋ねる・示す手（承認のゲートと、問いのステップ） */
 function facesUser(skill: string, definition: StepDefinition): boolean {
-  return definition.kind === "gate" || (skill === "architect" && definition.id === "questions") || (skill === "builder" && definition.id === "plan");
+  return definition.kind === "gate" || (skill === "through" && (definition.id === "stories" || definition.id === "design"));
 }
 
 const PLAIN_NOTICE =

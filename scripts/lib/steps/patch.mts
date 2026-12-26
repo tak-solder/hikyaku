@@ -16,15 +16,12 @@
  *     handoff.md の「永続化すること」に残し、そのサイクルの close-cycle が昇格させる
  */
 
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { agreedItems, agreedText, agreementProblem, draftPath, readDraft } from "../patch-agreement.mts";
 import { patchUnitDirectory } from "../patch.mts";
 import { patchConsent, type PromotionConsent } from "../promotions.mts";
 import { formatK } from "../tokens.mts";
 import { draftTableProblem } from "../through.mts";
 import { publicationStep } from "./publication.mts";
-import { consentProblem, consentStep } from "./consent.mts";
 import { declarationArgs } from "../premises.mts";
 import { currentEvents, latestPeak, type SkillSteps, type StepContext } from "./engine.mts";
 import type { ProgressEvent } from "../progress.mts";
@@ -53,38 +50,28 @@ function docConsent(ctx: StepContext): PromotionConsent {
 
 /** P1 で同意を得た文面の外に出た、同意の要る差分があるか。確かめられなければ同意の側に倒す */
 function needsDocConsent(ctx: StepContext): boolean {
-  if (ctx.cycle !== undefined || latest(ctx, "docs") === undefined) return false;
+  if (latest(ctx, "docs") === undefined) return false;
   const state = docConsent(ctx);
   return state.changes.length > 0 || state.problem !== undefined;
 }
 
-/** サイクルに属す patch は、永続化するものを handoff.md に残す */
-function handoffWritten(ctx: StepContext): string | undefined {
-  if (ctx.cycle === undefined) return undefined;
-  return existsSync(join(ctx.unitDirectory, PATCH_HANDOFF))
-    ? undefined
-    : `${PATCH_HANDOFF} がありません（サイクルに属す patch は「永続化すること」を ${PATCH_HANDOFF} に書きます。無ければ skipped で報告してください）`;
-}
-
-const consented = consentProblem("patch");
-
 /** PR の本文の下書きに、合意した挙動ごとの確認の表がそろっているか。満たさないまま出すなら、合意（scope）から取り直す */
 function publishProblem(ctx: StepContext): string | undefined {
-  const problem = consented(ctx) ?? agreementProblem(ctx.config.repoRoot, ctx.unit);
+  const problem = agreementProblem(ctx.config.repoRoot, ctx.unit);
   if (problem !== undefined) return problem;
   const draft = readDraft(ctx.config.repoRoot, ctx.unit) ?? "";
   return draftTableProblem(draft, agreedItems(draft), undefined);
 }
 
 const MANUAL = { agree: "patch/references/agree.md", build: "cycle/references/build.md", close: "patch/references/close.md" };
-const unitOf = (ctx: StepContext): string => `${ctx.unit}${ctx.cycle === undefined ? "" : ` ${ctx.cycle.name}`}`;
+const unitOf = (ctx: StepContext): string => ctx.unit;
 
 export const PATCH_STEPS: SkillSteps = {
   skill: "patch",
   manual: {
     scope: MANUAL.agree, P1: MANUAL.agree, pr: MANUAL.agree,
     build: MANUAL.build,
-    docs: MANUAL.close, P2: MANUAL.close, consent: MANUAL.close, publish: MANUAL.close,
+    docs: MANUAL.close, P2: MANUAL.close, publish: MANUAL.close,
   },
   unit: (phase) => patchUnitDirectory(phase),
   stop: (ctx) =>
@@ -142,8 +129,6 @@ export const PATCH_STEPS: SkillSteps = {
       kind: "run",
       title: "知見と永続ドキュメント（無ければ skipped）",
       skippable: true,
-      accepts: handoffWritten,
-      args: (ctx) => ({ cycle: ctx.cycle?.name ?? "なし" }),
     },
     {
       id: "P2",
@@ -157,8 +142,6 @@ export const PATCH_STEPS: SkillSteps = {
         return { consentChanges: state.changes.map((change) => `${change.doc}: ${change.text}`), consentProblem: state.problem ?? false };
       },
     },
-    // サイクルに属す patch だけに現れる（consentStep の when がサイクルを要する）
-    consentStep("patch"),
     // patch は pr を実装の前に作るので、宣言の変更は実装を終えた publish で見る
     { ...publicationStep("patch", undefined, declarationArgs), title: "PR の本文の仕上げと公開", accepts: publishProblem },
   ],

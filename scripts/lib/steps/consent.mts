@@ -1,30 +1,17 @@
 /**
- * マージの前の同意ゲート。
+ * マージの前に、ユーザーが決める事項の決定がそろっているかの検査（サイクルの pr の accepts）。
  *
- * architect・builder は pr の直前、patch は publish の直前に置く。対象は type が risk か objection で、
- * who=user・when=merge@<その作業単位> の事項（記録した作業単位は問わない）。一覧の全項目にユーザーの決定が
- * あるまで、ゲートも PR の作成（pr / publish の accepts）も完了しない。
- *
- *   - when は、事後同意を選んでいないサイクルではその作業単位の decisions.jsonl 1つだけを読む（手順の位置だけを
- *     読む経路でも呼ばれるため）。ほかの作業単位で記録した when=merge@<この単位> の事項は、pr の accepts（報告の時だけ
- *     サイクル全体を読む）が止める。事後同意を選んだサイクルではサイクル全体から探す（build-18。hasConsentItems）
+ * 対象は type が risk か objection で、who=user・when=merge@<その作業単位> の事項。全項目にユーザーの決定が
+ * あるまで、pr は完了しない。
  *
  * ledger.mts は steps/index.mts を import しているので、ここからは ledger.mts の関数を呼び出し時にだけ使い、
  * ledger.mts からこのファイルを import しない（循環で未初期化の値を読まないため）。
  */
 
-import {
-  consentItemsOf,
-  readLedger,
-  undecidedConsentItems,
-  unitConsentItemsAfter,
-  unitHasConsentItems,
-  type LedgerItem,
-} from "../ledger.mts";
+import { consentItemsOf, readLedger, undecidedConsentItems, type LedgerItem } from "../ledger.mts";
 import { currentEvents, isOn, type SkillSteps, type StepContext, type StepDefinition } from "./engine.mts";
 import { stepsOf } from "./index.mts";
 
-export const CONSENT_STEP = "consent";
 
 // ---------------------------------------------------------------------------
 // 退けた項目の作り直し（build-17・US-20.11）
@@ -100,9 +87,10 @@ export function reworkStepOf(
   let index = steps.findIndex((definition) => definition.id === step);
   if (index === -1) index = internalCallIndex(steps, step, ctx, at);
   if (index === -1) return first();
-  // 同意ゲート（無いスキルは PR を作るステップ）から後ろは、決定が足りないあいだ報告し直せないので、その前の run
-  let gate = steps.findIndex((definition) => definition.id === CONSENT_STEP);
-  if (gate === -1) gate = steps.findIndex((definition) => definition.id === "pr" || definition.id === "publish");
+  // PR を作るステップから後ろは、決定が足りないあいだ報告し直せないので、その前の run
+  // patch は Draft PR を実装より前に作るので、区切りは publish
+  const anchor = skill.skill === "patch" ? "publish" : "pr";
+  const gate = steps.findIndex((definition) => definition.id === anchor);
   if (gate !== -1 && index >= gate) return previousRun(steps, gate, on) ?? first();
   const definition = steps[index] as StepDefinition;
   if (definition.kind === "gate") {
@@ -161,9 +149,6 @@ function earliestStep(skill: string, steps: string[]): string | undefined {
   return [...steps].sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
 }
 
-/** 同意ゲートを手順に置くスキル。それ以外（planner・close-cycle）は pr の accepts だけを持つ */
-const GATED = new Set(["architect", "builder", "patch"]);
-
 /**
  * pr / publish（と同意ゲート）の accepts。サイクル全体の記録を読み、対象のうち決定の
  * 足りないものがあれば理由を返す。記録を読めなければ受け付けない（安全側）
@@ -184,11 +169,7 @@ export function consentProblem(skill: string): (ctx: StepContext) => string | un
     const problems: string[] = [];
     if (undecided.length > 0) {
       const ids = undecided.map((item) => item.open.id).join(", ");
-      // 同意ゲートが手順に入るのは、対象があるときだけ。ゲートが外れているなら、consent.md（承認の報告で終わる）
-      // ではなく、その場で示す案内にする
-      const guide = GATED.has(skill) && hasConsentItems(ctx) && !gateApproved(skill, ctx)
-        ? `skills/${skill}/steps/consent.md の手順で一覧をユーザーに示し、決定を記録してから報告し直してください。`
-        : `その場で一覧（hikyaku ledger consent-list ${ctx.unit}）をユーザーに示し、項目ごとにユーザーの決定を hikyaku ledger decide ${ctx.unit} <ID> --decision <decision> --by user --input "<ユーザーの答え>" [--accepts "<受け入れる言葉>"] で記録してから報告し直してください（高として扱う異議（害が高か、上限を超える）は、ユーザーが受け入れると自分の言葉で書いたことを --accepts に添える）。`;
+      const guide = `その場で一覧（hikyaku ledger consent-list ${ctx.unit}）をユーザーに示し、項目ごとにユーザーの決定を hikyaku ledger decide ${ctx.unit} <ID> --decision <decision> --by user --input "<ユーザーの答え>" [--accepts "<受け入れる言葉>"] で記録してから報告し直してください（高として扱う異議（害が高か、上限を超える）は、ユーザーが受け入れると自分の言葉で書いたことを --accepts に添える）。`;
       problems.push(`マージの前にユーザーの同意が要る項目に、ユーザーの決定がありません（${ids}）。${guide}`);
     }
     if (rejections.rework.length > 0) {
@@ -200,9 +181,7 @@ export function consentProblem(skill: string): (ctx: StepContext) => string | un
     const resumed = new Set(rejections.resumed);
     const notYet = rejections.returns.filter((id) => !resumed.has(id));
     if (notYet.length > 0) {
-      const how = skill === "builder"
-        ? "skills/builder/references/return.md の「同意ゲートで前のフェーズの判断を退けたとき」に従い、architect へ差し戻してください。"
-        : "記録したフェーズで作り直してください。";
+      const how = "記録した作業単位で作り直してください。";
       problems.push(
         `前のフェーズで記録した項目を退けています（${notYet.join(", ")}）。${how}作り直しが済んでユーザーが resolved を記録するまで受け付けません。`,
       );
@@ -215,75 +194,4 @@ export function consentProblem(skill: string): (ctx: StepContext) => string | un
     }
     return problems.length === 0 ? undefined : problems.join(" ");
   };
-}
-
-/** 今回の回で、PR を作るステップ（architect・builder は pr、patch は publish）を done で報告したか */
-function anchorDone(skill: string, ctx: StepContext): boolean {
-  const anchor = skill === "patch" ? "publish" : "pr";
-  return currentEvents({ skill }, ctx.events).some((event) => event.skill === skill && event.step === anchor && event.result === "done");
-}
-
-/** その回で同意ゲートを承認したか（承認のあとに pr の accepts が止めたのは、ほかの単位で記録した項目） */
-function gateApproved(skill: string, ctx: StepContext): boolean {
-  return currentEvents({ skill }, ctx.events).some((event) => event.skill === skill && event.step === CONSENT_STEP && event.result === "approved");
-}
-
-/** 同意の対象があるか（同意ゲートが手順に入るかの後半）。その作業単位の decisions.jsonl 1つだけを読む */
-function hasConsentItems(ctx: StepContext): boolean {
-  return ctx.cycle !== undefined && unitHasConsentItems(ctx.unitDirectory, ctx.unit);
-}
-
-interface ConsentStepDefinition extends StepDefinition {
-  slot: (ctx: StepContext) => boolean;
-}
-
-/** 同意ゲート。when はスキルごとの構造の条件（architect の差し戻しの回を外す、など） */
-export function consentStep(skill: string, when?: (ctx: StepContext) => boolean): StepDefinition {
-  // 置き場: 構造の条件・サイクルがある・この回で PR を作るステップを終えていない。モジュールの const の表に
-  // 持たない（循環 import で、このファイルの本体より先に consentStep が呼ばれるため）
-  const slot = (ctx: StepContext): boolean => (when === undefined || when(ctx)) && ctx.cycle !== undefined && !anchorDone(skill, ctx);
-  const definition: ConsentStepDefinition = {
-    slot,
-    // CONSENT_STEP と同じ値。steps/<skill>.mts の評価中に呼ばれ、循環 import（consent → ledger・index →
-    // architect / builder / patch → consent）でこのファイルを先に読み始めたときは const がまだ初期化されていないので、
-    // リテラルで書く
-    id: "consent",
-    kind: "gate",
-    title: "事後同意（マージの前にユーザーが同意する項目）",
-    // PR を作るステップをこの回で終えたら、もう手順に入れない。そのとき pr / publish の accepts が決定を確かめ済み。
-    // 入れたままだと、あとから対象が足されたときに、承認の無いゲートが PR の前に現れ、終えた pr / publish をやり直しにする（コードレビュー2回目の指摘）
-    when: (ctx) => slot(ctx) && hasConsentItems(ctx),
-    consent: () => ({ timing: "now", reason: "上限を超えるリスクの受け入れ（事後同意）" }),
-    ask: "deferred-consent",
-    accepts: consentProblem(skill),
-    // 承認のあとに、決定の足りない対象が足されたら取り直す（その作業単位のファイル1つだけを読む）
-    reopens: (ctx, approval) => {
-      if (ctx.cycle === undefined) return undefined;
-      const added = unitConsentItemsAfter(ctx.cycle.directory, ctx.unit, approval.at);
-      if (added === undefined) return "未決事項の記録を読めず、承認のあとに足された同意の対象を確かめられません";
-      if (added.length === 0) return undefined;
-      return `承認のあとに、同意の対象が足されました（${added.map((item) => item.open.id).join(", ")}）。一覧を示し直してください`;
-    },
-    args: (ctx) => {
-      if (ctx.positionOnly === true || ctx.cycle === undefined) return { items: [] };
-      try {
-        const items = consentItemsOf(readLedger(ctx.cycle.directory), ctx.unit);
-        const args: Record<string, unknown> = { items: items.map((item) => item.open.id) };
-        // 退けた項目があるときだけ、作り直しの戻り先（同じ作業単位）と差し戻す項目（前のフェーズ）を添える
-        const rejections = consentRejections(skill, undecidedConsentItems(items), ctx);
-        if (rejections.rework.length > 0) {
-          args["reworkFrom"] = earliestStep(skill, rejections.rework.map((entry) => entry.step));
-          args["rework"] = rejections.rework;
-        }
-        if (rejections.returns.length > 0) args["returns"] = rejections.returns;
-        // 差し戻しの再設計を経て再開した項目（もう一度差し戻さず、作り直しが済んだかを尋ねる）
-        if (rejections.resumed.length > 0) args["resumed"] = rejections.resumed;
-        return args;
-      } catch (error) {
-        // 空の一覧だけを返すと「同意する項目は無い」と読まれる。読めないことを示す（承認は accepts が拒む）
-        return { items: [], error: `未決事項の記録を読めません: ${error instanceof Error ? error.message : String(error)}` };
-      }
-    },
-  };
-  return definition;
 }

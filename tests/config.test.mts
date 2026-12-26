@@ -24,7 +24,6 @@ github_repo = "example/repo"
   const config = JSON.parse(succeeds(directory, "config", "001", "--json"));
   assert.equal(config.profile, "standard");
   assert.deepEqual(config.context, { limit: 600_000, estimateRatio: 0.9, mergeRatio: 0.5 });
-  assert.deepEqual(config.peakBands, { mergeHint: 300_000, estimateLimit: 540_000 });
   assert.deepEqual(config.branch, { prefix: "cycle", separator: "/" });
   assert.deepEqual(config.external, { target: "none", githubRepo: "example/repo" });
   assert.deepEqual(config.askAtCreate, ["pr.title"]);
@@ -55,15 +54,17 @@ test("設定: 作成前の profile 確認は既存サイクルを参照せず、
   assert.equal(config("--profile", "express").review.code.maxRounds, 1);
   assert.equal(config("--require-cycle").cycleSource, "single-active");
   assert.equal(config("--require-cycle", "--profile", "express").review.code.maxRounds, 5);
-  assert.equal(JSON.parse(succeeds(directory, "tasklist", "read", "--json")).cycle, "001-test", "作業では唯一の active を引き続き使う");
+  assert.equal(JSON.parse(succeeds(directory, "context", "through", "--json")).cycle, "001-test", "作業では唯一の active を引き続き使う");
 
-  succeeds(directory, "cycle", "new", "other", "--profile", "standard");
+  succeeds(directory, "cycle", "new", "other");
   write(directory, "docs/hikyaku/cycles/002-other/.hikyaku.config", "[review]\nmax_rounds = 9\n");
   assert.equal(config().cycle, undefined, "複数 active でも設定表示は止まらない");
   const ambiguous = cli(directory, "config", "--require-cycle", "--json");
   assert.equal(ambiguous.status, 1);
   assert.match(ambiguous.stderr, /対象サイクルを決められません/);
-  assert.equal(cli(directory, "tasklist", "read").status, 1, "作業で曖昧なサイクルは推測しない");
+  const guessed = cli(directory, "context", "through");
+  assert.equal(guessed.status, 1, "作業で曖昧なサイクルは推測しない");
+  assert.match(guessed.stderr, /対象サイクルを決められません/);
   succeeds(directory, "cycle", "use", "002");
   assert.equal(config().review.code.maxRounds, 9, "通常表示は栞のサイクルを使う");
   const preview = config("--profile", "express");
@@ -77,17 +78,16 @@ test("設定: 作成前の profile 確認は既存サイクルを参照せず、
 
 test("設定: ブランチを栞より優先し、profile 単独の確認は両方を参照しない", (t) => {
   const directory = workspace(t, true);
-  succeeds(directory, "cycle", "new", "other", "--profile", "standard");
+  succeeds(directory, "cycle", "new", "other");
   write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", "[review]\nmax_rounds = 5\n[context]\nlimit = '600k'\n");
   succeeds(directory, "cycle", "use", "002");
-  write(directory, ".git/HEAD", "ref: refs/heads/hikyaku/001-test/plan\n");
+  write(directory, ".git/HEAD", "ref: refs/heads/hikyaku/001-test/through\n");
   const config = JSON.parse(succeeds(directory, "config", "--json"));
   assert.equal(config.cycle, "001-test");
   assert.equal(config.cycleSource, "branch");
   assert.equal(config.review.code.maxRounds, 5);
   assert.equal(JSON.parse(succeeds(directory, "config", "--profile", "express", "--json")).review.code.maxRounds, 1);
-  assert.equal(JSON.parse(succeeds(directory, "tokens", "guide", "--json")).bands.estimateLimit, 540_000);
-  assert.equal(JSON.parse(succeeds(directory, "tokens", "guide", "--profile", "express", "--json")).bands.estimateLimit, 540_000);
+  assert.equal(JSON.parse(succeeds(directory, "context", "through", "--json")).cycle, "001-test", "作業もブランチのサイクルを使う");
 
   write(directory, ".git/HEAD", "ref: refs/heads/main\n");
   succeeds(directory, "cycle", "close", "002", "--summary", "test");
@@ -127,60 +127,6 @@ test("設定: 不正な型・profile を既定値に落とさずエラーにす�
   }
 });
 
-/** origin/HEAD を置く（defaultBranch は refs/remotes/origin/HEAD を読む） */
-function setOriginHead(directory: string, branch: string): void {
-  write(directory, ".git/refs/remotes/origin/HEAD", `ref: refs/remotes/origin/${branch}\n`);
-}
-
-test("設定: 安全でない分割はサイクルの宣言と、リリースされないブランチ向きの両方が揃ったときだけ許す", (t) => {
-  const directory = workspace(t, true);
-  setOriginHead(directory, "main");
-  write(directory, ".hikyaku.config", `hikyaku_root = "docs/hikyaku"
-[data_integrity]
-release_branches = ["release/*"]
-`);
-  const cycleConfig = "docs/hikyaku/cycles/001-test/.hikyaku.config";
-  const unsafeSplit = (): { allowed: boolean; reason: string } =>
-    JSON.parse(succeeds(directory, "config", "001", "--json")).unsafeSplit;
-
-  // 既定はフラグ off
-  assert.equal(unsafeSplit().reason, "flag-off");
-
-  write(directory, cycleConfig, `base_branch = "feature/x"\n[data_integrity]\nallow_unsafe_split = true\n`);
-  assert.deepEqual([unsafeSplit().allowed, unsafeSplit().reason], [true, "allowed"]);
-
-  write(directory, cycleConfig, `base_branch = "release/2.x"\n[data_integrity]\nallow_unsafe_split = true\n`);
-  assert.deepEqual([unsafeSplit().allowed, unsafeSplit().reason], [false, "release-branch"]);
-
-  // base_branch 未設定はデフォルトブランチ向き
-  write(directory, cycleConfig, `[data_integrity]\nallow_unsafe_split = true\n`);
-  assert.deepEqual([unsafeSplit().allowed, unsafeSplit().reason], [false, "release-branch"]);
-  assert.match(succeeds(directory, "config", "001"), /安全でない分割\s+許さない/);
-});
-
-test("CLI: validate は許されていない安全でない分割と、解消するビルドの不備を検出する", (t) => {
-  const directory = workspace(t, true);
-  setOriginHead(directory, "main");
-  const cycle = "docs/hikyaku/cycles/001-test";
-  succeeds(directory, "tasklist", "add", "001", "--title", "列の追加");
-  succeeds(directory, "tasklist", "add", "001", "--title", "移行", "--deps", "1");
-  const unsafe = "# Build 01: 列の追加\n\n## マージ時点で残る危険\n\n- 旧カラムが残る\n- 解消するビルド: build-02\n";
-  write(directory, `${cycle}/build-01/issue.md`, unsafe);
-  write(directory, `${cycle}/build-02/issue.md`);
-
-  const denied = cli(directory, "validate", "--json");
-  assert.equal(denied.status, 2);
-  assert.match(denied.stderr, /安全でない分割が許されていません/);
-
-  write(directory, `${cycle}/.hikyaku.config`, `base_branch = "feature/x"\n[data_integrity]\nallow_unsafe_split = true\n`);
-  assert.equal(JSON.parse(succeeds(directory, "validate", "--json")).ok, true);
-
-  write(directory, `${cycle}/build-01/issue.md`, unsafe.replace("build-02", "build-07"));
-  const missing = cli(directory, "validate", "--json");
-  assert.equal(missing.status, 2);
-  assert.match(missing.stderr, /build-07 は tasklist.md にありません/);
-});
-
 test("設定: [rules] hit_threshold と [areas] dormant_days は既定 3 と 180、サイクル設定で上書きでき、正の整数でなければエラー", (t) => {
   const directory = workspace(t, true);
   const defaults = JSON.parse(succeeds(directory, "config", "--json"));
@@ -207,7 +153,6 @@ test("設定: [context] の limit は整数か、k / m の単位を付けた文�
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[context]\nlimit = "0.4m"\nestimate_ratio = 0.8\nmerge_ratio = "50%"\n');
   const config = JSON.parse(succeeds(directory, "config", "--json"));
   assert.deepEqual(config.context, { limit: 400_000, estimateRatio: 0.8, mergeRatio: 0.5 });
-  assert.deepEqual(config.peakBands, { mergeHint: 200_000, estimateLimit: 320_000 });
 
   for (const value of ['"500"', '"500x"', "0", '"0k"', '"1.5"', "-1"]) {
     write(directory, ".hikyaku.config", `hikyaku_root = "docs/hikyaku"\n[context]\nlimit = ${value}\n`);
@@ -255,7 +200,7 @@ test("設定: v3 で廃止した bp_max と [bp_actual] は、移行先を示し
 
   write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", "bp_max = 8\n");
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n');
-  assert.equal(JSON.parse(succeeds(directory, "config", "--json")).peakBands.estimateLimit, 540_000);
+  assert.equal(JSON.parse(succeeds(directory, "config", "--json")).context.limit, 600_000, "サイクルを選ばない表示は、サイクル設定の廃止キーで止まらない");
 });
 
 const ROOT = 'hikyaku_root = "docs/hikyaku"\n';
@@ -360,8 +305,8 @@ test("設定: サイクル設定の知らないキーは、進行中なら止め
   assert.match(active.stderr, /もしかして: title/);
 
   closeCycle(directory);
-  const listed = cli(directory, "cycle", "list", "--json");
-  assert.equal(listed.status, 0, listed.stderr);
+  const read = cli(directory, "cycle", "status", "001", "--json");
+  assert.equal(read.status, 0, read.stderr);
 });
 
 test("config validate: ルートとサイクルの設定の問題をまとめて示し、閉じたサイクルは警告にとどめる", (t) => {
@@ -398,7 +343,7 @@ test("config validate: ルートとサイクルの設定の問題をまとめて
   const placement = cli(directory, "config", "validate");
   assert.equal(placement.status, 2, placement.stderr);
   assert.match(placement.stdout, /エラー 1 件・警告 1 件/);
-  assert.equal(cli(directory, "cycle", "list", "--json").status, 1, "書けない場所のキーは cycle list も止める");
+  assert.equal(cli(directory, "cycle", "status", "001", "--json").status, 1, "書けない場所のキーは cycle status も止める");
 
   // 知らないキーと廃止キーだけなら警告にとどめ、終了コードは 0（読み込みもそれらを読み飛ばす）
   write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", "bp_max = 8\n[review]\nrounds = 2\n");
@@ -407,7 +352,7 @@ test("config validate: ルートとサイクルの設定の問題をまとめて
   assert.match(closed.stdout, /! .*001-test.*closed/);
   assert.match(closed.stdout, /警告にとどめます/);
   assert.match(closed.stdout, /エラー 0 件・警告 2 件/);
-  assert.equal(cli(directory, "cycle", "list", "--json").status, 0);
+  assert.equal(cli(directory, "cycle", "status", "001", "--json").status, 0);
 });
 
 test("config validate: キー同士の関係の問題は、読み込んで確かめる", (t) => {

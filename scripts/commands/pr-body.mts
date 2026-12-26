@@ -6,7 +6,7 @@ import { flagBoolean, type ParsedArgs } from "../lib/args.mts";
 import { isPatchPhase } from "../lib/branch.mts";
 import { criteriaTable, isOpen, readCriteria } from "../lib/criteria-record.mts";
 import { docReviewSection } from "../lib/doc-review.mts";
-import { AGREEMENT_FILE, collectDiffFacts, factsUnit, renderFactsPr } from "../lib/diff-facts.mts";
+import { collectDiffFacts, factsUnit, renderFactsPr } from "../lib/diff-facts.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { cycleTimeline, readLedger } from "../lib/ledger.mts";
 import { emit } from "../lib/output.mts";
@@ -181,6 +181,5 @@ async function factsSection(args: Parameters<typeof scopeFor>[0], phase: string,
     base,
     notices,
   });
-  const agreementPath = join(buildDirectory, AGREEMENT_FILE);
-  return renderFactsPr(facts, existsSync(agreementPath) ? readFileSync(agreementPath, "utf8") : undefined);
+  return renderFactsPr(facts);
 }
