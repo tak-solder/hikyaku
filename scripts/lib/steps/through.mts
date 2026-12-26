@@ -19,7 +19,7 @@ import type { ProgressEvent } from "../progress.mts";
 import { docChanges } from "../promotions.mts";
 import { acceptanceProblem, designFit, extraDocumentsProblem, plannedBefore, storiesProblem, type DesignFit } from "../through.mts";
 import { docReviewProblem } from "../doc-review.mts";
-import { designConsent } from "./architect.mts";
+import { designConsent, type DesignContext } from "./design-consent.mts";
 import { consentProblem } from "./consent.mts";
 import { currentEvents, type SkillSteps, type StepContext } from "./engine.mts";
 import { publicationStep } from "./publication.mts";
@@ -32,20 +32,9 @@ function latest(ctx: StepContext, step: string): ProgressEvent | undefined {
   return own(ctx, step).at(-1);
 }
 
-const designViews = new WeakMap<object, StepContext>();
-
-/**
- * 設計の報告を、architect の options と design-delta の報告として読む文脈。G3・G4 の同意の条件を
- * architect と同じ関数で判定するため（events ごとに1つ。architect 側の結果の使い回しが events で引くため）
- */
-export function designView(ctx: StepContext): StepContext {
-  const cached = designViews.get(ctx.events);
-  if (cached !== undefined) return cached;
-  const design = own(ctx, "design").findLast((event) => event.result === "done");
-  const events = design === undefined ? [] : ["options", "design-delta"].map((step) => ({ ...design, skill: "architect", step }));
-  const view = { ...ctx, unitDirectory: join(ctx.unitDirectory, "design"), events };
-  designViews.set(ctx.events, view);
-  return view;
+/** 設計の同意の判定に渡す文脈（gate brief G4 も同じものを使う） */
+export function designContext(ctx: StepContext): DesignContext {
+  return { config: ctx.config, directory: join(ctx.unitDirectory, "design"), design: own(ctx, "design").findLast((event) => event.result === "done") };
 }
 
 const fitCache = new WeakMap<object, DesignFit>();
@@ -105,7 +94,7 @@ const merged = consentProblem("through");
 
 /** 段階ごとの手順書（skills/ からのパス） */
 function manualOf(stage: string, steps: string[]): Record<string, string> {
-  return Object.fromEntries(steps.map((step) => [step, `planner/references/through/${stage}.md`]));
+  return Object.fromEntries(steps.map((step) => [step, `cycle/references/${stage}.md`]));
 }
 
 const cycleOf = (ctx: StepContext): string => ctx.cycle?.name ?? "C";
@@ -186,7 +175,7 @@ export const THROUGH_STEPS: SkillSteps = {
       // 同意の条件は architect の G3・G4 と同じ。ビルドを終えたら見直さない（宣言や文書の変更で戻さない）
       consent: (ctx) => {
         if (own(ctx, "design").every((event) => event.result !== "done") || own(ctx, "build").some((event) => event.result === "done")) return false;
-        const reason = designConsent(designView(ctx));
+        const reason = designConsent(designContext(ctx));
         return reason === undefined ? false : { timing: "now", reason };
       },
       enabled: () => false,

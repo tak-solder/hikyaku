@@ -7,9 +7,8 @@ import { boundaryChanges, CONTRACTS, contractsOutline, DESIGN_DELTA, g1Brief, g8
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { open } from "../lib/steps/directive.mts";
-// directive.mts（steps/index.mts）より後に読む（architect.mts を先に読むと、risk.mts 経由の循環で初期化前に参照される）
-import { g4Verification } from "../lib/steps/architect.mts";
-import { designView } from "../lib/steps/through.mts";
+import { designVerification } from "../lib/steps/design-consent.mts";
+import { designContext } from "../lib/steps/through.mts";
 
 const GATES = ["G1", "G4", "G8"] as const;
 
@@ -71,7 +70,7 @@ register({
     if (gate === "G4") {
       const changes = boundaryChanges(opened.ctx.config, directory);
       // G3 の申告の裏取りは、G4 の args と同じ関数で、step next と同じ文脈から求める
-      const brief: G4Brief = { operations: operationChanges(directory), risks: unaskedRisks(directory), boundaries: changes instanceof Error ? { error: changes.message } : changes, ...g4Verification(phase === "through" ? designView(opened.ctx) : opened.ctx) };
+      const brief: G4Brief = { operations: operationChanges(directory), risks: unaskedRisks(directory), boundaries: changes instanceof Error ? { error: changes.message } : changes, ...designVerification(designContext(opened.ctx)) };
       const delta = readIfExists(join(directory, DESIGN_DELTA));
       const contracts = readIfExists(join(directory, CONTRACTS));
       // contracts は --full が無くても添える（外との契約の変更はユーザーが判断する中身そのもの）。通し実行では、書いたばかりの
