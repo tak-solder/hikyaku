@@ -126,6 +126,8 @@ export interface G4Brief {
   operations: string[];
   /** ユーザーに尋ねていない、残る危険（あれば G4 は同意） */
   risks?: string[];
+  /** ユーザーに尋ねていない、ADR に残す判断（あれば G4 は同意） */
+  decisions?: string[];
   boundaries: BoundaryChanges | { error: string };
   undeclaredAreas: { name: string; touched: string[] }[];
   /** 裏取りできなかった（ADR を読めない）とき false */
@@ -164,6 +166,18 @@ export function unaskedRisks(designDirectory: string): string[] {
   const listed = sectionItems(text, ACCEPTED_RISKS_HEADING).filter((item) => !/^(なし|無し|該当なし)[。.]?$/.test(item) && !/^（[^（）]*）$/.test(item));
   const inline = text.split("\n").filter((line) => RESIDUAL_RISK.test(line) && !/^#/.test(line)).map((line) => line.trim().replace(/^[-*]\s+/, ""));
   return [...new Set([...listed, ...inline])].filter((item) => !/Q\d+/.test(item));
+}
+
+/** design-delta.md の、決めたことの節（形は skills/cycle/references/design.md の雛形と組） */
+export const DECISIONS_HEADING = "決めたこと";
+
+/**
+ * 設計で「ADR」と付けた判断のうち、ユーザーの答え（`Q3` など）を指していないもの。ADR に残す判断は、実装のあとの G10 で
+ * 初めて示すと、退けたときに実装からやり直しになるので、実装の前に示す
+ */
+export function unaskedDecisions(designDirectory: string): string[] {
+  return sectionItems(readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "", DECISIONS_HEADING)
+    .filter((item) => /ADR/.test(item) && !/Q\d+/.test(item));
 }
 
 export interface G1Brief {
@@ -299,6 +313,7 @@ export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
   }
   if (brief.operations.length > 0) lines.push(`## ${OPERATIONS_HEADING}（同意が要る）`, "", ...brief.operations.map((item) => `- ${item}`), "");
   if (brief.risks !== undefined && brief.risks.length > 0) lines.push("## 残る危険（受け入れるかをユーザーが決める。同意が要る）", "", ...brief.risks.map((item) => `- ${item}`), "");
+  if (brief.decisions !== undefined && brief.decisions.length > 0) lines.push("## ADR に残す判断（採るかをユーザーが決める。同意が要る）", "", ...brief.decisions.map((item) => `- ${item}`), "");
   if (!brief.verified) lines.push("! 設計の申告を裏取りできませんでした（このサイクルの ADR を読めない）。G4 は同意です", "");
   if (texts.outline !== undefined) {
     lines.push(`## 外との契約の変更（全文: ${texts.outline.path}。ユーザーにファイルで渡す）`, "", ...texts.outline.items.map((item) => `- ${item}`), "");

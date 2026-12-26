@@ -181,6 +181,20 @@ test("through: 設計に書いた残る危険は、ユーザーの答えを指�
   assert.equal(design(directory).step, "build");
 });
 
+test("through: ADR に残す判断は、ユーザーの答えを指していなければ G4 で尋ねる", (t) => {
+  const directory = planned(t);
+  start(directory);
+  write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n- 並び順は名前順にする\n- ADR: 集計は夜間のバッチで行う。退けた案: 都度の計算\n- ADR: 保存先は既存の表（Q4）\n");
+  const gate = design(directory);
+  assert.equal(gate.step, "G4");
+  assert.match(gate.approvalReason ?? "", /ADR に残す判断/);
+  const brief = succeeds(directory, "gate", "brief", "G4", "through", "001");
+  assert.match(brief, /## ADR に残す判断[^\n]*\n\n- ADR: 集計は夜間のバッチで行う。退けた案: 都度の計算\n/);
+  assert.doesNotMatch(brief, /保存先は既存の表|名前順/, "答えのある判断と、ADR にしない判断は示さない");
+  write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n- 並び順は名前順にする\n- ADR: 集計は夜間のバッチで行う（Q5）\n");
+  assert.equal(design(directory).step, "build");
+});
+
 test("gate brief G4 through: 契約は要点とパスだけを出し、--full で全文を出す", (t) => {
   const directory = planned(t);
   start(directory);

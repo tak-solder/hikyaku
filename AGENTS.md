@@ -33,7 +33,7 @@
 
 ### 委ねる範囲を決める
 
-11. **止まるのは、同意が要るところだけにする。** 意図を変える判断、外の前提に関わる判断、AI に任せてよい上限を超えるリスクを受け入れる判断は同意で、設定では省けません。サイクルの G1（要件の合意）・G4（外との境界、運用する人の行動、尋ねていない残る危険、上限を超えるリスクに当たる回）・G10（`decisions`・`constraints` の変更と、ユーザーが決める未決の事項）と、patch の P1・P2 がこれに当たります。技術だけの選択のような確認では止まらずに、PR へ並べます。委ねる範囲を決めるのは、スクリプトが判定できる宣言と出来事だけにし、LLM の判断はユーザーに上げる向きにだけ使ってください。同意はその場で取り、後へ回す経路を作りません。後で決める事項は、いつ（サイクルの中の出来事）・誰が決めるかを付けて記録させ、その時が来たらスクリプトが示す形にしてください。ユーザーが決める事項を AI に付け替える経路は作りません。
+11. **止まるのは、同意が要るところだけにする。** 意図を変える判断、外の前提に関わる判断、AI に任せてよい上限を超えるリスクを受け入れる判断は同意で、設定では省けません。サイクルの G1（要件の合意）・G4（外との境界、運用する人の行動、尋ねていない残る危険、尋ねていない ADR に残す判断、上限を超えるリスクに当たる回）・G10（`decisions`・`constraints` の変更と、ユーザーが決める未決の事項）と、patch の P1・P2 がこれに当たります。技術だけの選択のような確認では止まらずに、PR へ並べます。委ねる範囲を決めるのは、スクリプトが判定できる宣言と出来事だけにし、LLM の判断はユーザーに上げる向きにだけ使ってください。同意はその場で取り、後へ回す経路を作りません。後で決める事項は、いつ（サイクルの中の出来事）・誰が決めるかを付けて記録させ、その時が来たらスクリプトが示す形にしてください。ユーザーが決める事項を AI に付け替える経路は作りません。
 12. **ユーザーに見せる量は、限られた時間で読める量に合わせる。** 読まれない承認は、確かめたという記録だけを残します。ゲートで示す中身は、ユーザーが判断すべきもの（境界の変更、AI が解釈で決めた振る舞い、受け入れたリスクなど）に絞り、全文は求められたときに見せます。何を示すかはスクリプトが組み立てます。
 13. **採否を分けて判断したいものは、サイクルや patch の PR に混ぜない。** フックのように、ワークスペース全体や全セッションに効く変更は、提案として PR の本文に並べさせます。別の PR にして採るかどうかは、ユーザーが決めます。
 
@@ -78,7 +78,7 @@
   - ユーザーの決定の一覧の正は `decisions.jsonl` で、書くのは CLI だけです（`hikyaku ledger` と、サイクルでは `question-answers.mts`）。サイクルの問いの答えは `questions.md` に、同意は `step report` の `--input` に1回だけ書かせ、CLI が写します。同じ決定を2か所に書かせる手順を足さないでください。`questions.md` の形（`### Q3:`・`**回答**`・`**失うもの**`）は `cycle/SKILL.md` と `parseQuestions` が組です。期限の判定は `scripts/lib/ledger.mts` の `timingOf` だけに置きます
   - ADR・constraints の「受け入れたこと」の行の書式（1件1行、行末の `（拠り所: \`<参照>\`）`）は、テンプレートと `premises.mts` の `parseAcceptedSection` が組です
   - 行き詰まりの報告の3つの節（試したこと / 問題を変える選択肢と `失うもの:` / 推奨）は、`scripts/lib/escalation.mts` と、サイクルと patch の build のステップの「使うコマンド」（`steps/through.mts`・`steps/patch.mts`）が組です
-  - 受け入れ基準の行末の `（出所: …）`（`推測: …` の部分を含む）は `cycle/references/plan.md` の雛形と `traceability.mts` の `sourcedStories`、design-delta.md の「運用する人の行動を変えること」と「受け入れる危険」（と「残る危険」と書いた行）は `cycle/references/design.md` の雛形と `gate-brief.mts` の `operationChanges`・`unaskedRisks`、「ビルド」の節の行（`- B1: …（基準: … / 依存: … / 触る: …）`）は同じ雛形と `through-build.mts`、再評価条件の `（期日: …）` は ADR・constraints の雛形（`cycle/references/close.md`）と `revisits.mts` が組です
+  - 受け入れ基準の行末の `（出所: …）`（`推測: …` の部分を含む）は `cycle/references/plan.md` の雛形と `traceability.mts` の `sourcedStories`、design-delta.md の「運用する人の行動を変えること」と「受け入れる危険」（と「残る危険」と書いた行）・「決めたこと」の「ADR」と付けた行は `cycle/references/design.md` の雛形と `gate-brief.mts` の `operationChanges`・`unaskedRisks`・`unaskedDecisions`、「ビルド」の節の行（`- B1: …（基準: … / 依存: … / 触る: …）`）は同じ雛形と `through-build.mts`、再評価条件の `（期日: …）` は ADR・constraints の雛形（`cycle/references/close.md`）と `revisits.mts` が組です
   - 既存の ADR・constraints の見直しの手がかりは `scripts/lib/doc-review.mts` だけに置きます。拾い漏れを直すときは手がかり（前提の種類の語を含む）を足し、文面が古いかの判定はスクリプトに持たせません。「そのまま」に付けさせる照合の場所も、実在するかだけを確かめます
   - `decisions`・`constraints` の差分を同意が要る変更として拾う処理は `promotions.mts`（`docChanges`・`consentChanges`）だけに置き、サイクルの G10 と pr の検査、patch の P2 が使います
   - PR 本文の事実の節（`diff facts --format pr`・`ledger pr-section` など）は CLI の出力を貼り、スキルの指示文で書き写させません。PR の手順は `pr body`（`scripts/commands/pr-body.mts`）を通して貼るので、節を足すときは `pr body` に足してください

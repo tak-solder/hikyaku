@@ -3,7 +3,7 @@
 import { join, relative } from "node:path";
 import { flagBoolean } from "../lib/args.mts";
 import { HikyakuError } from "../lib/errors.mts";
-import { boundaryChanges, CONTRACTS, contractsOutline, DESIGN_DELTA, g1Brief, operationChanges, readIfExists, renderG1Brief, renderG4Brief, unaskedRisks, type G4Brief } from "../lib/gate-brief.mts";
+import { boundaryChanges, CONTRACTS, contractsOutline, DESIGN_DELTA, g1Brief, operationChanges, readIfExists, unaskedDecisions, renderG1Brief, renderG4Brief, unaskedRisks, type G4Brief } from "../lib/gate-brief.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { open } from "../lib/steps/directive.mts";
@@ -60,7 +60,7 @@ register({
 
     const changes = boundaryChanges(opened.ctx.config, directory);
     // design の申告の裏取りは、G4 の同意の判定と同じ関数で、step next と同じ文脈から求める
-    const brief: G4Brief = { operations: operationChanges(directory), risks: unaskedRisks(directory), boundaries: changes instanceof Error ? { error: changes.message } : changes, ...designVerification(designContext(opened.ctx)) };
+    const brief: G4Brief = { operations: operationChanges(directory), risks: unaskedRisks(directory), decisions: unaskedDecisions(directory), boundaries: changes instanceof Error ? { error: changes.message } : changes, ...designVerification(designContext(opened.ctx)) };
     const delta = readIfExists(join(directory, DESIGN_DELTA));
     const contracts = readIfExists(join(directory, CONTRACTS));
     // 外との契約の変更は、ユーザーが判断する中身そのもの。書いたばかりの全文をメインの文脈にもう一度載せないよう、

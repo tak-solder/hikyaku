@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **`[user] engineer = false`**: 承認する人がエンジニアでないと宣言する。問いとゲートの提示を平易な言葉で行う
 - **`hikyaku revisits` と、再評価条件の期日**（`（期日: YYYY-MM-DD）`・`（期日: YYYY-MM）`）: 過ぎたものと 60 日以内のものを、サイクルを始めるときに示す
 - **`design-delta.md` の「運用する人の行動を変えること」と「受け入れる危険」**: 項目があれば（危険は、ユーザーの答えを指していなければ）G4 で止まる
+- **ADR に残す判断**: `design-delta.md` の「決めたこと」で「ADR」と付けた判断がユーザーの答えを指していなければ、G4 で止まる（実装の前に採るかを決められるように）
 - **`[agents] build_limit`**: ビルドで使いうるエージェントの数の上限
 
 ### Changed

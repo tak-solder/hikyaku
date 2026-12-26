@@ -2,12 +2,13 @@
  * 設計に、ユーザーの同意（G4）が要るかの判定。
  *
  * 同意になるのは、外との境界に触れる・ユーザーに尋ねていない残る危険がある・運用する人の行動を変える・
+ * ユーザーに尋ねていない ADR に残す判断がある・
  * AI に任せてよい害の上限（[app]）を超える、のどれか。AI の申告（design の done の --harm / --paths）は、
  * ユーザーに上げる向きにだけ効く（ADR approval-kind-in-step-definitions・risk-ceiling-table）。
  * 同意を後へ回す経路は無い。
  */
 
-import { boundaryChanges, designTouchedPaths, operationChanges, unaskedRisks, type BoundaryChanges } from "../gate-brief.mts";
+import { boundaryChanges, designTouchedPaths, operationChanges, unaskedDecisions, unaskedRisks, type BoundaryChanges } from "../gate-brief.mts";
 import type { ProgressEvent } from "../progress.mts";
 import { ceilingOf, effectiveDeclaration, exceeds, heavyAreasHit, overlaps, repositoryFiles, type Harm } from "../risk.mts";
 import type { ResolvedConfig } from "../config.mts";
@@ -108,13 +109,14 @@ function boundaryReason(changes: BoundaryChanges | Error): string | undefined {
   return undefined;
 }
 
-/** 文書から分かる同意の理由（順序は、外との境界 → 残る危険 → 運用 → 基準を読めない → 申告の裏取り） */
+/** 文書から分かる同意の理由（順序は、外との境界 → 残る危険 → 運用 → ADR に残す判断 → 基準を読めない → 申告の裏取り） */
 function documentReason(ctx: DesignContext): string | undefined {
   if (ctx.design === undefined) return undefined;
   const boundary = boundaryReason(boundaryChanges(ctx.config, ctx.directory));
   if (boundary !== undefined) return boundary;
   if (unaskedRisks(ctx.directory).length > 0) return "設計に、ユーザーに尋ねていない残る危険がある";
   if (operationChanges(ctx.directory).length > 0) return "設計が運用する人の行動を変える";
+  if (unaskedDecisions(ctx.directory).length > 0) return "設計に、ユーザーに尋ねていない、ADR に残す判断がある";
   if (effectiveDeclaration(ctx.config).incomplete) return INCOMPLETE;
   if (undeclared(ctx.config)) return undefined;
   const areas = undeclaredAreas(ctx);
