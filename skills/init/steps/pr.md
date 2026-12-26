@@ -40,9 +40,6 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" pr request-reviewers init --pr 
 ```
 初期化が完了しました。
 
-サイクルを開始するには:
-/hikyaku:create-cycle <slug>
-
-または planner が代行します:
-/hikyaku:planner
+サイクルを始めるには、チケットを渡します:
+/hikyaku:cycle <チケットの内容>
 ```

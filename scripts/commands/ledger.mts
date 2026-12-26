@@ -1,4 +1,4 @@
-/** ledger open / decide / object / list / show / consent-list / pr-section / return-draft —未決事項と決定の記録（decisions.jsonl） */
+/** ledger open / decide / object / list / show / premises / consent-list / pr-section — 未決事項と決定の記録（decisions.jsonl） */
 
 import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
 import { HikyakuError } from "../lib/errors.mts";
@@ -8,7 +8,6 @@ import {
   consentDecided,
   consentItemsOf,
   cycleTimeline,
-  deferrablePremisesProblem,
   decideItem,
   DECISIONS,
   findItem,
@@ -23,7 +22,6 @@ import {
   nextItemId,
   OBJECTION_DECISIONS,
   openItem,
-  OPEN_ASKS,
   parsePremises,
   parseWhen,
   parseWho,
@@ -47,8 +45,6 @@ import { register } from "../lib/registry.mts";
 import { open, type Opened } from "../lib/steps/directive.mts";
 import { evaluate } from "../lib/steps/engine.mts";
 import { directiveOf, type FoundUnit } from "../lib/steps/locate.mts";
-import { consentGateSlot } from "../lib/steps/consent.mts";
-import { deferredConsent } from "../lib/deferred-consent.mts";
 import { effectiveDeclaration, exceedsCeilingFor, type Harm } from "../lib/risk.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
 
@@ -58,25 +54,21 @@ function required(args: ParsedArgs, name: string): string {
   return value;
 }
 
-/** 作業単位を開く。サイクルに属さない patch は扱わない（スコープ外） */
+/** 作業単位を開く。未決事項の記録はサイクルにだけ置くので、patch と init は扱わない */
 function openUnit(args: ParsedArgs, phase: string | undefined, cycle: string | undefined): Opened & { cycle: CycleContext } {
   const opened = open(args, phase, cycle);
   if (opened.ctx.cycle === undefined) {
     throw new HikyakuError(
       `${opened.phase} はサイクルに属していません`,
-      "未決事項の記録はサイクルの中だけで使えます（サイクルに属さない patch の未決事項は扱いません）。",
+      "未決事項の記録はサイクル（through）の中だけで使えます。patch では、決めることを対応方針の合意（P1）で尋ねます。",
     );
   }
   return { ...opened, cycle: opened.ctx.cycle };
 }
 
-/**
- * その単位の現在のステップ。内部スキルを呼んでいる最中なら呼ばれた側のステップ（判定は Stop フック・
- * step where と同じ directiveOf に任せる）。外れたゲート（off）も返す
- */
+/** その単位の現在のステップ（判定は Stop フック・step where と同じ directiveOf に任せる）。外れたゲート（off）も返す */
 function currentStep(args: ParsedArgs, opened: Opened & { cycle: CycleContext }): { step: string | undefined; off: Set<string> } {
-  // step next と同じ評価（positionOnly を付けない）。off と step を同じ評価から求め、位置だけの評価が安全側に入れた
-  // 同意ゲートを、事項を記録したステップとして残さない（コードレビュー1回目の指摘）
+  // step next と同じ評価（positionOnly を付けない）。off と step を同じ評価から求める
   const evaluation = evaluate(opened.skill, opened.ctx);
   const off = new Set(evaluation.steps.filter((step) => step.status === "off").map((step) => step.definition.id));
   const unit: FoundUnit = {
@@ -84,12 +76,20 @@ function currentStep(args: ParsedArgs, opened: Opened & { cycle: CycleContext })
     cycle: opened.cycle.name,
     skill: opened.skill,
     directory: opened.ctx.unitDirectory,
-    cycleRoot: opened.phase === "close" || opened.phase === "create",
     events: opened.ctx.events,
   };
   const root = flagString(args, "root");
   const { directive } = directiveOf(unit, { ...(root === undefined ? {} : { root }), positionOnly: false });
   return { step: directive.step, off };
+}
+
+/** --ask（問いの ID）。ゲートの ID だけを受け付ける */
+function askOf(args: ParsedArgs): string | undefined {
+  const ask = flagString(args, "ask");
+  if (ask !== undefined && !gateIds().includes(ask)) {
+    throw new HikyakuError(`--ask の値が不正です: ${ask}`, `ゲートの ID を指定してください（${gateIds().join(" / ")}）。`);
+  }
+  return ask;
 }
 
 function meta(): { session?: string; hikyaku: string } {
@@ -101,13 +101,12 @@ const WHEN_DETAILS = [
   "「いつ」（--when）はサイクルの中の出来事だけを受け付けます。日付や自由文は受け付けません。",
   "",
   "  now                        すぐ（決まるまで示し続ける）",
-  "  phase:<フェーズ>           plan / architect / build-NN / close / patch-YYYYMM-slug が始まったとき",
-  "  gate:<G?>[@<作業単位>]     そのゲートに来たとき。@ を省くと G1→plan、G2〜G4→architect、G10→close、",
-  "                             それ以外（G6・G7・G8・P1・P2）は記録する作業単位",
-  "  merge[@<作業単位>]         PR のマージの前（同意ゲートか PR の手前に来たとき）。@ を省くと記録する作業単位",
-  "  close                      サイクルを締めるとき",
+  "  phase:through              サイクルの手順が進んだとき（記録のあとの最初の報告から）",
+  "  gate:<G?>[@through]        そのゲートに来たとき（G1・G4・G10）。ゲートが現れない回は、後ろのステップに進むと期限を過ぎる",
+  "  merge[@through]            PR のマージの前（PR の本文を書く pr のステップの手前に来たとき）",
+  "  close                      サイクルを締めるとき（永続化の候補を挙げる段に入ったとき）",
   "",
-  "「誰が」（--who）は user / ai:<フェーズ> です。",
+  "「誰が」（--who）は user / ai:through です。",
 ];
 
 register({
@@ -116,17 +115,17 @@ register({
   usage:
     "hikyaku ledger open <phase> [<cycle>] --type <type> --when <when> --who <who> --summary <text> [--premises <ref,...>] [--loses <text>] [--harm 高|中] [--ask <id>] [--dry-run] [--json]",
   details: [
-    "記録はその作業単位の decisions.jsonl に1行追記します。ID は {作業単位}.{連番}-{4桁の16進}（例: build-03.1-a3f9）で、",
+    "<phase> は through です。記録はサイクルの直下の decisions.jsonl に1行追記します。ID は {作業単位}.{連番}-{4桁の16進}（例: through.1-a3f9）で、",
     "出力の ID をそのまま ledger decide / show に渡します（末尾の乱数は、別のブランチの採番と重ならないため）。",
     `--type: ${ITEM_TYPES.join(" / ")}`,
     "",
     ...WHEN_DETAILS,
     "",
     "--premises は拠り所にした外の前提の参照をカンマ区切りで渡します:",
-    "  app.exposure | app.data | app.impact | app.merge_gate | area:<name> | constraints#<anchor> | adr:<file> | assumption:<短い文>",
-    "--ask はゲートの ID か design-conflict（設計どおりでは要件を満たせない）です。",
+    "  app.exposure | app.data | app.impact | area:<name> | constraints#<anchor> | adr:<file> | assumption:<短い文>",
+    "--ask はゲートの ID です。",
     "",
-    "記録したときのその作業単位の現在のステップを step に残します。",
+    "記録したときのサイクルの現在のステップを step に残します。",
   ].join("\n"),
   writes: true,
   options: ["type", "when", "who", "summary", "premises", "loses", "harm", "ask"],
@@ -137,12 +136,8 @@ register({
     if (!ITEM_TYPES.includes(type)) throw new HikyakuError(`--type の値が不正です: ${type}`, `使用できる値: ${ITEM_TYPES.join(" / ")}`);
     const summary = required(args, "summary").trim();
     const who = parseWho(required(args, "who"));
-    const when = parseWhen(required(args, "when"), {
-      cycleDirectory: opened.cycle.directory,
-      builds: opened.cycle.builds,
-      opening: opened.phase,
-    });
-    // 受け入れたリスクはユーザーが持つ（設計の原則 9・11）。AI に決めさせる risk を作ると、close まで誰も決めずに残る
+    const when = parseWhen(required(args, "when"), { opening: opened.phase });
+    // 受け入れたリスクはユーザーが持つ（設計の原則 9・11）。AI に決めさせる risk を作ると、サイクルを閉じるまで誰も決めずに残る
     if (type === "risk" && who !== "user") {
       throw new HikyakuError(
         `risk の事項の決める人は user だけです: ${who}`,
@@ -154,17 +149,13 @@ register({
     if (harm !== undefined && !HARMS.includes(harm as Harm)) {
       throw new HikyakuError(`--harm の値が不正です: ${harm}`, `使用できる値: ${HARMS.join(" / ")}`);
     }
-    const ask = flagString(args, "ask");
-    if (ask !== undefined && !OPEN_ASKS.includes(ask) && !gateIds().includes(ask)) {
-      throw new HikyakuError(`--ask の値が不正です: ${ask}`, `ゲートの ID か ${OPEN_ASKS.join(" / ")} を指定してください。`);
-    }
+    const ask = askOf(args);
     const premises = premisesRaw === undefined || premisesRaw.trim() === "" ? [] : parsePremises(premisesRaw);
     let exceedsCeiling = false;
     if (type === "objection") {
-      // マージの前の同意へ回す異議は ledger object --defer だけが書く（事後同意が有効か・上限を超えるか・置き場があるかを
-      // 確かめずに同意ゲートへ積む経路、または同意ゲートに載らずにゲートの承認を素通りする経路を作らない）
+      // 異議はその場で決める（ゲートの承認を素通りする経路を作らない）
       if (when.kind === "merge") {
-        throw new HikyakuError("異議の「いつ」に merge は指定できません", "マージの前の同意へ回すなら hikyaku ledger object --defer を使います。");
+        throw new HikyakuError("異議の「いつ」に merge は指定できません", "その場でユーザーの決定を聞き、hikyaku ledger object で記録します。");
       }
       exceedsCeiling = exceedsCeilingFor(effectiveDeclaration(opened.ctx.config), harm as Harm | undefined, premises);
     }
@@ -220,18 +211,18 @@ register({
 
 register({
   name: "ledger decide",
-  summary: "未決事項への決定を、決めた作業単位の記録に追記する",
+  summary: "未決事項への決定を記録する",
   usage:
     "hikyaku ledger decide <phase> <id>[,<id>...] [<cycle>] --decision <decision> --by <who> [--input <text>] [--accepts <text>] [--reason <text>] [--dry-run] [--json]",
   details: [
-    "決定は事項のある作業単位ではなく、<phase>（決めた作業単位）の decisions.jsonl に書きます。",
-    "並行するビルドが同じ事項にそれぞれ決定を足しても、マージで衝突しません。決まったかは最新の決定で導きます。",
+    "<phase> は through です。決定はサイクルの直下の decisions.jsonl に追記し、決まったかは最新の決定で導きます。",
+    "以前の版のサイクルで記録した事項（plan.1-… など）も、ID を渡せば決められます。",
     "1つの答えで同じ決定になる事項は、ID をカンマで並べて1回で記録できます（1件でも決められなければ、どれも書きません）。",
     `--decision: ${DECISIONS.join(" / ")}（rejected は「未解決の退け」として、resolved を記録するまで示し続けます）`,
     "",
     "ユーザーが決める事項（who=user）は --by user でしか決められません。--by user には --input（ユーザーの答え）が必須です。",
-    "AI が決める事項は、who と同じ決め手（ai:<フェーズ> は同じフェーズ）か、ユーザーが決められます。",
-    "--by ai:<フェーズ> は、決めた作業単位 <phase> と同じフェーズだけです。決める人を付け替える手順はありません。",
+    "AI が決める事項は、who と同じ決め手（ai:through）か、ユーザーが決められます。",
+    "決める人を付け替える手順はありません。",
   ].join("\n"),
   writes: true,
   options: ["decision", "by", "input", "accepts", "reason"],
@@ -286,35 +277,30 @@ register({
   name: "ledger object",
   summary: "ゲートや問いでの異議と、それへのユーザーの決定を対で記録する",
   usage:
-    "hikyaku ledger object <phase> [<cycle>] --summary <text> --basis <text> --loses <text> --harm 高|中 (--decision consented|decided --input <ユーザーの答え> [--accepts <text>] | --defer) [--premises <ref,...>] [--ask <id>] [--dry-run] [--json]",
+    "hikyaku ledger object <phase> [<cycle>] --summary <text> --basis <text> --loses <text> --harm 高|中 --decision consented|decided --input <ユーザーの答え> [--accepts <text>] [--premises <ref,...>] [--ask <id>] [--dry-run] [--json]",
   details: [
     "ユーザーの選択が、その人自身の宣言・記録・前提と食い違うときに唱えた異議（objection）と、ユーザーの決定を",
-    "その作業単位の decisions.jsonl に対で書きます。好みの違いには異を唱えません。",
+    "サイクルの decisions.jsonl に対で書きます（<phase> は through）。好みの違いには異を唱えません。",
     "",
-    "  --basis     食い違う宣言・記録（例: [app] data = \"personal\"、build-02 の予測ピーク）",
+    "  --basis     食い違う宣言・記録（例: [app] data = \"personal\"、constraints の基準）",
     "  --loses     その選択で失うもの",
     "  --harm      害の重さ。高は害が成果物に残る、中はセッションのコスト（persistence.md の重要度）",
     "  --decision  consented（異議を聞いたうえで選択どおりに進める）/ decided（ユーザーが選択を改めた）",
     "  --input     ユーザーの答え（必須）",
     "  --accepts   ユーザーが受け入れると自分の言葉で書いたこと",
     "  --premises  拠り所にした外の前提の参照（ledger open と同じ書式）",
-    "  --ask       問いの ID（ゲートの ID か design-conflict）",
+    "  --ask       問いの ID（ゲートの ID）",
     "",
     "害が高で consented なら --accepts と --premises が必須です。害が中でも、AI に任せてよい上限（[app] の宣言）を",
-    "超える異議は高と同じに扱い、consented には --accepts と --premises が要ります（事後同意が有効かに関わらず）。",
+    "超える異議は高と同じに扱い、consented には --accepts と --premises が要ります。",
     "上限は宣言の軸と、--premises に挙げた area:<name> の重い領域で決まり、基準の宣言を読めない回は超えるとみなします。",
     "高として扱う異議が片づいていない（決定が無い、または受け入れの言葉の無い決定）ゲートは、step report で承認を",
     "受け付けません。中の異議は記録だけで進みます。",
     "",
-    "  --defer     事後同意（[consent] deferred）が有効なサイクルで、上限を超える異議の同意をマージの前の同意ゲートへ回す。",
-    "              --decision・--input・--accepts は渡さず、決定なしで when=merge@<phase> の事項を記録します。",
-    "              --premises（app.* か area:* だけ）が必須。事後同意が無効、上限を超えない、今の回に同意ゲートが",
-    "              現れない（plan / close / create、差し戻しからの再設計の回、この回で PR を作るステップを終えた後）なら拒みます。",
-    "",
-    "記録したときのその作業単位の現在のステップを step に残すので、ゲートを提示している間に呼んでください。",
+    "記録したときのサイクルの現在のステップを step に残すので、ゲートを提示している間に呼んでください。",
   ].join("\n"),
   writes: true,
-  options: ["summary", "basis", "loses", "harm", "decision", "input", "accepts", "premises", "ask", "defer"],
+  options: ["summary", "basis", "loses", "harm", "decision", "input", "accepts", "premises", "ask"],
   maxOperands: 2,
   run: ({ args, operands }) => {
     const opened = openUnit(args, operands[0], operands[1]);
@@ -323,43 +309,27 @@ register({
     const loses = required(args, "loses").trim();
     const harm = required(args, "harm") as Harm;
     if (!HARMS.includes(harm)) throw new HikyakuError(`--harm の値が不正です: ${harm}`, `使用できる値: ${HARMS.join(" / ")}`);
-    const defer = args.flags.get("defer") === true;
     const premisesRaw = flagString(args, "premises");
     const premises = premisesRaw === undefined || premisesRaw.trim() === "" ? [] : parsePremises(premisesRaw);
-    const ask = flagString(args, "ask");
-    if (ask !== undefined && !OPEN_ASKS.includes(ask) && !gateIds().includes(ask)) {
-      throw new HikyakuError(`--ask の値が不正です: ${ask}`, `ゲートの ID か ${OPEN_ASKS.join(" / ")} を指定してください。`);
-    }
+    const ask = askOf(args);
     const exceedsCeiling = exceedsCeilingFor(effectiveDeclaration(opened.ctx.config), harm, premises);
 
-    let decision: Decision | undefined;
-    let input: string | undefined;
-    let accepts: string | undefined;
-    if (defer) {
-      for (const name of ["decision", "input", "accepts"]) {
-        if (args.flags.has(name)) {
-          throw new HikyakuError(`--defer と --${name} は一緒に渡せません`, "--defer は決定なしで記録し、ユーザーの決定はマージの前の同意ゲートで記録します。");
-        }
+    const decision = required(args, "decision") as Decision;
+    if (!OBJECTION_DECISIONS.includes(decision)) {
+      throw new HikyakuError(`--decision の値が不正です: ${decision}`, `使用できる値: ${OBJECTION_DECISIONS.join(" / ")}`);
+    }
+    const input = required(args, "input");
+    const accepts = flagString(args, "accepts");
+    if ((harm === "高" || exceedsCeiling) && decision === "consented") {
+      const what = harm === "高" ? "害が高" : "AI に任せてよい上限を超える";
+      if (accepts === undefined || accepts.trim() === "") {
+        throw new HikyakuError(
+          `${what}異議を受け入れて進めるには、--accepts にユーザーが受け入れると書いた言葉を添えてください`,
+          "ユーザーが何を受け入れるかを自分の言葉で書くまで、先へ進みません（AI が代わりに書かない）。",
+        );
       }
-      assertDeferrable(opened, premises, exceedsCeiling);
-    } else {
-      decision = required(args, "decision") as Decision;
-      if (!OBJECTION_DECISIONS.includes(decision)) {
-        throw new HikyakuError(`--decision の値が不正です: ${decision}`, `使用できる値: ${OBJECTION_DECISIONS.join(" / ")}`);
-      }
-      input = required(args, "input");
-      accepts = flagString(args, "accepts");
-      if ((harm === "高" || exceedsCeiling) && decision === "consented") {
-        const what = harm === "高" ? "害が高" : "AI に任せてよい上限を超える";
-        if (accepts === undefined || accepts.trim() === "") {
-          throw new HikyakuError(
-            `${what}異議を受け入れて進めるには、--accepts にユーザーが受け入れると書いた言葉を添えてください`,
-            "ユーザーが何を受け入れるかを自分の言葉で書くまで、先へ進みません（AI が代わりに書かない）。",
-          );
-        }
-        if (premises.length === 0) {
-          throw new HikyakuError(`${what}異議を受け入れて進めるには、--premises に拠り所にした前提の参照を添えてください`);
-        }
+      if (premises.length === 0) {
+        throw new HikyakuError(`${what}異議を受け入れて進めるには、--premises に拠り所にした前提の参照を添えてください`);
       }
     }
 
@@ -374,7 +344,7 @@ register({
       ...(step === undefined ? {} : { step }),
       type: "objection",
       summary,
-      when: defer ? `merge@${opened.phase}` : "now",
+      when: "now",
       who: "user",
       ...(premises.length === 0 ? {} : { premises }),
       basis,
@@ -384,28 +354,26 @@ register({
       ...(exceedsCeiling ? { exceedsCeiling: true as const } : {}),
       ...meta(),
     };
-    const decide: DecideRecord | undefined = decision === undefined ? undefined : {
+    const decide: DecideRecord = {
       record: "decide",
       at,
       id: open.id,
       unit: opened.phase,
       decision,
       by: "user",
-      ...(input === undefined ? {} : { input }),
+      input,
       ...(accepts === undefined ? {} : { accepts }),
       ...meta(),
     };
     const dryRun = args.flags.get("dry-run") === true;
     if (!dryRun) {
       openItem(opened.cycle.directory, open, ledger);
-      if (decide !== undefined) {
-        decideItem(opened.cycle.directory, decide, { items: [...ledger.items, { open, decisions: [], latest: undefined }], orphans: ledger.orphans });
-      }
+      decideItem(opened.cycle.directory, decide, { items: [...ledger.items, { open, decisions: [], latest: undefined }], orphans: ledger.orphans });
     }
     const path = relative(opened.ctx.config.repoRoot, ledgerPath(opened.cycle.directory, opened.phase));
-    emit({ record: open, decision: decide ?? null, path, dryRun }, () =>
+    emit({ record: open, decision: decide, path, dryRun }, () =>
       [
-        `${dryRun ? "記録します（--dry-run のため書き込みません）" : "記録しました"}: ${open.id}（異議・害 ${harm}）${decision ?? `マージの前の同意へ回す（${open.when}）`}`,
+        `${dryRun ? "記録します（--dry-run のため書き込みません）" : "記録しました"}: ${open.id}（異議・害 ${harm}）${decision}`,
         `  要約      ${summary}`,
         `  根拠      ${basis}`,
         `  失うもの  ${loses}`,
@@ -417,34 +385,6 @@ register({
     );
   },
 });
-
-/**
- * ledger object --defer を受け付けるか。事後同意が有効で、前提が宣言（app.*・area:*）だけで、上限を超え、
- * 今の回に同意ゲートの置き場があるときだけ。ADR deferred-consent: 上限を超える受け入れは、有効なときだけ積む
- */
-function assertDeferrable(opened: Opened & { cycle: CycleContext }, premises: string[], exceedsCeiling: boolean): void {
-  const judged = deferredConsent(opened.ctx.config, opened.cycle.directory);
-  if (!judged.effective) {
-    throw new HikyakuError(
-      `事後同意が有効でないので、異議の同意をマージの前に回せません: ${judged.reason}`,
-      "その場でユーザーの決定を聞き、--decision と --input（受け入れるなら --accepts と --premises）で記録してください。",
-    );
-  }
-  const premisesProblem = deferrablePremisesProblem(opened.ctx.config, premises);
-  if (premisesProblem !== undefined) {
-    throw new HikyakuError(`--defer の --premises を受け付けません: ${premisesProblem}`);
-  }
-  if (!exceedsCeiling) {
-    throw new HikyakuError(
-      "この異議は AI に任せてよい上限を超えないので、マージの前に回しません",
-      "その場でユーザーの決定を聞き、--decision と --input で記録してください。",
-    );
-  }
-  const problem = consentGateSlot(opened.skill, opened.ctx);
-  if (problem !== undefined) {
-    throw new HikyakuError(`${problem}。積んでも同意を取る場面がないので、--defer を受け付けません`, "その場でユーザーの決定を聞き、--decision と --input で記録してください。");
-  }
-}
 
 function loadCycleLedger(args: ParsedArgs, key: string | undefined): { context: CycleContext; ledger: Ledger; timeline: CycleTimeline } {
   const opened = openCycle(args, key);
@@ -460,10 +400,10 @@ register({
   summary: "サイクルの未決事項（期限が来た・過ぎたもの）と未解決の退けを一覧する",
   usage: "hikyaku ledger list [<cycle>] [--all] [--json]",
   details: [
-    "サイクルの全作業単位の decisions.jsonl を読み、事項と決定を ID で結びます。",
-    "期限は progress.jsonl の記録から導きます。merge の事項は、同意ゲートか PR の手前に来たら「期限が来た」になり、",
-    "ここではマージ済みかを導かないので、決まるまで「期限が来た」のままです（マージ済みのビルドで過ぎたとするのは cycle status）。",
-    "別のブランチの事項は、マージまで見えません。",
+    "サイクルの decisions.jsonl を読み、事項と決定を ID で結びます（以前の版のサイクルが planning/・design/・build-NN/ に",
+    "分けて置いた記録も読みます）。",
+    "期限は progress.jsonl の記録から導きます。merge の事項は、PR の本文を書くステップの手前に来たら「期限が来た」になり、",
+    "決まるまで「期限が来た」のままです。別のブランチの事項は、マージまで見えません。",
     "",
     "--all は、決まった事項も、ユーザーの答えと一緒に並べます（何に同意したかを1か所で確かめるとき）。",
   ].join("\n"),
@@ -556,7 +496,7 @@ register({
 });
 
 // ---------------------------------------------------------------------------
-// 事後同意（build-06）
+// マージの前の同意
 
 /** 決定の状態の見出し */
 function consentState(item: LedgerItem): string {
@@ -598,9 +538,10 @@ function consentJson(item: LedgerItem): Record<string, unknown> {
 
 register({
   name: "ledger consent-list",
-  summary: "PR を作る直前の同意ゲートで示す一覧（when=merge@<phase> の、ユーザーが決める risk・objection）を出す",
+  summary: "マージの前にユーザーが同意する項目（when=merge@<phase> の、ユーザーが決める risk・objection）の一覧を出す",
   usage: "hikyaku ledger consent-list <phase> [<cycle>] [--full] [--json]",
   details: [
+    "<phase> は through です。サイクルの pr のステップは、この一覧の全項目にユーザーの決定があるまで完了を受け付けません。",
     "対象は type が risk か objection で、who=user・when=merge@<phase> の事項です（記録した作業単位は問いません）。",
     "1項目を「受け入れたリスク / 拠り所の前提 / 失うもの」の3行で示し、見出しに ID と決定の状態を出します。",
     "--full で、根拠・害・いつ・記録した単位と、決定の記録まで出します。書き込みはしません。",
@@ -671,7 +612,7 @@ export function prSection(ledger: Ledger, timeline: CycleTimeline, unit: string)
     if (undecided.length > 0) {
       body.push("", "**同意の決定が無い項目**（受け入れたものとして扱いません）:", ...undecided.map((item) => `${line(item)}（${consentState(item)}）`));
     }
-    sections.push(["## 受け入れたリスク（事後同意）", "", ...body].join("\n"));
+    sections.push(["## 受け入れたリスク（マージの前の同意）", "", ...body].join("\n"));
   }
   if (rejected.length > 0) {
     sections.push(["## 未解決の退け", "", ...rejected.map((item) => `${line(item)}（${item.open.unit}。作り直したらユーザーが resolved を記録します）`)].join("\n"));
@@ -694,15 +635,16 @@ export function prSection(ledger: Ledger, timeline: CycleTimeline, unit: string)
 
 register({
   name: "ledger pr-section",
-  summary: "PR 本文に貼る「受け入れたリスク（事後同意）」「未解決の退け」「マージの前に決める事項」「期限を過ぎた事項」の節を出す",
+  summary: "PR 本文に貼る「受け入れたリスク（マージの前の同意）」「未解決の退け」「マージの前に決める事項」「期限を過ぎた事項」の節を出す",
   usage: "hikyaku ledger pr-section <phase> [<cycle>] [--json]",
   details: [
     "中身のある節だけを Markdown で出します。どれも無ければ空を出します。書き込みはしません。",
-    "  受け入れたリスク（事後同意）  when=merge@<phase> の、ユーザーが決める risk・objection と決定。",
-    "                                決定の無い項目は「同意の決定が無い項目」として分けて出します。",
-    "  未解決の退け                  サイクル全体で、最新の決定が rejected の事項",
-    "  マージの前に決める事項        when=merge@<phase> の question・provisional で未決のもの",
-    "  期限を過ぎた事項              サイクル全体の未決で、期限を過ぎたもの",
+    "<phase> は through です。サイクルの PR の本文（pr body）が、この節を貼ります。",
+    "  受け入れたリスク（マージの前の同意）  when=merge@<phase> の、ユーザーが決める risk・objection と決定。",
+    "                                        決定の無い項目は「同意の決定が無い項目」として分けて出します。",
+    "  未解決の退け                          サイクル全体で、最新の決定が rejected の事項",
+    "  マージの前に決める事項                when=merge@<phase> の question・provisional で未決のもの",
+    "  期限を過ぎた事項                      サイクル全体の未決で、期限を過ぎたもの",
   ].join("\n"),
   maxOperands: 2,
   run: ({ args, operands }) => {
@@ -714,94 +656,6 @@ register({
   },
 });
 
-
-// ---------------------------------------------------------------------------
-// 退けからの差し戻しの下書き（build-17）
-
-/** 退けからの差し戻しの return.md の下書き。選択肢と推奨は置き場所のまま（LLM が書く。下書きのままでは検査を通らない） */
-export function returnDraft(phase: string, items: LedgerItem[]): string {
-  const rejection = (item: LedgerItem) => item.latest as DecideRecord;
-  return [
-    `# 差し戻し: ${phase}`,
-    "",
-    "## 何が崩れたか",
-    "",
-    `同意ゲートで、前のフェーズで記録した判断をユーザーが退けました（下の「退けた項目」）。${phase} の中では作り直せないので、architect に差し戻します。`,
-    "",
-    "## 退けた項目",
-    "",
-    ...items.map((item) => `- ${item.open.id}: ${item.open.summary}（記録: ${item.open.unit}${item.open.step === undefined ? "" : `・${item.open.step}`}）`),
-    "",
-    "## 試したこと",
-    "",
-    ...items.map((item) => {
-      const d = rejection(item);
-      return `- ${item.open.id} の受け入れ「${item.open.summary}」を同意ゲートで示し、ユーザーが退けた（答え「${d.input ?? "記録なし"}」）。拠り所: ${premisesText(item)}。失うもの: ${item.open.loses ?? "（なし）"}`;
-    }),
-    "",
-    "## 問題を変える選択肢",
-    "",
-    "- （退けた判断をどう決め直すか。スコープを削る・前提を変える・別の案を採る など） 失うもの: （この選択肢で失うもの）",
-    "",
-    "## 推奨",
-    "",
-    "（どの選択肢を勧めるかと理由）",
-    "",
-    "## このビルドの状態",
-    "",
-    "- 進んだところ: （plan.md / test-spec.md / 実装の有無。どこまでコミット済みか）",
-    "- 作り直しが要るもの: handoff.md（完了の印として読まれるので削除する）、（ほかに再設計の後に捨てるべき成果物）",
-    "",
-  ].join("\n");
-}
-
-register({
-  name: "ledger return-draft",
-  summary: "同意ゲートで前のフェーズの判断を退けたときの return.md の下書きを出す（書き込まない）",
-  usage: "hikyaku ledger return-draft <phase> [<cycle>] --items <id,...> [--json]",
-  details: [
-    "<phase> は build-NN だけです（return.md は builder が書きます）。",
-    "--items の事項は、<phase> の同意ゲートの項目（when=merge@<phase>・who=user の risk / objection）で、最新の決定が",
-    "rejected で、記録した作業単位が <phase> と別（前のフェーズ）のものだけを受け付けます。",
-    "同じ作業単位の事項は差し戻さず、同意ゲートの args.reworkFrom のステップを作り直します。",
-    "下書きは「退けた項目」「試したこと」（退けた受け入れ・拠り所・失うもの・ユーザーの答え）をそろえ、",
-    "「問題を変える選択肢」「推奨」は置き場所のままにします。下書きのままでは行き詰まりの報告の検査を通りません。",
-  ].join("\n"),
-  options: ["items"],
-  maxOperands: 2,
-  run: ({ args, operands }) => {
-    const opened = openUnit(args, operands[0], operands[1]);
-    if (!opened.phase.startsWith("build-")) {
-      throw new HikyakuError(`${opened.phase} では差し戻しの下書きを出せません`, "return.md は builder（build-NN）が書きます。");
-    }
-    const ids = [...new Set(required(args, "items").split(",").map((id) => id.trim()).filter((id) => id !== ""))];
-    if (ids.length === 0) throw new HikyakuError("--items に事項の ID を指定してください");
-    const ledger = readLedger(opened.cycle.directory);
-    // 同意ゲートの項目
-    const targets = new Set(consentItemsOf(ledger, opened.phase).map((item) => item.open.id));
-    const items = ids.map((id) => {
-      const item = findItem(ledger, id);
-      if (!targets.has(item.open.id)) {
-        throw new HikyakuError(
-          `${id} は ${opened.phase} の同意ゲートの項目ではありません`,
-          `差し戻すのは、${opened.phase} の同意ゲートで退けた項目（when=merge@${opened.phase}・who=user の risk / objection）だけです。`,
-        );
-      }
-      if (item.latest?.decision !== "rejected") {
-        throw new HikyakuError(`${id} の最新の決定が rejected ではありません`, "差し戻すのは、同意ゲートで退けた項目だけです。");
-      }
-      if (item.open.unit === opened.phase) {
-        throw new HikyakuError(
-          `${id} は ${opened.phase} で記録した事項です`,
-          "同じ作業単位の事項は差し戻さず、同意ゲートの args.reworkFrom のステップを作り直して done で報告し直してください。",
-        );
-      }
-      return item;
-    });
-    const draft = returnDraft(opened.phase, items);
-    emit({ phase: opened.phase, cycle: opened.cycle.name, items: ids, draft }, () => draft);
-  },
-});
 
 register({
   name: "ledger show",

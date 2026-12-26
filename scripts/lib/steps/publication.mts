@@ -1,8 +1,8 @@
 /**
  * PR の作成と公開（publish）。Ready とレビュアーの処理を終えるまで手順を完了にしない。
  *
- * 完了の記録（pr の done）は PR を作る前に報告してコミットし、1回だけ push する。publish はそのあとで PR を作り
- * （planner・architect・builder・close-cycle。patch は実装の前に作った PR を使う）、Ready にしてレビュアーを依頼する。
+ * サイクルは、完了の記録（pr の done）を PR を作る前に報告してコミットし、1回だけ push する。publish はそのあとで PR を作り
+ * （patch は実装の前に作った PR を使う）、Ready にしてレビュアーを依頼する。
  * publish の記録はコミットしないローカルの記録（progress.local.jsonl）に書き、記録だけのコミットと push を足さない。
  * pr create・pr ready・pr request-reviewers はどれも何度実行しても同じ結果になるので、記録の無いマシンで
  * やり直しても PR は増えない

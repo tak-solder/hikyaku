@@ -25,7 +25,7 @@ else process.exit(1);
 test("pr ready: 設定で公開し、dry-run・設定オフ・Ready 済みは変更しない", (t) => {
   const gh = fakeGh(t);
   const check = (...args: string[]) => {
-    const r = gh.run("build-01", "001", "--pr", "7", "--json", ...args);
+    const r = gh.run("through", "001", "--pr", "7", "--json", ...args);
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
@@ -44,7 +44,7 @@ test("pr ready: 設定で公開し、dry-run・設定オフ・Ready 済みは変
 
 test("pr ready: 不明な状態は成功扱いせず終了コード 1。公開の失敗は止めずに代わりに行うことを返す", (t) => {
   const gh = fakeGh(t);
-  const args = ["plan", "001", "--pr", "7", "--json"];
+  const args = ["through", "001", "--pr", "7", "--json"];
   const valid = gh.env.VIEW;
   for (const view of ['{}', 'not json', '{"number":7,"state":"CLOSED","isDraft":true,"baseRefName":"main"}']) {
     gh.env.VIEW = view;
@@ -63,7 +63,7 @@ test("pr ready: 不明な状態は成功扱いせず終了コード 1。公開�
 
 test("pr ready: gh が無い環境では止めずに、代わりに行うことを返す", (t) => {
   const directory = workspace(t, true);
-  const result = withoutGh(t, directory, "pr", "ready", "build-01", "001", "--pr", "7", "--json");
+  const result = withoutGh(t, directory, "pr", "ready", "through", "001", "--pr", "7", "--json");
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.deepEqual([output.ready, output.applied, output.reason, output.stage], [false, false, "gh-unavailable", "gh pr view"]);
@@ -73,7 +73,7 @@ test("pr ready: gh が無い環境では止めずに、代わりに行うこと�
 test("pr ready: URL先と既定リポジトリが異なっても、確認したPRのURLを公開に使う", (t) => {
   const gh = fakeGh(t, { GH_REPO: "fork/project" });
   const pr = "https://github.com/upstream/project/pull/7";
-  const result = gh.run("build-01", "001", "--pr", pr, "--json");
+  const result = gh.run("through", "001", "--pr", pr, "--json");
   assert.equal(result.status, 0, result.stderr);
   assert.match(gh.calls(), /pr view https:\/\/github\.com\/upstream\/project\/pull\/7 --json/);
   assert.match(gh.calls(), /pr ready https:\/\/github\.com\/upstream\/project\/pull\/7/);
@@ -83,12 +83,12 @@ test("pr ready: URL先と既定リポジトリが異なっても、確認したP
 test("pr ready: 手動公開の案内も元のPRのURLを保持する", (t) => {
   const gh = fakeGh(t, { GH_REPO: "fork/project", FAIL_READY: "1" });
   const pr = "https://github.com/upstream/project/pull/7";
-  const failed = gh.run("build-01", "001", "--pr", pr);
+  const failed = gh.run("through", "001", "--pr", pr);
   assert.ok(failed.stdout.includes(`gh pr ready ${pr}`), failed.stdout);
 
   gh.env.FAIL_READY = "0";
   write(gh.directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[pr]\nauto_ready = false\n');
-  const manual = gh.run("plan", "001", "--pr", pr);
+  const manual = gh.run("through", "001", "--pr", pr);
   assert.equal(manual.status, 0, manual.stderr);
   assert.ok(manual.stdout.includes(`gh pr ready ${pr}`), manual.stdout);
   assert.doesNotMatch(manual.stdout, /gh pr ready 7/);

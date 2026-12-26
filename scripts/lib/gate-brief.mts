@@ -1,35 +1,20 @@
 /**
- * G1・G4・G8 の提示の中身（US-12。原則12「ユーザーに見せる量は、限られた時間で読める量に合わせる」）。
+ * G1・G4 の提示の中身（US-12。原則12「ユーザーに見せる量は、限られた時間で読める量に合わせる」）。
  *
  *   G1  user-stories.md の受け入れ基準のうち、出所がチケットにも回答にも無いもの（AI が補ったもの）と、答えの一部を AI が補ったもの、出所の確かめられない
  *       もの、受け入れ基準の外の「（推測）」「（解釈）」「（補完）」の行を抜き出す（全文の承認に埋もれないように）
  *   G4  design-delta.md・contracts.md とこのサイクルの ADR が触れるパスを [boundaries] と照合し、外との境界の変更
- *       （同意が要る）と内部の境界の変更（確かめる）を分ける。宣言が無ければ従来どおりの提示（design-delta と指摘への対処）。
- *       contracts.md（外との契約の変更）は、ユーザーが判断する中身そのものなので、あれば全文を添える
- *   G8  test-spec.md の「（解釈）」の行・例外（テストで確かめないこと、既存テストの削除や期待値の変更）・どの行にも無い
- *       受け入れ基準と、plan.md の「このビルドで備えない障害・場面」だけを示す
+ *       （同意が要る）と内部の境界の変更（確かめる）を分ける。contracts.md（外との契約の変更）は、ユーザーが判断する
+ *       中身そのものなので、契約ごとの要点を添える
  *
- * 全文は求められたときに --full で出す。G4 の同意の判定（steps/architect.mts）も boundaryChanges を使う。
+ * 全文は求められたときに --full で出す。G4 の同意の判定（steps/design-consent.mts）も boundaryChanges を使う。
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { ResolvedConfig } from "./config.mts";
 import { cycleAdrs, effectiveBoundaries, overlaps, repositoryFiles, touchedPaths } from "./risk.mts";
-import {
-  definedCriteria,
-  INTERPRETED_MARK,
-  ISSUE_CRITERIA_HEADING,
-  markdownSection,
-  referencedCriteria,
-  parseTestSpec,
-  GUESSED_PART,
-  sourcedStories,
-  SUPPLEMENTED,
-  TEST_CHANGES_HEADING,
-  UNTESTED_HEADING,
-  type SourcedCriterion,
-} from "./traceability.mts";
+import { GUESSED_PART, sourcedStories, SUPPLEMENTED, type SourcedCriterion } from "./traceability.mts";
 import { sectionItems } from "./promotions.mts";
 
 /** 境界のパスと、それに当たった設計の文書のパス */
@@ -39,7 +24,7 @@ export interface BoundaryHit {
 }
 
 export interface BoundaryChanges {
-  /** [boundaries] を作業ツリーか基準のどちらかで宣言しているか。false なら従来どおりの提示 */
+  /** [boundaries] を作業ツリーか基準のどちらかで宣言しているか */
   declared: boolean;
   /** 外との境界の変更（同意が要る） */
   external: BoundaryHit[];
@@ -107,8 +92,8 @@ function computeBoundaryChanges(config: ResolvedConfig, designDirectory: string)
 }
 
 /**
- * design-delta.md・contracts.md とこのサイクルの ADR が触れるパス（touchedPaths）。G4 の境界の照合と、G3 の申告の
- * 裏取り（steps/architect.mts）が同じ文書の集合で判定するよう、ここだけで集める。contracts.md を外すと、外との契約の
+ * design-delta.md・contracts.md とこのサイクルの ADR が触れるパス（touchedPaths）。G4 の境界の照合と、design の申告の
+ * 裏取り（steps/design-consent.mts）が同じ文書の集合で判定するよう、ここだけで集める。contracts.md を外すと、外との契約の
  * 変更が境界の照合から漏れ、G4 が同意にならない。ADR の一覧・文書を読めなければ Error
  */
 export function designTouchedPaths(config: ResolvedConfig, designDirectory: string): { documents: string[]; touched: string[] } | Error {
@@ -135,12 +120,14 @@ export function designTouchedPaths(config: ResolvedConfig, designDirectory: stri
   return { documents, touched };
 }
 
-/** G4 の提示。境界の変更と、G3 の申告の裏取り（G4 の args の undeclaredAreas / verified） */
+/** G4 の提示。境界の変更と、design の申告（--harm / --paths）の裏取り（undeclaredAreas / verified） */
 export interface G4Brief {
   /** 運用する人の行動を変えること（あれば G4 は同意） */
   operations: string[];
   /** ユーザーに尋ねていない、残る危険（あれば G4 は同意） */
   risks?: string[];
+  /** ユーザーに尋ねていない、ADR に残す判断（あれば G4 は同意） */
+  decisions?: string[];
   boundaries: BoundaryChanges | { error: string };
   undeclaredAreas: { name: string; touched: string[] }[];
   /** 裏取りできなかった（ADR を読めない）とき false */
@@ -151,13 +138,13 @@ export interface G4Brief {
 export interface G4Texts {
   /** contracts.md の本文。無ければ undefined */
   contracts: string | undefined;
-  /** 契約ごとの要点（通し実行。書いた本人が提示するので、全文の代わりに添える） */
+  /** 契約ごとの要点（書いた本人が提示するので、全文の代わりに添える） */
   outline?: { path: string; items: string[] };
   /** --full のときの design-delta.md の本文 */
   delta: string | undefined;
 }
 
-/** design-delta.md の、運用する人の行動を変えることの節（テンプレートは skills/architect/references/templates.md） */
+/** design-delta.md の、運用する人の行動を変えることの節（形は skills/cycle/references/design.md の雛形と組） */
 export const OPERATIONS_HEADING = "運用する人の行動を変えること";
 
 /** 設計が運用する人の行動を変えること（定期の再起動・更新の手順・戻せなくなる点など）。無ければ空 */
@@ -166,7 +153,7 @@ export function operationChanges(designDirectory: string): string[] {
     .filter((item) => !/^(なし|無し|該当なし)[。.]?$/.test(item) && !/^（[^（）]*）$/.test(item));
 }
 
-/** design-delta.md の、受け入れる危険の節（形は通し実行の手順書の雛形と組） */
+/** design-delta.md の、受け入れる危険の節（形は skills/cycle/references/design.md の雛形と組） */
 export const ACCEPTED_RISKS_HEADING = "受け入れる危険";
 const RESIDUAL_RISK = /残る(危険|リスク)|受け入れる(危険|リスク)/;
 
@@ -179,6 +166,18 @@ export function unaskedRisks(designDirectory: string): string[] {
   const listed = sectionItems(text, ACCEPTED_RISKS_HEADING).filter((item) => !/^(なし|無し|該当なし)[。.]?$/.test(item) && !/^（[^（）]*）$/.test(item));
   const inline = text.split("\n").filter((line) => RESIDUAL_RISK.test(line) && !/^#/.test(line)).map((line) => line.trim().replace(/^[-*]\s+/, ""));
   return [...new Set([...listed, ...inline])].filter((item) => !/Q\d+/.test(item));
+}
+
+/** design-delta.md の、決めたことの節（形は skills/cycle/references/design.md の雛形と組） */
+export const DECISIONS_HEADING = "決めたこと";
+
+/**
+ * 設計で「ADR」と付けた判断のうち、ユーザーの答え（`Q3` など）を指していないもの。ADR に残す判断は、実装のあとの G10 で
+ * 初めて示すと、退けたときに実装からやり直しになるので、実装の前に示す
+ */
+export function unaskedDecisions(designDirectory: string): string[] {
+  return sectionItems(readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "", DECISIONS_HEADING)
+    .filter((item) => /ADR/.test(item) && !/Q\d+/.test(item));
 }
 
 export interface G1Brief {
@@ -275,7 +274,7 @@ export function renderG1Brief(brief: G1Brief, full: string | undefined): string 
   return lines.join("\n").trimEnd();
 }
 
-/** contracts.md の、契約（## の見出し）ごとの互換性と移行の段階。形は通し実行の手順書の雛形と組。読めない契約は名前だけを出す */
+/** contracts.md の、契約（## の見出し）ごとの互換性と移行の段階。形は skills/cycle/references/design.md の雛形と組。読めない契約は名前だけを出す */
 export function contractsOutline(contracts: string): string[] {
   const items: string[] = [];
   for (const line of contracts.split("\n")) {
@@ -293,7 +292,7 @@ export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
   if ("error" in boundaries) {
     lines.push(`! 境界を照合できませんでした（承認の種類は directive の approval に従ってください）: ${boundaries.error}`, "");
   } else if (!boundaries.declared) {
-    lines.push("[boundaries] の宣言が無いので、従来どおり design-delta.md と doc-reviewer の指摘への対処を提示してください。", "");
+    lines.push("[boundaries] の宣言が無いので、境界は照合していません。", "");
   } else {
     lines.push("## 外との境界の変更（同意が要る）", "");
     if (boundaries.external.length === 0) lines.push("なし");
@@ -308,13 +307,14 @@ export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
     if (boundaries.notices.length > 0) lines.push("");
   }
   if (brief.undeclaredAreas.length > 0) {
-    lines.push("## G3 の申告に無い重い領域（同意が要る）", "");
+    lines.push("## 設計の申告（--paths）に無い重い領域（同意が要る）", "");
     for (const area of brief.undeclaredAreas) lines.push(`- ${area.name}: ${area.touched.join(", ")}`);
     lines.push("");
   }
   if (brief.operations.length > 0) lines.push(`## ${OPERATIONS_HEADING}（同意が要る）`, "", ...brief.operations.map((item) => `- ${item}`), "");
   if (brief.risks !== undefined && brief.risks.length > 0) lines.push("## 残る危険（受け入れるかをユーザーが決める。同意が要る）", "", ...brief.risks.map((item) => `- ${item}`), "");
-  if (!brief.verified) lines.push("! G3 の申告を裏取りできませんでした（このサイクルの ADR を読めない）。G4 は同意です", "");
+  if (brief.decisions !== undefined && brief.decisions.length > 0) lines.push("## ADR に残す判断（採るかをユーザーが決める。同意が要る）", "", ...brief.decisions.map((item) => `- ${item}`), "");
+  if (!brief.verified) lines.push("! 設計の申告を裏取りできませんでした（このサイクルの ADR を読めない）。G4 は同意です", "");
   if (texts.outline !== undefined) {
     lines.push(`## 外との契約の変更（全文: ${texts.outline.path}。ユーザーにファイルで渡す）`, "", ...texts.outline.items.map((item) => `- ${item}`), "");
   }
@@ -323,75 +323,6 @@ export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
   return lines.join("\n").trimEnd();
 }
 
-/** plan.md の、備えないと決めた障害・場面の節（テンプレートは skills/builder/references/templates.md） */
-export const NOT_COVERED_HEADING = "このビルドで備えない障害・場面";
-
-export interface G8Brief {
-  /** test-spec.md があるか（スキップしたビルドでは false。そのときは plan.md を提示する） */
-  testSpec: boolean;
-  /** 「（解釈）」の印が付いた行 */
-  interpreted: string[];
-  /** テストで確かめないこと */
-  untested: string[];
-  /** 既存テストの削除・スキップ・期待値の変更 */
-  testChanges: string[];
-  /** plan.md の「このビルドで備えない障害・場面」の節。無ければ undefined */
-  notCovered: string | undefined;
-  /**
-   * issue.md の「対応する受け入れ基準」のうち、test-spec.md のどの行（確かめないことを含む）にも無いもの。
-   * 追跡できない（番号付きの基準が無い・節が無い・test-spec が無い）ときは undefined
-   */
-  uncovered: string[] | undefined;
-  /** 追跡できないときの issue.md の受け入れ基準の節（網羅性を確かめる材料を消さない） */
-  criteriaSection: string | undefined;
-}
-
 export function readIfExists(path: string): string | undefined {
   return existsSync(path) ? readFileSync(path, "utf8") : undefined;
-}
-
-export function g8Brief(cycleDirectory: string, buildDirectory: string): G8Brief {
-  const source = readIfExists(join(buildDirectory, "test-spec.md"));
-  const plan = readIfExists(join(buildDirectory, "plan.md")) ?? "";
-  const issue = readIfExists(join(buildDirectory, "issue.md")) ?? "";
-  const stories = readIfExists(join(cycleDirectory, "planning", "user-stories.md")) ?? "";
-  const spec = parseTestSpec(source ?? "");
-  const defined = definedCriteria(stories);
-  const referenced = referencedCriteria(issue);
-  // 節があっても番号が1つも無ければ追跡できない（「未対応なし」と示して基準を隠さない）
-  const trackable = source !== undefined && defined.length > 0 && referenced !== undefined && referenced.length > 0;
-  const covered = new Set([...spec.checks, ...spec.untested].flatMap((check) => check.criteria));
-  return {
-    testSpec: source !== undefined,
-    interpreted: spec.checks.filter((check) => check.interpreted).map((check) => check.text),
-    untested: spec.untested.map((check) => check.text),
-    testChanges: spec.testChanges,
-    notCovered: markdownSection(plan, NOT_COVERED_HEADING),
-    uncovered: trackable ? [...new Set(referenced)].filter((id) => !covered.has(id)) : undefined,
-    criteriaSection: trackable ? undefined : (markdownSection(issue, "受け入れ基準") ?? markdownSection(issue, ISSUE_CRITERIA_HEADING)),
-  };
-}
-
-export function renderG8Brief(brief: G8Brief, full: { plan: string | undefined; testSpec: string | undefined } | undefined): string {
-  const lines: string[] = ["# G8 の提示", ""];
-  const list = (title: string, items: string[]) => {
-    lines.push(`## ${title}`, "", items.length === 0 ? "なし" : items.map((item) => `- ${item}`).join("\n"), "");
-  };
-  if (!brief.testSpec) {
-    lines.push("test-spec.md がありません（スキップ）。plan.md を提示してください。", "");
-  } else {
-    list(`解釈で決めた振る舞い（${INTERPRETED_MARK}の印）`, brief.interpreted);
-    list(UNTESTED_HEADING, brief.untested);
-    list(TEST_CHANGES_HEADING, brief.testChanges);
-    if (brief.uncovered !== undefined) list("test-spec.md のどの行にも無い受け入れ基準", brief.uncovered);
-  }
-  lines.push(`## ${NOT_COVERED_HEADING}`, "", brief.notCovered ?? "（plan.md に節がありません）", "");
-  if (brief.uncovered === undefined && brief.criteriaSection !== undefined) {
-    lines.push("## 受け入れ基準（番号で追跡できないので、そのまま示します）", "", brief.criteriaSection, "");
-  }
-  if (full !== undefined) {
-    lines.push("---", "", "# plan.md（全文）", "", full.plan ?? "（plan.md がありません）", "");
-    lines.push("# test-spec.md（全文）", "", full.testSpec ?? "（test-spec.md がありません）");
-  }
-  return lines.join("\n").trimEnd();
 }

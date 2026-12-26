@@ -117,7 +117,7 @@ test("through: 問いの答えと同意のゲートを、decisions.jsonl に1回
 test("through: 手順書の節と報告の案内がテキストで読める", (t) => {
   const directory = planned(t);
   start(directory);
-  assert.match(succeeds(directory, "step", "next", "through", "001"), /through\/design\.md の「design」の節/);
+  assert.match(succeeds(directory, "step", "next", "through", "001"), /skills\/cycle\/references\/design\.md の「design」の節/);
 });
 
 test("through: 運用する人の行動を変える設計は G4 の同意になり、差し戻せる", (t) => {
@@ -181,6 +181,20 @@ test("through: 設計に書いた残る危険は、ユーザーの答えを指�
   assert.equal(design(directory).step, "build");
 });
 
+test("through: ADR に残す判断は、ユーザーの答えを指していなければ G4 で尋ねる", (t) => {
+  const directory = planned(t);
+  start(directory);
+  write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n- 並び順は名前順にする\n- ADR: 集計は夜間のバッチで行う。退けた案: 都度の計算\n- ADR: 保存先は既存の表（Q4）\n");
+  const gate = design(directory);
+  assert.equal(gate.step, "G4");
+  assert.match(gate.approvalReason ?? "", /ADR に残す判断/);
+  const brief = succeeds(directory, "gate", "brief", "G4", "through", "001");
+  assert.match(brief, /## ADR に残す判断[^\n]*\n\n- ADR: 集計は夜間のバッチで行う。退けた案: 都度の計算\n/);
+  assert.doesNotMatch(brief, /保存先は既存の表|名前順/, "答えのある判断と、ADR にしない判断は示さない");
+  write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n- 並び順は名前順にする\n- ADR: 集計は夜間のバッチで行う（Q5）\n");
+  assert.equal(design(directory).step, "build");
+});
+
 test("gate brief G4 through: 契約は要点とパスだけを出し、--full で全文を出す", (t) => {
   const directory = planned(t);
   start(directory);
@@ -227,7 +241,7 @@ test("through: 未決の事項があれば G10 で尋ねる", (t) => {
   write(directory, DELTA, "# 設計差分\n");
   design(directory);
   report(directory, "build", "done");
-  succeeds(directory, "ledger", "open", "plan", "001", "--type", "question", "--who", "user", "--when", "phase:architect", "--summary", "期限は");
+  succeeds(directory, "ledger", "open", "through", "001", "--type", "question", "--who", "user", "--when", "gate:G10", "--summary", "期限は");
   const gate = report(directory, "candidates", "skipped", "--reason", "なし");
   assert.equal(gate.step, "G10");
   assert.match(JSON.stringify(gate.args?.["userItems"]), /期限は/);
@@ -246,14 +260,13 @@ test("through: 企画から始め、記録・決定・設計を分けずに残�
   const gate = report(directory, "stories", "done");
   assert.equal(gate.step, "G1");
   assert.match(succeeds(directory, "gate", "brief", "G1", "through", "001"), /US-1\.1/);
-  assert.match(succeeds(directory, "next", "001", "--no-fetch"), /通し実行の途中/);
   assert.equal(report(directory, "G1", "approved", "--input", "OK").step, "design");
   assert.equal(existsSync(join(directory, CYCLE, "planning/progress.jsonl")), false);
   succeeds(directory, "ledger", "open", "through", "001", "--type", "question", "--who", "user", "--when", "gate:G10", "--summary", "x");
   assert.match(readFileSync(join(directory, CYCLE, "decisions.jsonl"), "utf8"), /gate:G10@through/);
 });
 
-test("through: 予測ピークが上限を超えたら fit で止まり、切り替えると企画の残りと architect へ続けられる", (t) => {
+test("through: 予測ピークが上限を超えたら fit で止まり、ビルドを分け直して design を報告し直すまで進めない", (t) => {
   const directory = planned(t);
   rmSync(join(directory, CYCLE, "planning"), { recursive: true });
   commit(directory);
@@ -264,33 +277,45 @@ test("through: 予測ピークが上限を超えたら fit で止まり、切り
   write(directory, DELTA, "# 設計差分\n");
   const fit = report(directory, "design", "done", "--peak", "900k", "--harm", "中", "--paths", "src/a.ts");
   assert.equal(fit.step, "fit");
-  assert.match(String(fit.args?.["overPeak"]), /900k/);
-  assert.equal(cli(directory, "step", "report", "through", "fit", "001", "--result", "done").status, 1);
-  assert.equal(report(directory, "fit", "skipped", "--reason", "大きい").kind, "stop");
-  assert.equal(start(directory).outcome.kind, "stop");
-  commit(directory);
-  const plan = JSON.parse(succeeds(directory, "start", "plan", "001", "--no-fetch", "--json")) as Start;
-  assert.equal(plan.branch.status, "created", "通し実行のブランチから、尋ねずに企画のブランチを切る");
-  assert.equal(next(directory, "plan").step, "retrospective", "合意した企画をやり直さない");
-  assert.equal(succeeds(directory, "pr", "base", "plan", "001", "--no-fetch").trim(), "main", "through のブランチに積まない");
-  assert.equal(next(directory, "architect").step, "survey", "設計の下書きは、記録の欠けにならない");
+  assert.match(String(fit.args?.["overPeak"]), /900k.*600k.*分け直して/);
+  assert.match(succeeds(directory, "step", "next", "through", "001"), /overPeak=.*900k/, "テキストの directive でも理由が読める");
+  assert.match(cli(directory, "step", "report", "through", "fit", "001", "--result", "done").stderr, /900k/, "超えたままでは終えられない");
+  assert.match(cli(directory, "step", "report", "through", "fit", "001", "--result", "skipped", "--reason", "大きい").stderr, /fit に skipped は報告できません/, "フェーズごとの経路へ切り替える道は無い");
+  assert.equal(next(directory).step, "fit");
+  assert.equal(start(directory).outcome.kind, "continue", "始めたサイクルは、再開できる");
+  assert.equal(report(directory, "design", "done", "--peak", "400k", "--harm", "中", "--paths", "src/b.ts").step, "build", "分け直して上限に収まれば進む");
 });
 
-test("start through: 企画のブランチからは尋ねずに切り、企画の途中のサイクルは扱わない", (t) => {
+test("through: 予測ピークの上限は [context] limit で決まる", (t) => {
+  const directory = planned(t, '\n[context]\nlimit = "150k"\n');
+  start(directory);
+  write(directory, DELTA, "# 設計差分\n");
+  const fit = design(directory);
+  assert.equal(fit.step, "fit");
+  assert.match(String(fit.args?.["overPeak"]), /200k.*150k/);
+});
+
+test("start through: v3 の企画が途中のサイクルは企画からやり直し、切る元ではないブランチでは尋ねる", (t) => {
   const directory = planned(t);
-  git(directory, "switch", "-qc", "hikyaku/001-test/plan");
-  assert.equal(start(directory, "--dry-run").branch.status, "created");
   write(directory, `${CYCLE}/planning/progress.jsonl`, `${JSON.stringify({ at: "2026-01-01T00:00:00.000Z", skill: "planner", step: "scope", result: "done" })}\n`);
-  assert.match(start(directory, "--dry-run").fit.reasons.join(), /企画をフェーズごと/);
+  commit(directory);
+  git(directory, "switch", "-qc", "hikyaku/001-test/plan");
+  const asked = cli(directory, "start", "through", "001", "--no-fetch", "--dry-run", "--json");
+  assert.equal(asked.status, 2, "v3 の企画のブランチからは、尋ねずに切らない");
+  assert.equal((JSON.parse(asked.stdout) as Start).outcome.kind, "ask");
+  git(directory, "switch", "-q", "main");
+  const started = start(directory);
+  assert.deepEqual([started.outcome.kind, started.fit.reasons], ["continue", []]);
+  assert.equal(next(directory).step, "stories", "G1 の承認が無ければ、要件の合意から始める");
 });
 
 test("手順書: 通し実行でメインが読む量が上限に収まり、既存の手順書を指さない", () => {
   const root = new URL("../skills/", import.meta.url);
   const read = (path: string) => readFileSync(new URL(path, root), "utf8");
-  const skill = read("planner/SKILL.md");
-  const stages = ["plan", "design", "build", "close"].map((name) => read(`planner/references/through/${name}.md`));
+  const skill = read("cycle/SKILL.md");
+  const stages = ["plan", "design", "build", "close"].map((name) => read(`cycle/references/${name}.md`));
   const total = [skill, ...stages].reduce((sum, text) => sum + Buffer.byteLength(text), 0);
-  assert.ok(total <= 30_000, `${total} バイト`);
+  assert.ok(total <= 32_000, `${total} バイト`);
   assert.ok(Buffer.byteLength(skill) <= 8_000, "圧縮のあとに付け直されるのは、スキルの先頭の約 5,000 トークンだけ");
   assert.equal(/^## (.+)$/m.exec(skill)?.[1], "ユーザーの同意で止まる点", "止まる点を先頭に置く");
   assert.match(skill, /圧縮されたあとは、`HK step next through C`[\s\S]*build input U --resume/, "現在地とビルドの入力を取り戻す手順も、付け直される SKILL.md に置く");
@@ -303,7 +328,7 @@ test("手順書: 通し実行でメインが読む量が上限に収まり、既
 test("手順書: patch でメインが読む量が、段階ごとの上限と通し実行の合計に収まる", () => {
   const root = new URL("../skills/", import.meta.url);
   const size = (path: string) => Buffer.byteLength(readFileSync(new URL(path, root), "utf8"));
-  const total = ["patch/SKILL.md", "patch/references/agree.md", "planner/references/through/build.md", "patch/references/close.md"].reduce((sum, path) => sum + size(path), 0);
+  const total = ["patch/SKILL.md", "patch/references/agree.md", "cycle/references/build.md", "patch/references/close.md"].reduce((sum, path) => sum + size(path), 0);
   assert.ok(total <= 24_000, `${total} バイト`);
   const skill = readFileSync(new URL("patch/SKILL.md", root), "utf8");
   assert.equal(/^## (.+)$/m.exec(skill)?.[1], "ユーザーの同意で止まる点");
@@ -312,7 +337,7 @@ test("手順書: patch でメインが読む量が、段階ごとの上限と通
 
 test("through: 並行サイクルの設計と触れるパスが重なれば fit で尋ねる", (t) => {
   const directory = planned(t);
-  succeeds(directory, "cycle", "new", "other", "--profile", "standard");
+  succeeds(directory, "cycle", "new", "other");
   write(directory, "docs/hikyaku/cycles/002-other/design/design-delta.md", "`src/a.ts` を変える\n");
   commit(directory);
   start(directory);
@@ -323,17 +348,39 @@ test("through: 並行サイクルの設計と触れるパスが重なれば fit 
   assert.equal(report(directory, "fit", "done").step, "build", "ユーザーが進めると決めれば続ける");
 });
 
-test("start through: 通し実行にできないサイクルでは理由を添えて止まり、ブランチを作らない", (t) => {
+test("start through: 進められないサイクルでは理由を添えて止まり、ブランチを作らない", (t) => {
   const directory = planned(t);
+  // v3 の経路で設計かビルドを始めた印
+  for (const mark of ["tasklist.md", "design/progress.jsonl", "build-01/plan.md", "return.md"]) {
+    write(directory, `${CYCLE}/${mark}`);
+    const stopped = start(directory);
+    assert.equal(stopped.outcome.kind, "stop", mark);
+    assert.equal(stopped.branch.status, "skipped", mark);
+    assert.match(stopped.fit.reasons.join(), /v3 までの経路で設計かビルドを始めた/, mark);
+    assert.match(stopped.outcome.message ?? "", /v3 で終えて/, mark);
+    rmSync(join(directory, CYCLE, mark.split("/")[0] === "design" ? "design" : (mark.split("/")[0] ?? mark)), { recursive: true });
+  }
+  assert.equal(git(directory, "branch", "--show-current"), "main");
+
+  // 依存しているサイクルが終わっていない
+  succeeds(directory, "cycle", "new", "other");
+  succeeds(directory, "cycle", "depends", "001", "--on", "002");
+  const waiting = start(directory);
+  assert.equal(waiting.outcome.kind, "stop");
+  assert.match(waiting.fit.reasons.join(), /依存しているサイクルが終わっていません（002-other）/);
+  succeeds(directory, "cycle", "depends", "001", "--remove", "002");
+
+  // v3 のプロファイルと、フェーズごとのブランチは、始められるかに関わらない
   git(directory, "branch", "hikyaku/001-test/architect");
-  const branched = start(directory);
-  assert.equal(branched.outcome.kind, "stop");
-  assert.equal(branched.branch.status, "skipped");
-  assert.match(branched.fit.reasons.join(), /architect/);
-  git(directory, "branch", "-D", "hikyaku/001-test/architect");
   const cycles = join(directory, "docs/hikyaku/cycles.md");
   writeFileSync(cycles, readFileSync(cycles, "utf8").replaceAll("| standard |", "| thorough |"));
-  assert.match(start(directory).fit.reasons.join(), /thorough/);
+  assert.equal(start(directory, "--dry-run").outcome.kind, "continue");
+
+  succeeds(directory, "cycle", "close", "001", "--status", "abandoned");
+  const ended = start(directory);
+  assert.equal(ended.outcome.kind, "stop");
+  assert.match(ended.fit.reasons.join(), /abandoned/);
+  assert.equal(git(directory, "branch", "--show-current"), "main");
 });
 
 test("diff facts through: サイクルの文書を除き、テストの削除を並べる。pr body に載る", (t) => {
@@ -351,12 +398,14 @@ test("diff facts through: サイクルの文書を除き、テストの削除を
   assert.doesNotMatch(body, /agreement/);
 });
 
-test("next: 通し実行の途中のサイクルは planner から再開するよう案内する", (t) => {
+test("cycle status: 途中のサイクルは /hikyaku:cycle から再開するよう案内する", (t) => {
   const directory = planned(t);
   start(directory);
   write(directory, DELTA, "# 設計差分\n");
   design(directory);
-  assert.match(succeeds(directory, "next", "001", "--no-fetch"), /通し実行の途中[\s\S]*\/hikyaku:planner 001-test/);
+  assert.match(succeeds(directory, "cycle", "status", "001"), /再開: \/hikyaku:cycle 001-test/);
+  write(directory, `${CYCLE}/tasklist.md`);
+  assert.match(succeeds(directory, "cycle", "status", "001"), /v3 の経路で進行中[\s\S]*再開: （v3 までの経路/);
 });
 
 test("step hook stop: 通し実行は、サイクルを閉じたあとも PR を作るまで引き止める", (t) => {

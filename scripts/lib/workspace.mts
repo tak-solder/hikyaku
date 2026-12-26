@@ -1,6 +1,6 @@
 /** サイクルの解決とファイル書き込みの共通処理 */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { flagBoolean, flagString, type ParsedArgs } from "./args.mts";
 import { parseBranch, type BranchNaming } from "./branch.mts";
 import { cycleBranchNaming, loadConfig, type ResolvedConfig } from "./config.mts";
@@ -16,7 +16,6 @@ import { HikyakuError } from "./errors.mts";
 import { currentBranch } from "./git.mts";
 import { readLocalState } from "./local.mts";
 import { warn } from "./output.mts";
-import { isLegacyTasklist, loadTasklist, renderTasklistFile, tasklistPath, type BuildRecord } from "./tasklist.mts";
 
 /** 対象サイクルをどう決めたか。スキルが根拠を表示できるようにする */
 export type CycleSource = "explicit" | "branch" | "local" | "single-active";
@@ -25,7 +24,6 @@ export interface CycleContext {
   record: CycleRecord;
   name: string;
   directory: string;
-  builds: BuildRecord[];
   source: CycleSource;
 }
 
@@ -64,7 +62,7 @@ export function resolveCycle(
   if (records.length === 0) {
     throw new HikyakuError(
       "サイクルがまだありません",
-      "/hikyaku:create-cycle で作成してください。",
+      "/hikyaku:cycle にチケットを渡して始めてください。",
     );
   }
 
@@ -88,7 +86,7 @@ export function resolveCycle(
   if (active.length === 0) {
     throw new HikyakuError(
       "進行中のサイクルがありません",
-      "サイクルを明示するか、/hikyaku:create-cycle で作成してください。",
+      "サイクルを明示するか、/hikyaku:cycle にチケットを渡して始めてください。",
     );
   }
 
@@ -171,7 +169,6 @@ function context(hikyakuRoot: string, record: CycleRecord, source: CycleSource):
     record,
     name: cycleDirName(record),
     directory,
-    builds: loadTasklist(directory),
     source,
   };
 }
@@ -224,13 +221,12 @@ function openContext(args: ParsedArgs, ctx: CycleContext): OpenedCycle {
   const config = loadConfig({
     root: flagString(args, "root"),
     cycleDir: ctx.directory,
-    profileOverride: flagString(args, "profile") ?? (ctx.record.profile || undefined),
   });
   return { config, context: ctx };
 }
 
 /**
- * 設定表示などの任意選択。未選択と、サイクルを省略した profile 確認はルート設定を使う。
+ * 設定表示などの任意選択。未選択ならルート設定を使う。
  * --no-cycle なら、現在のブランチや .hikyaku.local からも選ばずにルート設定を使う
  * （サイクルに属さない patch が、近くのサイクルの設定で動かないため）
  */
@@ -240,21 +236,9 @@ export function openCycleIfAny(args: ParsedArgs, key: string | undefined): Opene
     return undefined;
   }
   if (key !== undefined) return openCycle(args, key);
-  if (flagString(args, "profile") !== undefined) return undefined;
   const base = loadConfig({ root: flagString(args, "root") });
   const path = cyclesPath(base.hikyakuRoot);
   if (!existsSync(path)) return undefined;
   const selected = selectedCycle(base.hikyakuRoot, loadCycles(base.hikyakuRoot), resolutionOptions(base));
   return selected === undefined ? undefined : openContext(args, selected);
-}
-
-export function writeTasklist(context: CycleContext, builds: BuildRecord[]): void {
-  const path = tasklistPath(context.directory);
-  if (existsSync(path) && isLegacyTasklist(readFileSync(path, "utf8"))) {
-    throw new HikyakuError(
-      `${context.name} の tasklist.md は v2 の形式（BP 列）です`,
-      "v2 で作成したサイクルは v3 では更新しません。v2 のプラグインで終えてください（docs/migration/v2-to-v3.md）。",
-    );
-  }
-  writeFileSync(tasklistPath(context.directory), renderTasklistFile(context.name, builds), "utf8");
 }

@@ -134,7 +134,7 @@ function anchoredWorkspace(t: Parameters<typeof workspace>[0], withFile = true):
 
 test("context: アンカー付きのパスで候補を返し、ファイルがあれば未作成にしない", (t) => {
   const directory = anchoredWorkspace(t);
-  const output = JSON.parse(succeeds(directory, "context", "architect", "--json")) as {
+  const output = JSON.parse(succeeds(directory, "context", "through", "--json")) as {
     suggestions: { ref: string; path: string }[];
     missingDocs: string[];
   };
@@ -144,7 +144,7 @@ test("context: アンカー付きのパスで候補を返し、ファイルが�
 
 test("context: アンカー付きでもファイルが無ければ未作成にする", (t) => {
   const directory = anchoredWorkspace(t, false);
-  const output = JSON.parse(succeeds(directory, "context", "architect", "--json")) as {
+  const output = JSON.parse(succeeds(directory, "context", "through", "--json")) as {
     suggestions: { ref: string }[];
     missingDocs: string[];
   };

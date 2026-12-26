@@ -1,7 +1,7 @@
 /**
  * Markdown テーブルの読み書き。
  *
- * document-guide.md / cycles.md / tasklist.md はいずれも Markdown テーブルを
+ * document-guide.md と cycles.md はどちらも Markdown テーブルを
  * 構造化データとして使うため、解析と再生成をここに集約する。
  *
  * テーブル以外の本文（見出し・説明文・Mermaid ブロックなど）は
@@ -98,25 +98,13 @@ export function escapeCell(text: string): string {
  * 表示幅を揃えた Markdown テーブルを生成する。
  *
  * セル内の `|` は必ずエスケープする。エスケープを忘れると行が余分な列に割れ、
- * 再パース時に値が隣の列へずれる。tasklist.md では PR 列に issue リンクがずれ込み、
- * 未着手のビルドが「完了」と誤判定されるため、静かなデータ破壊になる。
+ * 再パース時に値が隣の列へずれる（cycles.md では、要約の `|` で status の列がずれる）。静かなデータ破壊になる。
  */
-export interface RenderTableOptions {
-  /**
-   * 最後の列を空白で埋めない。行ごとに書き換える列（tasklist.md の PR 列。close-cycle が埋める）で使う。
-   * 列幅をそろえると、1つのセルが伸びただけで全行が変わり、並行するブランチ同士がコンフリクトする
-   */
-  raggedLastColumn?: boolean;
-}
-
-export function renderTable(headers: string[], rows: string[][], options: RenderTableOptions = {}): string {
+export function renderTable(headers: string[], rows: string[][]): string {
   const escapedHeaders = headers.map(escapeCell);
   const escapedRows = rows.map((row) => padRow(row, headers.length).map(escapeCell));
   const all = [escapedHeaders, ...escapedRows];
-  const ragged = (column: number): boolean => options.raggedLastColumn === true && column === headers.length - 1;
-  const widths = escapedHeaders.map((_, column) =>
-    ragged(column) ? 0 : Math.max(...all.map((row) => cellWidth(row[column] ?? ""))),
-  );
+  const widths = escapedHeaders.map((_, column) => Math.max(...all.map((row) => cellWidth(row[column] ?? ""))));
 
   const line = (cells: string[]): string =>
     `| ${cells.map((cell, i) => cell + " ".repeat(Math.max((widths[i] ?? 0) - cellWidth(cell), 0))).join(" | ")} |`;
@@ -147,13 +135,6 @@ function cellWidth(text: string): number {
         : 1;
   }
   return width;
-}
-
-/** テーブルの範囲だけを差し替え、他の本文は保持する */
-export function replaceTable(source: string, table: MarkdownTable, replacement: string): string {
-  const lines = source.split("\n");
-  lines.splice(table.startLine, table.endLine - table.startLine + 1, ...replacement.split("\n"));
-  return lines.join("\n");
 }
 
 /**

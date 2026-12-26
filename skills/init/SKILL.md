@@ -55,7 +55,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" step restart init --round migra
 ```
 
 移行の回では、廃止した論理名の文書（`learnings` など）の中身を、重要度と置き場で振り分ける
-（振り分け → 承認 → 書き込み → 索引 → PR）。判定は `doc-triager` エージェントに委任する。
+（振り分け → 承認 → 書き込み → 索引 → PR）。判定は読み取りだけのサブエージェント（組み込みの Explore）に委任する。
 
 → Step 1 へ。
 
@@ -109,9 +109,6 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" init --root {HIKYAKU_ROOT}
 | `{HIKYAKU_ROOT}/cycles.md` | サイクル索引 |
 | `{HIKYAKU_ROOT}/document-guide.md` | ドキュメントガイドの雛形 |
 | `{HIKYAKU_ROOT}/.gitignore` | `.hikyaku.local` と `feedback/` の2行だけ（既にあれば無い行だけ追記する） |
-
-予測ピークの見積もりのガイド（`{HIKYAKU_ROOT}/token-guide/guide.md`）は生成しない。無ければプラグインの
-標準のガイドで見積もり、`/hikyaku:token-guide` で補正するときに作られる。
 
 出た警告は、Step 4 の最初の手順（cleanup）で扱う。
 

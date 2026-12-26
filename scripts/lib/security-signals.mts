@@ -126,7 +126,7 @@ export async function judgeSecurity(config: ResolvedConfig, cycleDirectory: stri
   if (diff === undefined) signals.push({ title: "差分を最後まで調べられない", evidence: ["当たるかを確かめられないので、要る側に倒す"] });
   const untracked = targets.filter((file) => file.untracked === true).map((file) => untrackedHunks(config.repoRoot, file.path));
   signals.push(...diffSignals(facts.files, [...parseUnifiedDiff(diff ?? ""), ...untracked]));
-  const mode = config.reviews.security;
+  const mode = config.securityReview;
   return { required: mode === "on" || (mode === "recommended" && signals.length > 0), signals, mode, triggers: config.security.triggers };
 }
 

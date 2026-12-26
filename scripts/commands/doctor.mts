@@ -12,7 +12,6 @@ import { LOCAL_FILE, localPath } from "../lib/local.mts";
 import { displayWidth, emit, padDisplay } from "../lib/output.mts";
 import { findHikyakuRoot, pluginVersion, repoRoot } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
-import { projectGuidePath, TOKEN_GUIDE_DIR, TOKEN_GUIDE_FILE, tokenGuideProblems } from "../lib/tokens.mts";
 
 const run = promisify(execFile);
 
@@ -75,7 +74,6 @@ register({
     "  - Node.js が v22.18.0 以上か（型剥がしがフラグ無しで動くか）",
     "  - リポジトリルートの .hikyaku.config があり、解析でき、廃止キーが残っていないか",
     "  - HIKYAKU_ROOT が解決でき、必須ファイルが揃っているか",
-    `  - ${TOKEN_GUIDE_DIR}/${TOKEN_GUIDE_FILE} があるか（無ければ標準のガイドで動く）と、その版の宣言が本文と合っているか`,
     "  - v2 の BP 基準表（bp-guide/）が残っていないか（v3 では読まれない）",
     "  - .hikyaku.local が git 管理下に入っていないか（他人の栞を掴む事故になる）",
     "  - 廃止した [conductor] の設定が残っていないか（効かないので警告のみ）",
@@ -114,8 +112,8 @@ register({
         status: "ok",
         detail:
           config.sources.length > 0
-            ? `${config.sources.join(", ")}（profile: ${config.profile}）`
-            : `設定ファイルなし・既定値のみ（profile: ${config.profile}）`,
+            ? config.sources.join(", ")
+            : "設定ファイルなし・既定値のみ",
       });
     } catch (error) {
       checks.push({
@@ -156,23 +154,13 @@ register({
               },
         );
       }
-      const guideName = `${TOKEN_GUIDE_DIR}/${TOKEN_GUIDE_FILE}`;
-      const guideProblems = tokenGuideProblems(hikyakuRoot);
-      checks.push(
-        !existsSync(projectGuidePath(hikyakuRoot))
-          ? { name: guideName, status: "ok", detail: "無し（標準のガイドで見積もります。close-cycle か /hikyaku:token-guide が補正するときに作ります）" }
-          : guideProblems.length === 0
-            ? { name: guideName, status: "ok", detail: "あり（このワークスペースのガイドで見積もります）" }
-            : { name: guideName, status: "warn", detail: guideProblems.map((p) => p.message).join("\n    ") },
-      );
       // v2 の BP 基準表。v3 は読まないので、残っていると「調整したのに効かない」と誤解される
       if (existsSync(join(hikyakuRoot, "bp-guide"))) {
         checks.push({
           name: "bp-guide/",
           status: "warn",
           detail:
-            "v2 の BP 基準表です。v3 は読みません（予測ピークは token-guide で見積もります）。\n" +
-            "    README.md にリポジトリ固有の数え方を書いていたら、/hikyaku:token-guide でガイドに移してから削除してください（docs/migration/v2-to-v3.md）",
+            "v2 の BP 基準表です。いまの版は読まないので、削除してください（docs/migration/v2-to-v3.md）",
         });
       }
     }

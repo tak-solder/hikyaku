@@ -115,18 +115,16 @@ function mergeAreas(a: AppArea[], b: AppArea[]): AppArea[] {
 
 /**
  * 2つの宣言のうち厳しいほう。軸は軸ごとの最大、重い領域は和（同じ名前は1つにまとめ、パスは和、軸は最大）。
- * 片方が無ければもう片方。merge_gate は書くほど緩める向き（事後同意の前提）なので、
- * 両方が "user" のときだけ "user"（片方に宣言が無ければ undefined）
+ * 片方が無ければもう片方
  */
 export function strictest(a: AppDeclaration | undefined, b: AppDeclaration | undefined): AppDeclaration | undefined {
   if (a === undefined && b === undefined) return undefined;
   if (a === undefined || b === undefined) {
     const only = (a ?? b) as AppDeclaration;
-    return { axes: { ...only.axes }, mergeGate: undefined, areas: mergeAreas(only.areas, []) };
+    return { axes: { ...only.axes }, areas: mergeAreas(only.areas, []) };
   }
   return {
     axes: maxAxes(a.axes, b.axes),
-    mergeGate: a.mergeGate === "user" && b.mergeGate === "user" ? "user" : undefined,
     areas: mergeAreas(a.areas, b.areas),
   };
 }

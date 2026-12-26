@@ -1,17 +1,16 @@
 /**
  * 差分の事実（hikyaku diff facts）。
  *
- * ビルドの差分から、AI が問題を黙って変えたかもしれない変更を**事実として**並べる（US-2・原則3）。
+ * サイクルと patch の差分から、AI が問題を黙って変えたかもしれない変更を**事実として**並べる（US-2・原則3）。
  * 並べるのは、変更ファイルと種類、テストファイルの削除、削除されたテストの宣言、追加された
- * スキップの印、アサーションの行の変更、設定の宣言の変更、合意の文書（issue.md・G8 の承認後の
- * plan.md と test-spec.md）の書き換え。
+ * スキップの印、アサーションの行の変更、設定の宣言の変更。
  *
  * **判定はしない。** スコープの内か外か、アサーションの変更が緩和かどうかは、作った本人ではない
- * レビュー（doc-reviewer の agreement の context）が合意と突き合わせて決める。印はヒューリスティクス
+ * レビュー（change-reviewer）が合意と突き合わせて決める。印はヒューリスティクス
  * なので見逃しも誤検出もある（ADR agreement-review の「受け入れたこと」）。
  *
  * 比べるのは、PR のマージ先（resolvePrBase）と HEAD の merge-base から**作業ツリー**まで。
- * agreement-review は review のコミットより前に走るので、未コミットの変更と未追跡のファイルも含める。
+ * レビューはコミットより前にも走るので、未コミットの変更と未追跡のファイルも含める。
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -20,39 +19,13 @@ import { isPatchPhase } from "./branch.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { HikyakuError } from "./errors.mts";
 import { patchUnitDirectory } from "./patch.mts";
-import { buildDirName, normalizeBuildId } from "./tasklist.mts";
 import { classifyPath, findMarker, type DiffPatterns, type FileKind } from "./diff-stats.mts";
-import {
-  commitIntroducing,
-  commitsTouchingSince,
-  hasUncommittedChange,
-  mergeBaseOf,
-  nameStatus,
-  readFileAtRef,
-  unifiedDiff,
-  untrackedFiles,
-  type CommitSummary,
-} from "./git.mts";
-import { readProgress } from "./progress.mts";
+import { mergeBaseOf, nameStatus, readFileAtRef, unifiedDiff, untrackedFiles } from "./git.mts";
 import { parseToml, type TomlTable, type TomlValue } from "./toml.mts";
 
 const CONFIG_FILE = ".hikyaku.config";
-export const AGREEMENT_FILE = "agreement.md";
-
-/** builder がこのビルドのディレクトリに正当に書く成果物。変更ファイルの一覧からは除く */
-const BUILD_ARTIFACTS = [
-  "progress.jsonl",
-  "decisions.jsonl",
-  "handoff.md",
-  AGREEMENT_FILE,
-  "retrospective.md",
-  "questions.md",
-  "plan.md",
-  "test-spec.md",
-];
-
 /** 設定のうち、事実として並べる宣言のテーブル */
-const DECLARATION_TABLES = ["app", "boundaries", "consent"];
+const DECLARATION_TABLES = ["app", "boundaries"];
 
 // ---------------------------------------------------------------------------
 // unified diff（-U0）の解析
@@ -265,7 +238,7 @@ export function collectMarkerFacts(hunks: FileHunks[], patterns: DiffPatterns, s
 export interface ConfigChange {
   /** リポジトリルートからの相対パス */
   file: string;
-  /** app.<key> / area:<name> / boundaries.<key> / consent.<key>。読めなければ表の名前 */
+  /** app.<key> / area:<name> / boundaries.<key>。読めなければ表の名前 */
   ref: string;
   change: "added" | "removed" | "changed" | "unreadable";
   detail: string;
@@ -362,7 +335,7 @@ function parseConfig(source: string | undefined): Parsed {
 }
 
 /**
- * 設定ファイルの前後の中身から、宣言（[app]・[[app.areas]]・[boundaries]・[consent]）の変更を並べる。
+ * 設定ファイルの前後の中身から、宣言（[app]・[[app.areas]]・[boundaries]）の変更を並べる。
  * ファイルが無い側は undefined（宣言なし）。読めない側があれば、読めないことを事実にする
  */
 export function declarationConfigChanges(file: string, before: string | undefined, after: string | undefined): ConfigChange[] {
@@ -407,12 +380,6 @@ export interface DeletedTestFile {
   to?: string;
 }
 
-export interface AfterApproval {
-  path: string;
-  commits: CommitSummary[];
-  uncommitted: boolean;
-}
-
 export interface DiffFacts extends MarkerFacts {
   phase: string;
   /**
@@ -424,19 +391,15 @@ export interface DiffFacts extends MarkerFacts {
   files: FactFile[];
   deletedTestFiles: DeletedTestFile[];
   configChanges: ConfigChange[];
-  /** このビルドの issue.md が基準から変わっている */
-  issueChanged: boolean;
-  /** G8 の承認より後の plan.md・test-spec.md の書き換え。承認の記録が無ければ approvedAt は undefined */
-  afterG8: { approvedAt: string | undefined; files: AfterApproval[] };
   notices: string[];
 }
 
 export interface DiffFactsInput {
   config: ResolvedConfig;
   phase: string;
-  /** このビルドのディレクトリ（cycles/{cycle}/build-NN） */
+  /** 作業単位の記録のディレクトリ（サイクルの直下か、patches/{YYYYMM}/{slug}）。変更ファイルの一覧から除く */
   buildDirectory: string;
-  /** サイクルのディレクトリ（サイクルの .hikyaku.config の場所） */
+  /** サイクルのディレクトリ（サイクルの .hikyaku.config の場所）。patch では作業単位のディレクトリ */
   cycleDirectory: string;
   /** PR のマージ先。解決できなかったときは name に理由の要約、ref に undefined */
   base: { name: string; ref: string | undefined };
@@ -456,8 +419,6 @@ function emptyFacts(input: DiffFactsInput, mergeBase: string | undefined, notice
     assertionChanges: [],
     deletedTestFiles: [],
     configChanges: [],
-    issueChanged: false,
-    afterG8: { approvedAt: undefined, files: [] },
     notices,
   };
 }
@@ -486,79 +447,11 @@ export function untrackedHunks(repoRoot: string, path: string): FileHunks {
   }
 }
 
-/**
- * G8 の承認より後の plan.md・test-spec.md の書き換え。
- *
- * 「後」は日時ではなく履歴で決める。承認の記録（progress.jsonl の at）を初めて含んだコミットを境に、
- * それより後のコミットと未コミットの変更を並べる。承認の記録と同じコミットに入った書き換え
- * （G8 の差し戻しで直して、承認と一緒にコミットしたもの）は承認前の変更なので並べない。
- * rebase でコミット日時が書き換わっても前後は変わらない
- */
-async function afterApproval(
-  repoRoot: string,
-  buildDirectory: string,
-  buildRelative: string,
-  notices: string[],
-): Promise<DiffFacts["afterG8"]> {
-  const approvedAt = lastG8Approval(buildDirectory, notices);
-  if (approvedAt === undefined) return { approvedAt, files: [] };
-  const recorded = await commitIntroducing(repoRoot, `${buildRelative}/progress.jsonl`, approvedAt);
-  if (recorded === undefined) {
-    notices.push("progress.jsonl の履歴を読めないので、G8 の承認後の書き換えを並べられません");
-    return { approvedAt, files: [] };
-  }
-  if (recorded === null) {
-    notices.push("G8 の承認の記録がまだコミットされていないので、承認後の書き換えを判定できません（承認の記録をコミットしてから取り直してください）");
-    return { approvedAt, files: [] };
-  }
-  const files: AfterApproval[] = [];
-  for (const name of ["test-spec.md", "plan.md"]) {
-    const path = `${buildRelative}/${name}`;
-    // implement の手順は plan.md の実装ステップのチェックボックスを付けさせる。印だけの変更は合意の書き換えではない
-    if (await onlyCheckboxesChanged(repoRoot, recorded, path)) continue;
-    const commits = await commitsTouchingSince(repoRoot, path, recorded);
-    if (commits === undefined) notices.push(`${path} の履歴を読めません`);
-    const uncommitted = await hasUncommittedChange(repoRoot, path);
-    if (uncommitted === undefined) notices.push(`${path} の未コミットの変更を確かめられません`);
-    if ((commits?.length ?? 0) > 0 || uncommitted === true) files.push({ path, commits: commits ?? [], uncommitted: uncommitted === true });
-  }
-  return { approvedAt, files };
-}
-
-/** チェックボックスの印（[ ] / [x] / [X]）をそろえた本文 */
-function withoutCheckMarks(text: string): string {
-  return text.replace(/^(\s*[-*+]\s+)\[[ xX]\]/gm, "$1[ ]");
-}
-
-/** 差分の事実を調べる作業単位と、その記録のディレクトリ（通し実行はサイクルの直下、patch は patches/ の下） */
+/** 差分の事実を調べる作業単位と、その記録のディレクトリ（サイクルはサイクルの直下、patch は HIKYAKU_ROOT の patches/ の下） */
 export function factsUnit(scope: { config: ResolvedConfig; context: { directory: string } | undefined }, phase: string): { unit: string; directory: string } {
-  if (isPatchPhase(phase)) return { unit: phase, directory: join(scope.context?.directory ?? scope.config.hikyakuRoot, patchUnitDirectory(phase) as string) };
+  if (isPatchPhase(phase)) return { unit: phase, directory: join(scope.config.hikyakuRoot, patchUnitDirectory(phase) as string) };
   if (scope.context === undefined) throw new HikyakuError("対象のサイクルを決められません");
-  // build-001 と build-01 は同じビルド。ディレクトリ名はほかのコマンドと同じく正規化して引く
-  const unit = phase === "through" ? phase : buildDirName(normalizeBuildId(phase));
-  return { unit, directory: phase === "through" ? scope.context.directory : join(scope.context.directory, unit) };
-}
-
-/**
- * 承認の記録を含んだコミットの時点から、作業ツリーの内容がチェックボックスの印しか変わっていないか。
- * 読めなければ false（書き換えとして並べる側に倒す）
- */
-async function onlyCheckboxesChanged(repoRoot: string, recorded: string, path: string): Promise<boolean> {
-  const before = await readFileAtRef(repoRoot, recorded, path);
-  if (before.state !== "found" || before.content === undefined) return false;
-  const current = join(repoRoot, path);
-  if (!existsSync(current)) return false;
-  const now = readFileSync(current, "utf8");
-  return now !== before.content && withoutCheckMarks(now) === withoutCheckMarks(before.content);
-}
-
-function lastG8Approval(buildDirectory: string, notices: string[]): string | undefined {
-  try {
-    return readProgress(buildDirectory).findLast((event) => event.skill === "builder" && event.step === "G8" && event.result === "approved")?.at;
-  } catch (error) {
-    notices.push(`progress.jsonl を読めないので、G8 の承認後の書き換えを並べられません: ${error instanceof Error ? error.message : String(error)}`);
-    return undefined;
-  }
+  return { unit: phase, directory: scope.context.directory };
 }
 
 export async function collectDiffFacts(input: DiffFactsInput): Promise<DiffFacts> {
@@ -576,8 +469,8 @@ export async function collectDiffFacts(input: DiffFactsInput): Promise<DiffFacts
   }
 
   const buildRelative = relative(repoRoot, input.buildDirectory);
-  // 通し実行と patch は、記録のディレクトリをまるごと除く（通し実行ではサイクルの直下）
-  const excluded = input.phase === "through" || isPatchPhase(input.phase) ? [buildRelative] : BUILD_ARTIFACTS.map((name) => `${buildRelative}/${name}`);
+  // 記録のディレクトリをまるごと除く（サイクルではサイクルの直下。企画と設計の文書も同じ PR に入るため）
+  const excluded = [buildRelative];
   const patterns = config.diff;
 
   const [entries, listedUntracked] = await Promise.all([nameStatus(repoRoot, mergeBase, excluded), untrackedFiles(repoRoot, excluded)]);
@@ -641,13 +534,6 @@ export async function collectDiffFacts(input: DiffFactsInput): Promise<DiffFacts
     configChanges.push(...declarationConfigChanges(path, before.content, readWorking(absolute)));
   }
 
-  const issuePath = `${buildRelative}/issue.md`;
-  const issueChanged = files.some((file) => file.path === issuePath || file.from === issuePath);
-
-  const noticesBefore = notices.length;
-  const afterG8 = await afterApproval(repoRoot, input.buildDirectory, buildRelative, notices);
-  if (notices.length > noticesBefore) complete = false;
-
   return {
     phase: input.phase,
     complete,
@@ -656,37 +542,8 @@ export async function collectDiffFacts(input: DiffFactsInput): Promise<DiffFacts
     ...markerFacts,
     deletedTestFiles,
     configChanges,
-    issueChanged,
-    afterG8,
     notices,
   };
-}
-
-// ---------------------------------------------------------------------------
-// agreement.md
-
-/** agreement.md の「## 返した理由」の箇条書き（指摘を直さずに理由を返したもの） */
-export function agreementReasons(markdown: string): string[] {
-  const reasons: string[] = [];
-  let inside = false;
-  let fence = false;
-  for (const line of markdown.split("\n")) {
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    if (fence) continue;
-    if (/^##\s/.test(line)) {
-      inside = /^##\s+返した理由\s*$/.test(line);
-      continue;
-    }
-    if (!inside) continue;
-    const bullet = /^[-*]\s+(.*\S)\s*$/.exec(line);
-    if (bullet !== null) {
-      const text = bullet[1] as string;
-      if (!/^(なし|無し|該当なし)[。]?$/.test(text)) reasons.push(text);
-    } else if (/^\s{2,}\S/.test(line) && reasons.length > 0) {
-      reasons[reasons.length - 1] += ` ${line.trim()}`;
-    }
-  }
-  return reasons;
 }
 
 // ---------------------------------------------------------------------------
@@ -730,7 +587,7 @@ function assertionLines(facts: AssertionFact[]): string[] {
 }
 
 function factSections(facts: DiffFacts): Section[] {
-  const sections: Section[] = [
+  return [
     {
       title: "テストファイルの削除",
       lines: facts.deletedTestFiles.map((file) =>
@@ -752,15 +609,6 @@ function factSections(facts: DiffFacts): Section[] {
       lines: facts.configChanges.map((change) => `- ${code(change.file)} ${code(change.ref)}: ${CHANGE_LABEL[change.change]}（${change.detail}）`),
     },
   ];
-  const agreement: string[] = [];
-  if (facts.issueChanged) agreement.push("- このビルドの issue.md が基準から変わっています");
-  for (const file of facts.afterG8.files) {
-    const parts = file.commits.map((commit) => `${commit.sha}「${commit.subject}」`);
-    if (file.uncommitted) parts.push("未コミットの変更");
-    agreement.push(`- G8 の承認（${facts.afterG8.approvedAt}）より後の ${code(file.path)} の書き換え: ${parts.join("、")}`);
-  }
-  sections.push({ title: "合意の文書の書き換え", lines: agreement });
-  return sections;
 }
 
 /** レビュアーとユーザーが読む形（既定の出力） */
@@ -783,37 +631,24 @@ export function renderFactsText(facts: DiffFacts): string {
   for (const section of factSections(facts)) {
     out.push("", `## ${section.title}`, "", ...(section.lines.length === 0 ? ["なし"] : section.lines));
   }
-  if (facts.complete && facts.afterG8.approvedAt === undefined) out.push("", "G8 の承認の記録が無いので、承認後の書き換えは並べていません。");
   if (facts.notices.length > 0) out.push("", "## 注意", "", ...facts.notices.map((notice) => `- ${notice}`));
   return out.join("\n");
 }
 
-/**
- * PR 本文の節。変更ファイルの一覧は PR の diff で読めるので写さない（原則7）。
- * 問題を変えうる事実と、agreement.md に返した理由だけを並べる。
- * agreement は agreement.md の中身（無ければ undefined）
- */
-export function renderFactsPr(facts: DiffFacts, agreement: string | undefined): string {
+/** PR 本文の節。変更ファイルの一覧は PR の diff で読めるので写さない（原則7）。問題を変えうる事実だけを並べる */
+export function renderFactsPr(facts: DiffFacts): string {
   const out = ["## 差分の事実と合意の突き合わせ", ""];
   out.push(`スクリプトが差分から並べた事実です。緩和やスコープの内外は判定していません（全件は \`hikyaku diff facts ${facts.phase}\`）。`);
   const sections = factSections(facts).filter((section) => section.lines.length > 0);
   if (!facts.complete) {
     out.push("", "**差分を最後まで調べられませんでした。** 下に無い事実が無かったとは限りません（理由は「注意」）。");
   } else if (sections.length === 0) {
-    out.push("", "該当なし（テストの削除・スキップ・アサーションの変更・設定の宣言の変更・合意の文書の書き換えはありません）。");
+    out.push("", "該当なし（テストの削除・スキップ・アサーションの変更・設定の宣言の変更はありません）。");
   }
   for (const section of sections) {
     out.push("", `### ${section.title}`, "", ...limited(section.lines, PR_LIMIT, facts.phase));
   }
   if (facts.notices.length > 0) out.push("", "### 注意", "", ...facts.notices.map((notice) => `- ${notice}`));
-  // 通し実行の合意との突き合わせはレビューが行い、結果は本文の「見てほしいところ」と基準ごとの表に載る
-  if (facts.phase === "through") return out.join("\n");
-  out.push("", "### 合意に無いと指摘された変更と、返した理由", "");
-  if (agreement === undefined) {
-    out.push(`${AGREEMENT_FILE} がありません（agreement-review を終えていません）。`);
-  } else {
-    const reasons = agreementReasons(agreement);
-    out.push(...(reasons.length === 0 ? ["なし"] : reasons.map((reason) => `- ${reason}`)));
-  }
+  // 合意との突き合わせはレビューが行い、結果は本文の「見てほしいところ」と基準ごとの表に載る
   return out.join("\n");
 }

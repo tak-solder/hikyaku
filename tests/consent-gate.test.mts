@@ -1,5 +1,8 @@
 /**
- * build-06: 事後同意（PR を作る直前の同意ゲート）と、ledger consent-list / pr-section。
+ * マージの前にユーザーが同意する項目（when=merge@<作業単位> の risk・objection）と、ledger consent-list / pr-section。
+ *
+ * サイクル（through）は同意ゲートのステップを持たず、決定の無い項目は G10 が尋ね、pr の accepts（consentProblem）が
+ * 決定を確かめる。同意ゲートのステップ（consentStep）は patch の定義にだけ残る。
  */
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -9,36 +12,32 @@ import {
   consentItemsOf,
   isConsentItem,
   undecidedConsentItems,
-  unitHasConsentItems,
   type DecideRecord,
   type Ledger,
   type LedgerItem,
   type OpenRecord,
 } from "../scripts/lib/ledger.mts";
-import { ARCHITECT_STEPS } from "../scripts/lib/steps/architect.mts";
-import { BUILDER_STEPS } from "../scripts/lib/steps/builder.mts";
-import { CLOSE_CYCLE_STEPS } from "../scripts/lib/steps/close-cycle.mts";
 import { consentProblem } from "../scripts/lib/steps/consent.mts";
 import type { SkillSteps, StepContext, StepDefinition } from "../scripts/lib/steps/engine.mts";
 import { PATCH_STEPS } from "../scripts/lib/steps/patch.mts";
-import { PLANNER_STEPS } from "../scripts/lib/steps/planner.mts";
-import { cli, cliWith, snapshot, succeeds, temporaryDirectory, workspace, write } from "./helpers.mts";
+import { THROUGH_STEPS } from "../scripts/lib/steps/through.mts";
+import { spawnSync } from "node:child_process";
+import { cli, snapshot, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
-const BUILD = `${CYCLE}/build-01`;
 
 // ---------------------------------------------------------------------------
 // 同意の対象（単体）
 
 function open(id: string, overrides: Partial<OpenRecord> = {}): OpenRecord {
   return {
-    record: "open", at: "2026-11-16T00:00:00.000Z", id, unit: "build-01", type: "risk", summary: "キャッシュの無効化を遅らせる",
-    when: "merge@build-01", who: "user", premises: ["app.data"], loses: "古いデータを返さない", ...overrides,
+    record: "open", at: "2026-11-16T00:00:00.000Z", id, unit: "through", type: "risk", summary: "キャッシュの無効化を遅らせる",
+    when: "merge@through", who: "user", premises: ["app.data"], loses: "古いデータを返さない", ...overrides,
   };
 }
 
 function decide(id: string, overrides: Partial<DecideRecord> = {}): DecideRecord {
-  return { record: "decide", at: "2026-11-16T01:00:00.000Z", id, unit: "build-01", decision: "consented", by: "user", input: "同意する", ...overrides };
+  return { record: "decide", at: "2026-11-16T01:00:00.000Z", id, unit: "through", decision: "consented", by: "user", input: "同意する", ...overrides };
 }
 
 function item(o: OpenRecord, ds: DecideRecord[] = []): LedgerItem {
@@ -48,17 +47,16 @@ function item(o: OpenRecord, ds: DecideRecord[] = []): LedgerItem {
 const ids = (items: LedgerItem[]) => items.map((entry) => entry.open.id);
 
 test("isConsentItem: when=merge@その単位・who=user の risk / objection だけが対象で、記録した単位は問わない", () => {
-  assert.equal(isConsentItem(item(open("a")), "build-01"), true);
-  assert.equal(isConsentItem(item(open("a", { type: "objection", harm: "中" })), "build-01"), true);
-  assert.equal(isConsentItem(item(open("a", { unit: "architect" })), "build-01"), true, "別の単位で記録した事項");
-  assert.equal(isConsentItem(item(open("a", { type: "question" })), "build-01"), false);
-  assert.equal(isConsentItem(item(open("a", { type: "provisional" })), "build-01"), false);
-  assert.equal(isConsentItem(item(open("a", { who: "ai:build-01" })), "build-01"), false);
-  assert.equal(isConsentItem(item(open("a", { who: "ai:build-01" })), "build-01"), false);
-  assert.equal(isConsentItem(item(open("a", { when: "merge@build-02" })), "build-01"), false);
-  assert.equal(isConsentItem(item(open("a", { when: "close" })), "build-01"), false);
-  const ledger: Ledger = { items: [item(open("x")), item(open("y", { when: "merge@build-02" })), item(open("z", { unit: "architect" }))], orphans: [] };
-  assert.deepEqual(ids(consentItemsOf(ledger, "build-01")), ["x", "z"]);
+  assert.equal(isConsentItem(item(open("a")), "through"), true);
+  assert.equal(isConsentItem(item(open("a", { type: "objection", harm: "中" })), "through"), true);
+  assert.equal(isConsentItem(item(open("a", { unit: "patch-202611-fix" })), "through"), true, "別の単位で記録した事項");
+  assert.equal(isConsentItem(item(open("a", { type: "question" })), "through"), false);
+  assert.equal(isConsentItem(item(open("a", { type: "provisional" })), "through"), false);
+  assert.equal(isConsentItem(item(open("a", { who: "ai:through" })), "through"), false);
+  assert.equal(isConsentItem(item(open("a", { when: "merge@patch-202611-fix" })), "through"), false);
+  assert.equal(isConsentItem(item(open("a", { when: "close" })), "through"), false);
+  const ledger: Ledger = { items: [item(open("x")), item(open("y", { when: "merge@patch-202611-fix" })), item(open("z", { unit: "patch-202611-fix" }))], orphans: [] };
+  assert.deepEqual(ids(consentItemsOf(ledger, "through")), ["x", "z"]);
 });
 
 test("undecidedConsentItems: ユーザーの consented / decided / resolved を決定として数え、最新の決定で判定する", () => {
@@ -69,8 +67,7 @@ test("undecidedConsentItems: ユーザーの consented / decided / resolved を�
   assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a", { decision: "rejected" })])])), ["a"], "rejected は数えない");
   assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a"), decide("a", { decision: "rejected", at: "2026-11-16T02:00:00.000Z" })])])), ["a"]);
   assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a", { decision: "rejected" }), decide("a", { decision: "resolved", at: "2026-11-16T02:00:00.000Z" })])])), []);
-  assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a", { by: "ai:build-01" })])])), ["a"], "ユーザーの決定でない");
-  assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a", { by: "ai:build-01" })])])), ["a"]);
+  assert.deepEqual(ids(undecidedConsentItems([item(open("a"), [decide("a", { by: "ai:through" })])])), ["a"], "ユーザーの決定でない");
 });
 
 test("undecidedConsentItems: 害が高の異議は受け入れの言葉の無い consented を数えない（中は数える）", () => {
@@ -81,18 +78,6 @@ test("undecidedConsentItems: 害が高の異議は受け入れの言葉の無い
   assert.deepEqual(ids(undecidedConsentItems([item(high, [decide("h", { decision: "decided" })])])), []);
   assert.deepEqual(ids(undecidedConsentItems([item(high, [decide("h", { decision: "resolved" })])])), [], "作り直したあとの resolved");
   assert.deepEqual(ids(undecidedConsentItems([item(open("m", { type: "objection", harm: "中" }), [decide("m")])])), []);
-});
-
-test("unitHasConsentItems: その単位のファイル1つだけを読み、読めなければ true（安全側）", (t) => {
-  const directory = temporaryDirectory(t);
-  assert.equal(unitHasConsentItems(directory, "build-01"), false, "ファイルが無い");
-  const path = join(directory, "decisions.jsonl");
-  writeFileSync(path, `${JSON.stringify(open("b.1", { when: "merge@build-02" }))}\n${JSON.stringify(open("b.2", { type: "question" }))}\n`);
-  assert.equal(unitHasConsentItems(directory, "build-01"), false, "対象が無い");
-  writeFileSync(path, `${JSON.stringify(open("b.3"))}\n`);
-  assert.equal(unitHasConsentItems(directory, "build-01"), true);
-  writeFileSync(path, `${JSON.stringify(open("b.2", { type: "question" }))}\n{broken\n`);
-  assert.equal(unitHasConsentItems(directory, "build-01"), true, "壊れていれば手順に入れる");
 });
 
 // ---------------------------------------------------------------------------
@@ -108,14 +93,14 @@ function stepIds(skill: SkillSteps): string[] {
   return skill.steps.map((step) => step.id);
 }
 
-/** サイクルのディレクトリに、作業単位ごとの decisions.jsonl を書いて ctx を作る */
+/** サイクルのディレクトリに、作業単位ごとの decisions.jsonl を書いて ctx を作る（"" はサイクルの直下 = through） */
 function context(t: TestContext, unit: string, records: Record<string, (OpenRecord | DecideRecord)[]>, overrides: Partial<StepContext> = {}): StepContext {
   const cycleDirectory = temporaryDirectory(t);
   for (const [relative, lines] of Object.entries(records)) {
     mkdirSync(join(cycleDirectory, relative), { recursive: true });
     writeFileSync(join(cycleDirectory, relative, "decisions.jsonl"), lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
   }
-  const unitDirectory = join(cycleDirectory, unit === "architect" ? "design" : unit === "plan" ? "planning" : unit);
+  const unitDirectory = cycleDirectory;
   mkdirSync(unitDirectory, { recursive: true });
   return {
     config: {} as StepContext["config"],
@@ -124,86 +109,40 @@ function context(t: TestContext, unit: string, records: Record<string, (OpenReco
   };
 }
 
-test("配置: architect・builder は pr の直前、patch は publish の直前に同意ゲート。planner・close-cycle はゲートを持たず pr の accepts だけ", () => {
-  for (const [skill, before] of [[ARCHITECT_STEPS, "pr"], [BUILDER_STEPS, "pr"], [PATCH_STEPS, "publish"]] as const) {
-    const list = stepIds(skill);
-    assert.equal(list[list.indexOf(before) - 1], "consent", skill.skill);
-    const consent = stepOf(skill, "consent");
-    assert.equal(consent.kind, "gate");
-    assert.equal(consent.ask, "deferred-consent");
-    assert.ok(stepOf(skill, before).accepts, `${skill.skill} の ${before} に accepts`);
-  }
-  for (const skill of [PLANNER_STEPS, CLOSE_CYCLE_STEPS]) {
-    assert.ok(!stepIds(skill).includes("consent"), skill.skill);
-    assert.ok(stepOf(skill, "pr").accepts, skill.skill);
-  }
+test("配置: サイクル（through）も patch も同意ゲートのステップを持たず、サイクルは pr の accepts が決定を確かめる", () => {
+  assert.ok(!stepIds(THROUGH_STEPS).includes("consent"));
+  assert.ok(stepOf(THROUGH_STEPS, "pr").accepts);
+  assert.ok(!stepIds(PATCH_STEPS).includes("consent"));
+  assert.ok(stepOf(PATCH_STEPS, "publish").accepts);
 });
 
-test("consentStep: 同意（now）で、サイクル・作業単位の記録・architect の差し戻しの回で手順に入るかが決まる", (t) => {
-  const gate = stepOf(BUILDER_STEPS, "consent");
-  const ctx = context(t, "build-01", { "build-01": [open("build-01.1-aaaa")] });
-  assert.deepEqual(gate.consent !== false && gate.consent?.(ctx), { timing: "now", reason: "上限を超えるリスクの受け入れ（事後同意）" });
-  assert.equal(gate.when?.(ctx), true);
-  assert.equal(gate.when?.({ ...ctx, cycle: undefined }), false, "サイクルに属さない patch など");
-  // 別の単位で記録した merge@build-01 だけでは現れない（pr の accepts が止める）
-  assert.equal(gate.when?.(context(t, "build-01", { design: [open("architect.1-aaaa", { unit: "architect" })] })), false);
-  assert.equal(gate.when?.(context(t, "build-01", {})), false, "対象が無い");
+test("consentProblem: 決定が足りなければ ID と、その場で示す案内を返す", (t) => {
+  const ctx = context(t, "through", { "": [open("through.1-aaaa"), open("through.2-bbbb"), decide("through.2-bbbb")] });
+  const problem = stepOf(THROUGH_STEPS, "pr").accepts?.({ ...ctx, cycle: { directory: ctx.cycle?.directory, record: { status: "closed" } } as StepContext["cycle"] }) ?? "";
+  assert.match(problem, /through\.1-aaaa/);
+  assert.doesNotMatch(problem, /through\.2-bbbb/);
+  assert.match(problem, /その場で/);
+  assert.match(problem, /ledger consent-list through/);
+  assert.match(problem, /ledger decide through <ID> --decision/);
+  assert.doesNotMatch(problem, /consent\.md/);
+  assert.equal(consentProblem("through")(ctx), problem, "pr の accepts は consentProblem を最初に確かめる");
+  assert.equal(consentProblem("through")({ ...ctx, cycle: undefined }), undefined, "サイクルに属さない");
+  assert.equal(consentProblem("through")(context(t, "through", {})), undefined, "対象が無い");
 
-  const architect = stepOf(ARCHITECT_STEPS, "consent");
-  const design = context(t, "architect", { design: [open("architect.1-aaaa", { unit: "architect", when: "merge@architect" })] });
-  assert.equal(architect.when?.(design), true);
-  const restart = { at: "2026-11-16T00:00:00.000Z", skill: "architect", step: "*", result: "restart" as const, round: "return" };
-  assert.equal(architect.when?.({ ...design, events: [restart] }), false, "差し戻しからの再設計の回");
-});
-
-test("consentStep(args): 対象の ID を入れ、手順の位置だけを読む経路では空（ほかの単位が壊れていても落ちない）", (t) => {
-  const gate = stepOf(BUILDER_STEPS, "consent");
-  const ctx = context(t, "build-01", { "build-01": [open("build-01.1-aaaa")], "build-02": [] });
-  assert.deepEqual(gate.args?.(ctx), { items: ["build-01.1-aaaa"] });
-  writeFileSync(join(ctx.cycle?.directory ?? "", "build-02", "decisions.jsonl"), "{broken\n");
-  assert.deepEqual(gate.args?.({ ...ctx, positionOnly: true }), { items: [] });
-  // 読めないときは空の一覧だけを返さず、読めないことを示す
-  const failed = gate.args?.(ctx) ?? {};
-  assert.deepEqual(failed["items"], []);
-  assert.match(String(failed["error"]), /読めません/);
-  assert.equal(gate.when?.({ ...ctx, positionOnly: true }), true);
-});
-
-test("consentProblem: 決定が足りなければ ID と案内を返す。ゲートを持たないスキルはその場で示す案内", (t) => {
-  const ctx = context(t, "build-01", { "build-01": [open("build-01.1-aaaa"), open("build-01.2-bbbb"), decide("build-01.2-bbbb")] });
-  const problem = consentProblem("builder")(ctx) ?? "";
-  assert.match(problem, /build-01\.1-aaaa/);
-  assert.doesNotMatch(problem, /build-01\.2-bbbb/);
-  assert.match(problem, /skills\/builder\/steps\/consent\.md/);
-  assert.doesNotMatch(problem, /ledger decide/);
-  // ゲートを承認したあとに pr が止めたなら、consent.md（承認の報告で終わる）ではなくその場で示す案内
-  const approved = { at: "2026-11-16T02:00:00.000Z", skill: "builder", step: "consent", result: "approved" as const };
-  const afterGate = consentProblem("builder")({ ...ctx, events: [approved] }) ?? "";
-  assert.doesNotMatch(afterGate, /consent\.md/);
-  assert.match(afterGate, /その場で/);
-
-  const plan = context(t, "plan", { planning: [open("plan.1-aaaa", { unit: "plan", when: "merge@plan" })] });
-  const planner = stepOf(PLANNER_STEPS, "pr").accepts?.(plan) ?? "";
-  assert.match(planner, /plan\.1-aaaa/);
-  assert.match(planner, /その場で/);
-  assert.doesNotMatch(planner, /consent\.md/);
-  // ほかの単位で記録した対象だけなら同意ゲートは外れているので、consent.md ではなくその場で示す案内
-  const cross = consentProblem("builder")(context(t, "build-01", { design: [open("architect.1-aaaa", { unit: "architect" })] })) ?? "";
-  assert.match(cross, /architect\.1-aaaa/);
-  assert.doesNotMatch(cross, /consent\.md/);
-  assert.match(cross, /ledger decide build-01 <ID> --decision/);
-  assert.equal(consentProblem("builder")({ ...ctx, cycle: undefined }), undefined, "サイクルに属さない");
-  assert.equal(consentProblem("builder")(context(t, "build-01", {})), undefined, "対象が無い");
+  // 以前の版の作業単位（planning/ の plan）で記録した対象も、その場で示す案内で止める
+  const cross = consentProblem("through")(context(t, "through", { planning: [open("plan.1-aaaa", { unit: "plan" })] })) ?? "";
+  assert.match(cross, /plan\.1-aaaa/);
+  assert.match(cross, /その場で/);
 });
 
 test("consentProblem: 記録を読めなければ受け付けない（安全側）", (t) => {
-  const ctx = context(t, "build-01", { "build-01": [] });
+  const ctx = context(t, "through", { "": [] });
   writeFileSync(join(ctx.unitDirectory, "decisions.jsonl"), "{broken\n");
-  assert.match(consentProblem("builder")(ctx) ?? "", /読めず/);
+  assert.match(consentProblem("through")(ctx) ?? "", /読めず/);
 });
 
 // ---------------------------------------------------------------------------
-// CLI（builder の手順）
+// CLI（サイクルの手順）
 
 interface Directive {
   kind: string;
@@ -214,222 +153,210 @@ interface Directive {
   args?: Record<string, unknown>;
 }
 
-function built(t: TestContext): string {
-  const directory = workspace(t, true);
-  const path = join(directory, ".hikyaku.config");
-  writeFileSync(path, `retrospective = "skip"\n${readFileSync(path, "utf8")}`);
-  succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
-  succeeds(directory, "tasklist", "add", "001", "--title", "画面", "--peak", "350k");
-  write(directory, `${BUILD}/issue.md`);
-  return directory;
+function git(directory: string, ...args: string[]): void {
+  const result = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: directory, encoding: "utf8", env: testEnvironment() });
+  assert.equal(result.status, 0, result.stderr);
 }
 
-function next(directory: string, env: Record<string, string> = {}): Directive {
-  const result = cliWith(directory, env, "step", "next", "build-01", "001", "--json");
-  assert.equal(result.status, 0, result.stderr);
-  return (JSON.parse(result.stdout) as { directive: Directive }).directive;
+function next(directory: string): Directive {
+  return (JSON.parse(succeeds(directory, "step", "next", "through", "001", "--json")) as { directive: Directive }).directive;
 }
 
 function report(directory: string, step: string, ...extra: string[]): Directive {
-  const result = cli(directory, "step", "report", "build-01", step, "001", ...extra, "--json");
+  const result = cli(directory, "step", "report", "through", step, "001", ...extra, "--json");
   assert.equal(result.status, 0, result.stderr);
   return (JSON.parse(result.stdout) as { directive: Directive }).directive;
 }
 
-/** handoff まで進める（retrospective は skip） */
-function upToHandoff(directory: string): void {
-  write(directory, `${BUILD}/plan.md`, "# plan\n");
-  report(directory, "plan", "--result", "done", "--peak", "350k");
-  write(directory, `${BUILD}/test-spec.md`, "# test-spec\n");
-  report(directory, "test-spec", "--result", "done");
-  report(directory, "plan-review", "--result", "done", "--findings", "0", "--adopted", "0");
-  report(directory, "G8", "--result", "approved", "--input", "OK");
-  report(directory, "implement", "--result", "done");
-  report(directory, "verify", "--result", "done");
-  write(directory, `${BUILD}/agreement.md`);
-  report(directory, "agreement-review", "--result", "done");
-  report(directory, "review", "--result", "done");
-  write(directory, `${BUILD}/handoff.md`);
+const prRefused = (directory: string) => cli(directory, "step", "report", "through", "pr", "001", "--result", "done");
+
+/** サイクルを始めたワークスペース（企画の前） */
+function started(t: TestContext): string {
+  const directory = workspace(t, true);
+  const path = join(directory, ".hikyaku.config");
+  writeFileSync(path, `base_branch = "main"\n${readFileSync(path, "utf8")}`);
+  write(directory, "src/a.ts", "export const a = 1;\n");
+  git(directory, "add", "-A");
+  git(directory, "commit", "-qm", "x");
+  succeeds(directory, "start", "through", "001", "--no-fetch");
+  return directory;
 }
 
-function openRisk(directory: string, phase = "build-01", when = "merge", summary = "キャッシュの無効化を遅らせる", type = "risk"): string {
+/** ビルドを終えたところ（次は candidates）まで進める。確認だけの G4 は手順に入らない */
+function built(t: TestContext): string {
+  const directory = started(t);
+  write(directory, `${CYCLE}/planning/user-stories.md`, "# stories\n\n## ユーザーストーリー\n\n### US-1: 登録\n\n- [ ] US-1.1: 登録できる（出所: チケット）\n");
+  report(directory, "stories", "--result", "done");
+  report(directory, "G1", "--result", "approved", "--input", "OK");
+  write(directory, `${CYCLE}/design/design-delta.md`, "# 設計差分\n\n## 運用する人の行動を変えること\n\nなし\n");
+  report(directory, "design", "--result", "done", "--peak", "200k", "--harm", "中", "--paths", "src/a.ts");
+  assert.equal(report(directory, "build", "--result", "done").step, "candidates");
+  write(directory, ".tmp/hikyaku-pr-through.md", "# x\n\n| 基準 | 確認 |\n|---|---|\n| US-1.1 | t |\n\nビルドの実行: Workflow（エージェント 3 体）\n");
+  return directory;
+}
+
+const skipCandidates = (directory: string) => report(directory, "candidates", "--result", "skipped", "--reason", "同意が要る候補なし");
+
+function openRisk(directory: string, summary = "キャッシュの無効化を遅らせる", type = "risk"): string {
   const output = succeeds(
-    directory, "ledger", "open", phase, "001", "--type", type, "--when", when, "--who", "user",
+    directory, "ledger", "open", "through", "001", "--type", type, "--when", "merge", "--who", "user",
     "--summary", summary, "--premises", "app.data", "--loses", "古いデータを返さない", "--json",
   );
   return (JSON.parse(output) as { record: OpenRecord }).record.id;
 }
 
-function decideByUser(directory: string, id: string, decision = "consented", phase = "build-01"): void {
-  succeeds(directory, "ledger", "decide", phase, id, "001", "--decision", decision, "--by", "user", "--input", "一覧を見て決めた");
+function decideByUser(directory: string, id: string, decision = "consented"): void {
+  succeeds(directory, "ledger", "decide", "through", id, "001", "--decision", decision, "--by", "user", "--input", "一覧を見て決めた");
 }
 
-const PR = "https://github.com/o/r/pull/12";
+const escaped = (id: string) => new RegExp(id.replace(".", "\\."));
 
-test("CLI: 対象が無ければ同意ゲートは現れず、従来どおり pr を完了できる", (t) => {
+test("CLI: 対象が無ければ pr を完了でき、PR の本文を終えたあとに対象が足されても手順を戻さない", (t) => {
   const directory = built(t);
-  upToHandoff(directory);
-  succeeds(directory, "ledger", "open", "build-01", "001", "--type", "question", "--when", "merge", "--who", "user", "--summary", "文言");
-  assert.equal(report(directory, "handoff", "--result", "done").step, "pr");
-  assert.equal(report(directory, "pr", "--result", "done", "--pr", PR).step, "publish");
-  // PR を作ったあとに対象が足されても、承認の無いゲートを PR の前に戻さない（終えた pr をやり直しにしない）
+  assert.equal(skipCandidates(directory).step, "pr");
+  succeeds(directory, "cycle", "close", "001");
+  assert.equal(report(directory, "pr", "--result", "done").step, "publish");
+  // pr を終えたあとに対象が足されても、承認の無いゲートを前に戻さない（終えた pr をやり直しにしない）
   openRisk(directory);
   assert.equal(next(directory).step, "publish");
 });
 
-test("CLI: 対象があると pr の前に同意ゲートが現れ、全項目にユーザーの決定があるまで承認も pr も受け付けない", (t) => {
+test("CLI: 決定の無い対象は G10 が尋ね、サイクルを閉じる前にユーザーの決定を求める", (t) => {
   const directory = built(t);
-  upToHandoff(directory);
   const id = openRisk(directory);
-  const gate = report(directory, "handoff", "--result", "done");
-  assert.deepEqual([gate.kind, gate.step, gate.ask, gate.approval], ["gate", "consent", "deferred-consent", "consent"]);
-  assert.deepEqual(gate.args?.["items"], [id]);
-
-  const before = snapshot(directory);
-  const refused = cli(directory, "step", "report", "build-01", "consent", "001", "--result", "approved", "--input", "一覧を確認した");
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, new RegExp(id.replace(".", "\\.")));
-  assert.match(refused.stderr, /skills\/builder\/steps\/consent\.md/);
-  assert.doesNotMatch(refused.stderr, /ledger decide/);
-  assert.deepEqual(snapshot(directory), before, "承認を記録しない");
-  // 現在地の consent を飛ばして pr は報告できない
-  assert.equal(cli(directory, "step", "report", "build-01", "pr", "001", "--result", "done", "--pr", PR).status, 1);
-
-  // 最新が rejected のままなら承認できない
-  decideByUser(directory, id, "rejected");
-  assert.equal(cli(directory, "step", "report", "build-01", "consent", "001", "--result", "approved", "--input", "OK").status, 1);
-  decideByUser(directory, id, "resolved");
-  assert.equal(report(directory, "consent", "--result", "approved", "--input", "同意した").step, "pr");
-  assert.equal(report(directory, "pr", "--result", "done", "--pr", PR).step, "publish");
-});
-
-test("CLI: 承認のあとに決定の無い対象が足されると、同意ゲートに戻る", (t) => {
-  const directory = built(t);
-  upToHandoff(directory);
-  const first = openRisk(directory);
-  report(directory, "handoff", "--result", "done");
-  decideByUser(directory, first);
-  assert.equal(report(directory, "consent", "--result", "approved", "--input", "同意した").step, "pr");
-  const added = openRisk(directory, "build-01", "merge", "ログの保持を延ばす");
-  const back = next(directory);
-  assert.equal(back.step, "consent");
-  assert.match(back.note ?? "", new RegExp(added.replace(".", "\\.")));
-  assert.equal(cli(directory, "step", "report", "build-01", "pr", "001", "--result", "done", "--pr", PR).status, 1, "現在地は consent");
-  // 足された項目にユーザーの決定が付けば、取り直しの理由は消える
-  decideByUser(directory, added, "decided");
-  assert.equal(next(directory).step, "pr");
-});
-
-test("CLI: 高の異議は受け入れの言葉の無い consented では承認できない", (t) => {
-  const directory = built(t);
-  upToHandoff(directory);
-  // merge@ の異議は ledger open では書けない（ledger object --defer だけが書く。build-18）。記録の形だけを置く
-  const id = "build-01.1-aaaa";
-  writeFileSync(join(directory, BUILD, "decisions.jsonl"), `${JSON.stringify(open(id, {
-    type: "objection", harm: "高", summary: "個人データをログに残す", at: new Date().toISOString(),
-  }))}\n`);
-  report(directory, "handoff", "--result", "done");
+  const gate = skipCandidates(directory);
+  assert.deepEqual([gate.kind, gate.step, gate.approval], ["gate", "G10", "consent"]);
+  assert.match(JSON.stringify(gate.args?.["userItems"]), escaped(id));
+  assert.match(succeeds(directory, "step", "next", "through", "001"), escaped(id), "テキストの directive でも ID が読める");
+  // 現在地の G10 を飛ばして pr は報告できない
+  assert.equal(prRefused(directory).status, 1);
+  const closing = cli(directory, "cycle", "close", "001");
+  assert.equal(closing.status, 1);
+  assert.match(closing.stderr, escaped(id));
+  // ユーザーの決定を記録すれば、尋ねるものが無くなって G10 は手順から外れる
   decideByUser(directory, id);
-  assert.equal(cli(directory, "step", "report", "build-01", "consent", "001", "--result", "approved", "--input", "OK").status, 1);
-  succeeds(directory, "ledger", "decide", "build-01", id, "001", "--decision", "consented", "--by", "user", "--input", "進める", "--accepts", "ログに残ることを受け入れる");
-  assert.equal(report(directory, "consent", "--result", "approved", "--input", "OK").step, "pr");
+  assert.equal(next(directory).step, "pr");
+  succeeds(directory, "cycle", "close", "001");
+  assert.equal(report(directory, "pr", "--result", "done").step, "publish");
 });
 
-test("CLI: 別の単位で記録した merge@build-01 の事項はゲートを出さず、pr の accepts が止める", (t) => {
+test("CLI: merge@through の未決の事項は、pr に来たときに期限が来る", (t) => {
   const directory = built(t);
-  upToHandoff(directory);
-  const id = openRisk(directory, "build-02", "merge@build-01");
-  assert.equal(report(directory, "handoff", "--result", "done").step, "pr");
-  const refused = cli(directory, "step", "report", "build-01", "pr", "001", "--result", "done", "--pr", PR);
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, new RegExp(id.replace(".", "\\.")));
-});
-
-test("CLI: merge@build-01 の未決の事項は、同意ゲートに来たときに期限が来る", (t) => {
-  const directory = built(t);
-  upToHandoff(directory);
   const question = (JSON.parse(succeeds(
-    directory, "ledger", "open", "build-01", "001", "--type", "question", "--when", "merge", "--who", "user", "--summary", "文言", "--json",
+    directory, "ledger", "open", "through", "001", "--type", "question", "--when", "merge", "--who", "ai:through", "--summary", "文言", "--json",
   )) as { record: OpenRecord }).record.id;
-  openRisk(directory);
   const timing = () =>
     ((JSON.parse(succeeds(directory, "ledger", "list", "001", "--json")) as { open: { id: string; timing: string }[] }).open.find((entry) => entry.id === question))?.timing;
   assert.equal(timing(), "pending");
-  report(directory, "handoff", "--result", "done");
+  assert.equal(skipCandidates(directory).step, "pr");
   assert.equal(timing(), "due");
+});
+
+test("CLI: G10 のあとに決定の無い対象が足されると、pr の accepts が止め、その場で示す案内を返す", (t) => {
+  const directory = built(t);
+  assert.equal(skipCandidates(directory).step, "pr");
+  succeeds(directory, "cycle", "close", "001");
+  const id = openRisk(directory);
+  const before = snapshot(directory);
+  const refused = prRefused(directory);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, escaped(id));
+  assert.match(refused.stderr, /ledger consent-list through/);
+  assert.doesNotMatch(refused.stderr, /consent\.md/);
+  assert.deepEqual(snapshot(directory), before, "pr を記録しない");
+  decideByUser(directory, id, "decided");
+  assert.equal(report(directory, "pr", "--result", "done").step, "publish");
+});
+
+test("CLI: 高の異議は受け入れの言葉の無い consented では pr を完了できない", (t) => {
+  const directory = built(t);
+  // merge@ の異議は ledger open では書けない。記録の形だけを置く
+  const id = "through.9-aaaa";
+  const path = join(directory, CYCLE, "decisions.jsonl");
+  writeFileSync(path, `${readFileSync(path, "utf8")}${JSON.stringify(open(id, {
+    type: "objection", harm: "高", summary: "個人データをログに残す", at: new Date().toISOString(),
+  }))}\n`);
+  decideByUser(directory, id);
+  assert.equal(skipCandidates(directory).step, "pr", "決定のある項目は G10 を出さない");
+  succeeds(directory, "cycle", "close", "001");
+  const refused = prRefused(directory);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, escaped(id));
+  succeeds(directory, "ledger", "decide", "through", id, "001", "--decision", "consented", "--by", "user", "--input", "進める", "--accepts", "ログに残ることを受け入れる");
+  assert.equal(report(directory, "pr", "--result", "done").step, "publish");
 });
 
 // ---------------------------------------------------------------------------
 // ledger consent-list / pr-section
 
 test("ledger consent-list: 1項目3行と決定の状態の見出し、--full で全文、--json で項目と決定", (t) => {
-  const directory = built(t);
-  assert.match(succeeds(directory, "ledger", "consent-list", "build-01", "001"), /同意する項目はありません。\n決定が足りない項目: なし/);
+  const directory = started(t);
+  assert.match(succeeds(directory, "ledger", "consent-list", "through", "001"), /同意する項目はありません。\n決定が足りない項目: なし/);
   const a = openRisk(directory);
-  const b = openRisk(directory, "architect", "merge@build-01", "移行を後回しにする");
-  decideByUser(directory, b, "consented", "build-01");
+  const b = openRisk(directory, "移行を後回しにする");
+  decideByUser(directory, b);
   const before = snapshot(directory);
-  const text = succeeds(directory, "ledger", "consent-list", "build-01", "001");
+  const text = succeeds(directory, "ledger", "consent-list", "through", "001");
   assert.match(text, /2 件（決定が足りない 1 件）/);
   assert.match(text, new RegExp(`${a.replace(".", "\\.")}（受け入れたリスク）\\[決定なし\\]\\n  受け入れたリスク: キャッシュの無効化を遅らせる\\n  拠り所の前提: app\\.data\\n  失うもの: 古いデータを返さない`));
   assert.match(text, new RegExp(`${b.replace(".", "\\.")}（受け入れたリスク）\\[決定あり（consented）\\]`));
   assert.doesNotMatch(text, /記録した単位/);
   assert.match(text, new RegExp(`\\n決定が足りない項目: ${a.replace(".", "\\.")}\\n?$`), "最後の行に決定が足りない項目");
-  const full = succeeds(directory, "ledger", "consent-list", "build-01", "001", "--full");
-  assert.match(full, /いつ: merge@build-01/);
-  assert.match(full, /記録した単位: architect/);
-  assert.match(full, /決定: .* consented（ユーザー・build-01） 答え「一覧を見て決めた」/);
-  const json = JSON.parse(succeeds(directory, "ledger", "consent-list", "build-01", "001", "--json")) as {
+  const full = succeeds(directory, "ledger", "consent-list", "through", "001", "--full");
+  assert.match(full, /いつ: merge@through/);
+  assert.match(full, /記録した単位: through/);
+  assert.match(full, /決定: .* consented（ユーザー・through） 答え「一覧を見て決めた」/);
+  const json = JSON.parse(succeeds(directory, "ledger", "consent-list", "through", "001", "--json")) as {
     items: { id: string; decided: boolean; premises: string[]; loses: string; decisions: unknown[] }[]; undecided: string[];
   };
-  // 並びは記録の読み順（作業単位のディレクトリ順: design が build-01 より前）
-  assert.deepEqual(json.items.map((entry) => [entry.id, entry.decided, entry.decisions.length]), [[b, true, 1], [a, false, 0]]);
-  assert.deepEqual(json.items[1]?.premises, ["app.data"]);
+  assert.deepEqual(json.items.map((entry) => [entry.id, entry.decided, entry.decisions.length]), [[a, false, 0], [b, true, 1]]);
+  assert.deepEqual(json.items[0]?.premises, ["app.data"]);
   assert.deepEqual(json.undecided, [a]);
   assert.deepEqual(snapshot(directory), before, "書き込まない");
 });
 
 test("ledger pr-section: 中身のある節だけを出し、どれも無ければ空", (t) => {
-  const directory = built(t);
-  assert.equal(succeeds(directory, "ledger", "pr-section", "build-01", "001").trim(), "");
+  const directory = started(t);
+  assert.equal(succeeds(directory, "ledger", "pr-section", "through", "001").trim(), "");
   const accepted = openRisk(directory);
   decideByUser(directory, accepted);
-  const undecided = openRisk(directory, "build-01", "merge", "ログの保持を延ばす");
-  const rejected = openRisk(directory, "build-02", "merge@build-02", "退けた案");
-  decideByUser(directory, rejected, "rejected", "build-02");
+  const undecided = openRisk(directory, "ログの保持を延ばす");
+  const rejected = openRisk(directory, "退けた案");
+  decideByUser(directory, rejected, "rejected");
   const question = (JSON.parse(succeeds(
-    directory, "ledger", "open", "build-01", "001", "--type", "provisional", "--when", "merge", "--who", "user", "--summary", "暫定の文言", "--json",
+    directory, "ledger", "open", "through", "001", "--type", "provisional", "--when", "merge", "--who", "user", "--summary", "暫定の文言", "--json",
   )) as { record: OpenRecord }).record.id;
-  const resolvedLater = openRisk(directory, "build-02", "merge@build-02", "後で解決");
-  decideByUser(directory, resolvedLater, "rejected", "build-02");
-  decideByUser(directory, resolvedLater, "resolved", "build-02");
+  const resolvedLater = openRisk(directory, "後で解決");
+  decideByUser(directory, resolvedLater, "rejected");
+  decideByUser(directory, resolvedLater, "resolved");
 
   const before = snapshot(directory);
-  const text = succeeds(directory, "ledger", "pr-section", "build-01", "001");
-  const order = ["## 受け入れたリスク（事後同意）", "**同意の決定が無い項目**", "## 未解決の退け", "## マージの前に決める事項"].map((heading) => text.indexOf(heading));
+  const text = succeeds(directory, "ledger", "pr-section", "through", "001");
+  const order = ["## 受け入れたリスク（マージの前の同意）", "**同意の決定が無い項目**", "## 未解決の退け", "## マージの前に決める事項"].map((heading) => text.indexOf(heading));
   assert.ok(order.every((index, i) => index !== -1 && (i === 0 || index > (order[i - 1] ?? 0))), text);
   const acceptedPart = text.slice(0, text.indexOf("**同意の決定が無い項目**"));
-  assert.match(acceptedPart, new RegExp(accepted.replace(".", "\\.")));
-  assert.doesNotMatch(acceptedPart, new RegExp(undecided.replace(".", "\\.")), "決定の無い項目を「受け入れた」の下に出さない");
-  assert.match(text.slice(text.indexOf("## 未解決の退け")), new RegExp(rejected.replace(".", "\\.")));
-  assert.doesNotMatch(text, new RegExp(resolvedLater.replace(".", "\\.")), "resolved で消える");
-  assert.match(text.slice(text.indexOf("## マージの前に決める事項")), new RegExp(question.replace(".", "\\.")));
+  assert.match(acceptedPart, escaped(accepted));
+  assert.doesNotMatch(acceptedPart, escaped(undecided), "決定の無い項目を「受け入れた」の下に出さない");
+  const undecidedPart = text.slice(text.indexOf("**同意の決定が無い項目**"), text.indexOf("## 未解決の退け"));
+  assert.match(undecidedPart, escaped(undecided));
+  assert.doesNotMatch(undecidedPart, escaped(rejected), "退けた項目は未解決の退けにだけ出す");
+  assert.match(text.slice(text.indexOf("## 未解決の退け")), escaped(rejected));
+  assert.match(text.slice(text.indexOf("## マージの前に決める事項")), escaped(question));
   assert.doesNotMatch(text, /## 期限を過ぎた事項/);
-  const json = JSON.parse(succeeds(directory, "ledger", "pr-section", "build-01", "001", "--json")) as Record<string, unknown>;
-  assert.deepEqual([json["accepted"], json["undecided"], json["rejected"], json["beforeMerge"], json["overdue"]], [[accepted], [undecided], [rejected], [question], []]);
+  const json = JSON.parse(succeeds(directory, "ledger", "pr-section", "through", "001", "--json")) as Record<string, unknown>;
+  assert.deepEqual([json["accepted"], json["undecided"], json["rejected"], json["beforeMerge"], json["overdue"]], [[accepted, resolvedLater], [undecided], [rejected], [question], []]);
   assert.equal(json["section"], text.trimEnd());
   assert.equal(json["markdown"], undefined, "本文は section の1つだけ");
   assert.deepEqual(snapshot(directory), before, "書き込まない");
 });
 
-test("ledger pr-section: 期限を過ぎた未決の事項をサイクル全体から出す", (t) => {
+test("ledger pr-section: 期限を過ぎた未決の事項を出す", (t) => {
   const directory = built(t);
-  const overdue = (JSON.parse(succeeds(
-    directory, "ledger", "open", "build-02", "001", "--type", "question", "--when", "phase:plan", "--who", "user", "--summary", "企画の問い", "--json",
-  )) as { record: OpenRecord }).record.id;
-  // 後のフェーズ（architect）の記録で phase:plan は過ぎる
-  write(directory, `${CYCLE}/design/progress.jsonl`, `${JSON.stringify({ at: new Date(Date.now() + 1000).toISOString(), skill: "architect", step: "survey", result: "done" })}\n`);
-  const text = succeeds(directory, "ledger", "pr-section", "build-01", "001");
+  // 過ぎたゲート（G1）を期限にした事項
+  const path = join(directory, CYCLE, "decisions.jsonl");
+  const overdue = "through.9-aaaa";
+  writeFileSync(path, `${readFileSync(path, "utf8")}${JSON.stringify(open(overdue, { type: "question", when: "gate:G1@through", summary: "企画の問い", at: "2026-01-01T00:00:00.000Z" }))}\n`);
+  const text = succeeds(directory, "ledger", "pr-section", "through", "001");
   assert.match(text, /## 期限を過ぎた事項/);
-  assert.match(text, new RegExp(overdue.replace(".", "\\.")));
+  assert.match(text, escaped(overdue));
 });

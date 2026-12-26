@@ -6,7 +6,7 @@
  * 追記しかしないので、書き換えの途中で壊れることも、無効になった記録を消すことも無い。
  * 人間が読むことは想定しない（表示は step status が整形する）。
  *
- * ファイルは作業単位のディレクトリ（build-NN/ など）に置き、成果物と一緒にコミットする。
+ * ファイルは作業単位のディレクトリ（サイクルの直下・patches/{YYYYMM}/{slug}/・HIKYAKU_ROOT の直下）に置き、成果物と一緒にコミットする。
  * 別のセッション・別のマシンから再開したときも、ここから続きを導出できる。
  *
  * PR を作ったあとの記録（publish）だけは、同じディレクトリのローカルの記録（progress.local.jsonl）に書き、
@@ -18,23 +18,21 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
-import { appendJsonl, parseJsonl, readJsonl } from "./jsonl.mts";
+import { appendJsonl, readJsonl } from "./jsonl.mts";
 
 export const PROGRESS_FILE = "progress.jsonl";
 /** コミットしない記録（publish）。git の除外に入れる */
 export const LOCAL_PROGRESS_FILE = "progress.local.jsonl";
 
-/**
- * handover は、ビルドの途中でセッションを切り替えたこと（builder の implement に入る前）。
- * そのステップは完了にせず、新しいセッションが同じステップから続ける
- */
-export type StepResult = "done" | "skipped" | "approved" | "rejected" | "failed" | "handover";
-export const STEP_RESULTS: StepResult[] = ["done", "skipped", "approved", "rejected", "failed", "handover"];
+export type StepResult = "done" | "skipped" | "approved" | "rejected" | "failed";
+export const STEP_RESULTS: StepResult[] = ["done", "skipped", "approved", "rejected", "failed"];
+/** 以前の版の記録にある結果（セッションの切り替え）。読むだけで、報告はできない。完了にも失敗にも数えない */
+export type LegacyResult = "handover";
+const LEGACY_RESULTS: string[] = ["handover" satisfies LegacyResult];
 
 /**
  * 同じ作業単位で、そのスキルの手順を最初から回し直す区切り（step restart）。
- * これより前の記録は現在地の導出に使わない。architect の追加設計や、内部スキルの
- * 2回目以降の呼び出しで使う。古い記録は消さずに残る
+ * これより前の記録は現在地の導出に使わない。init の移行の回（--round migrate）で使う。古い記録は消さずに残る
  */
 export const RESTART = "restart";
 export const RESTART_STEP = "*";
@@ -47,10 +45,10 @@ export const FEEDBACK_STEP = "pr-feedback";
 
 export interface ProgressEvent {
   at: string;
-  /** 報告したスキル（builder / build-manager など） */
+  /** 報告したスキル（init / through / patch。以前の版の記録には planner などもある） */
   skill: string;
   step: string;
-  result: StepResult | typeof RESTART;
+  result: StepResult | typeof RESTART | LegacyResult;
   /** スキップ・失敗の理由 */
   reason?: string;
   /** ゲートでのユーザーの答え */
@@ -60,30 +58,19 @@ export interface ProgressEvent {
    * 確認として受けた承認では足りないと分かるように残す（G10）。無い記録は種類が分からない
    */
   approval?: "consent" | "confirm";
-  /** step restart で始めた回の種類（architect の return / add など）。スキルが定義で読む */
+  /** step restart で始めた回の種類（init の migrate）。スキルが定義で読む */
   round?: string;
-  /** 報告で添えた予測ピーク（トークン。plan / plan-review） */
+  /** 報告で添えた予測ピーク（トークン。サイクルの design・patch の scope） */
   peak?: number;
   /**
-   * 害の重さの申告（architect の options の done。G3 に提示するすべての案のうち最も重い害）。
-   * 読む側（steps/architect.mts）は、高・中以外の値を欠けとして扱う
+   * 害の重さの申告（サイクルの design の done。設計のうち最も重い害）。
+   * 読む側（steps/design-consent.mts）は、高・中以外の値を欠けとして扱う
    */
   harm?: "高" | "中";
-  /** 触れるパスの申告（options の done。全案が触れるパスの glob の和） */
+  /** 触れるパスの申告（design の done。設計が触れるパスの glob） */
   paths?: string[];
-  /**
-   * planner の G1 の承認で提示した事後同意（[consent] deferred）の値。step report が設定から読んで書く
-   * （LLM の引数では受け取らない）。提示のあとに書き換えた値は false（deferred-consent.mts の g1ConsentRecord）
-   */
-  deferredConsent?: boolean;
   /** patch の P1 の承認で提示した、decisions・constraints の文面（diff の行）。書いた差分がこの範囲なら、P2 で尋ね直さない */
   agreedText?: string;
-  /**
-   * 中間レビューの指摘の件数と、そのうち成果物に反映した件数（countsFindings のステップの done）。
-   * 採らなかった指摘（主観的として無視したものも）は findings − adopted。集計は review findings が行う
-   */
-  findings?: number;
-  adopted?: number;
   /** 報告で添えた PR（URL か番号。pr ステップ） */
   pr?: string;
   /** PR を作ったあとの修正の記録（step feedback）が拾った指摘の出どころ（レビューコメントの URL など） */
@@ -116,11 +103,6 @@ export function readProgress(unitDirectory: string): ProgressEvent[] {
     .map(({ event }) => event);
 }
 
-/** git show などで読んだログの中身を読む（readProgress と同じく、壊れた行はエラー） */
-export function parseProgress(text: string, source: string): ProgressEvent[] {
-  return parseJsonl(text, source, isEvent, PROGRESS_LABELS);
-}
-
 const PROGRESS_LABELS = {
   writer: "progress.jsonl は hikyaku step report だけが追記します。",
   shape: "進捗のイベント",
@@ -133,7 +115,7 @@ function isEvent(value: unknown): value is ProgressEvent {
     typeof record["at"] === "string" &&
     typeof record["skill"] === "string" &&
     typeof record["step"] === "string" &&
-    (STEP_RESULTS.includes(record["result"] as StepResult) || record["result"] === RESTART)
+    (STEP_RESULTS.includes(record["result"] as StepResult) || record["result"] === RESTART || LEGACY_RESULTS.includes(record["result"] as string))
   );
 }
 

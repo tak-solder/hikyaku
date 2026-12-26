@@ -1,32 +1,28 @@
 /**
- * 通し実行（PLAN から CLOSE までを1つのセッションで進め、ビルドはサブエージェントに任せる経路）の判定。
+ * サイクル（PLAN から CLOSE までを1つのセッションで進め、ビルドはサブエージェントに任せる）を進められるかの判定。
  *
- * できるかを決めるのはここだけ（start through と、through の fit）。
+ * 決めるのはここだけ（start through と、through の fit）。
  * 状態は保存せず、記録（サイクル直下の progress.jsonl）と作業ツリーから導く。
  *
- *   始める前  フェーズごとの経路でまだ始めておらず、1つのセッションと1本の PR で終えられるサイクルか
- *   設計の後  ビルドの予測ピークが見積もりの上限に収まり、並行サイクルの設計と触れるパスが重ならないか
+ *   始める前  終えていないサイクルで、v3 の経路で設計かビルドを始めておらず、依存しているサイクルが終わっているか
+ *   設計の後  ビルドの予測ピークが上限に収まり、並行サイクルの設計と触れるパスが重ならないか
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { draftPath } from "./patch-agreement.mts";
-import { parseBranch } from "./branch.mts";
 import type { ResolvedConfig } from "./config.mts";
-import { cycleDir, cycleDirName, loadCycles } from "./cycles.mts";
+import { cycleDir, cycleDirName, dependencyTarget, loadCycles } from "./cycles.mts";
 import { definedCriteria } from "./traceability.mts";
-import { gitSync } from "./git.mts";
 import { consentDecided, readLedger } from "./ledger.mts";
-import { RETURN_FILE } from "./phase.mts";
+import { isLegacyCycle, LEGACY_NOTICE } from "./phase.mts";
 import { readProgress, RESTART, type ProgressEvent } from "./progress.mts";
 import { overlaps, repositoryFiles, touchedPaths } from "./risk.mts";
 import { measureCurrent } from "./session.mts";
-import { isSpikeCycle } from "./spike.mts";
-import { loadTasklist } from "./tasklist.mts";
 import { formatK } from "./tokens.mts";
 import type { CycleContext } from "./workspace.mts";
 
-/** 通し実行の始めから PR までに、メインの文脈が増える見込み（ビルドはサブエージェントなので入らない） */
+/** 始めから PR までに、メインの文脈が増える見込み（ビルドはサブエージェントなので入らない） */
 export const MAIN_GROWTH = 80_000;
 
 const DESIGN_DOCUMENTS = ["design-delta.md", "contracts.md"];
@@ -44,89 +40,47 @@ function lastResult(events: ProgressEvent[], step: string): string | undefined {
 
 const throughEvents = (cycleDirectory: string): ProgressEvent[] => eventsOf(cycleDirectory, "through");
 
-/** 通し実行の途中か終えたか。フェーズごとの経路に切り替えた（fit を skipped）サイクルは含めない */
-export function throughActive(cycleDirectory: string): boolean {
-  const events = throughEvents(cycleDirectory);
-  return events.length > 0 && lastResult(events, "fit") !== "skipped";
-}
-
-/** フェーズごとの経路に切り替えたか */
-export function throughAbandoned(cycleDirectory: string): boolean {
-  return lastResult(throughEvents(cycleDirectory), "fit") === "skipped";
-}
-
-/** 通し実行の記録があり、PR の公開まで終えていないか */
+/** サイクルの記録があり、PR の公開まで終えていないか */
 export function throughUnpublished(events: ProgressEvent[]): boolean {
   const own = events.filter((event) => event.skill === "through");
-  return own.length > 0 && lastResult(own, "publish") !== "done" && lastResult(own, "fit") !== "skipped";
+  return own.length > 0 && lastResult(own, "publish") !== "done";
 }
 
-/** 企画をフェーズごとの経路（planner）で終え、要件に合意しているか。通し実行は設計から始める */
+/** v3 の planner で企画を終え、要件に合意しているか。その場合は設計から始める */
 export function plannedBefore(cycleDirectory: string): boolean {
   return lastResult(eventsOf(join(cycleDirectory, "planning"), "planner"), "G1") === "approved";
 }
 
-/**
- * 通し実行から切り替えたサイクルの、planner の記録。通し実行で終えた企画（要件の作成と G1）を planner の手順として読み、
- * 残り（振り返り・PR）から続けられるようにする
- */
-export function inheritPlanning(cycleDirectory: string, events: ProgressEvent[]): ProgressEvent[] {
-  if (!throughAbandoned(cycleDirectory) || events.some((event) => event.skill === "planner" && event.step === "G1")) return events;
-  const through = throughEvents(cycleDirectory);
-  const stories = through.findLast((event) => event.step === "stories" && event.result === "done");
-  const agreed = through.findLast((event) => event.step === "G1" && event.result === "approved");
-  if (stories === undefined || agreed === undefined) return events;
-  const done = (["inputs", "scope", "user-stories"] as const).map((step): ProgressEvent => ({ at: stories.at, skill: "planner", step, result: "done" }));
-  const review: ProgressEvent = { at: stories.at, skill: "planner", step: "review", result: "skipped", reason: "通し実行で企画を終えた" };
-  return [...done, review, { ...agreed, skill: "planner" }, ...events];
-}
-
-export interface ThroughFit {
+export interface CycleFit {
   fit: boolean;
-  /** できない理由。空なら通し実行にできる */
+  /** 進められない理由。空なら進められる */
   reasons: string[];
-  /** 通し実行で扱いが変わる、ユーザーに伝えること */
+  /** ユーザーに伝えること */
   notices: string[];
 }
 
 /** 始める前の判定。もう始めている（再開）なら、始められるかは問い直さない */
-export function throughFit(config: ResolvedConfig, cycle: CycleContext): ThroughFit {
+export function cycleFit(config: ResolvedConfig, cycle: CycleContext): CycleFit {
   const reasons: string[] = [];
   const notices: string[] = [];
-  const stop = (reason: string): ThroughFit => ({ fit: false, reasons: [reason], notices });
-  if (throughAbandoned(cycle.directory)) return stop("フェーズごとの経路に切り替えています");
   const events = throughEvents(cycle.directory);
-  if (cycle.record.status !== "active" && !(cycle.record.status === "closed" && throughUnpublished(events))) return stop(`サイクルは ${cycle.record.status} です`);
+  if (cycle.record.status !== "active" && !(cycle.record.status === "closed" && throughUnpublished(events))) {
+    return { fit: false, reasons: [`サイクルは ${cycle.record.status} です`], notices };
+  }
+  if (isLegacyCycle(cycle.directory)) return { fit: false, reasons: [LEGACY_NOTICE], notices };
   if (events.length > 0) return { fit: true, reasons, notices };
 
-  if (eventsOf(join(cycle.directory, "planning"), "planner").length > 0 && !plannedBefore(cycle.directory)) reasons.push("企画をフェーズごとの経路で進めています");
-  if (existsSync(join(cycle.directory, RETURN_FILE))) reasons.push("差し戻し中です");
-  if (isSpikeCycle(cycle.directory)) reasons.push("スパイクのサイクルです");
-  if (loadTasklist(cycle.directory).length > 0 || eventsOf(join(cycle.directory, "design"), "architect").length > 0) {
-    reasons.push("設計をフェーズごとの経路で始めています");
-  } else {
-    const started = startedBranches(config, cycle.name);
-    if (started.length > 0) reasons.push(`フェーズごとの経路のブランチがあります（${started.join(", ")}）`);
-  }
-  if (cycle.record.profile === "thorough") reasons.push("profile が thorough です（途中の確認をすべてユーザーが行う）");
-  const waits = loadCycles(config.hikyakuRoot).filter((record) => record.status === "active" && cycle.record.dependsOn.includes(record.id));
+  // 依存列は ID のほか、ディレクトリ名や slug でも書かれうる（cycle status と同じく、解決した ID で比べる）
+  const records = loadCycles(config.hikyakuRoot);
+  const depends = new Set(cycle.record.dependsOn.map((value) => dependencyTarget(records, value)?.id ?? value));
+  const waits = records.filter((record) => record.status === "active" && depends.has(record.id));
   if (waits.length > 0) reasons.push(`依存しているサイクルが終わっていません（${waits.map(cycleDirName).join(", ")}）`);
+  // 足りなくなっても、新しいセッションで続きから再開できるので止めない
   const tokens = measureCurrent(process.env).tokens;
   if (tokens !== undefined && tokens + MAIN_GROWTH > config.context.limit) {
-    reasons.push(`このセッションの文脈（${formatK(tokens)}）に通し実行の見込み（${formatK(MAIN_GROWTH)}）を足すと、上限（${formatK(config.context.limit)}）を超えます。新しいセッションでなら始められます`);
+    notices.push(`このセッションの文脈（${formatK(tokens)}）は、PR までに上限（${formatK(config.context.limit)}）を超える見込みです。新しいセッションで始めるほうが安く済みます`);
   }
-  if (config.review.code.provider.provider === "codex") notices.push("コードレビューは [review] の codex ではなく、サブエージェントが1回行います");
   return { fit: reasons.length === 0, reasons, notices };
-}
-
-/** そのサイクルの、フェーズごとの経路のブランチ（ローカルと追跡参照） */
-function startedBranches(config: ResolvedConfig, cycle: string): string[] {
-  const refs = gitSync(config.repoRoot, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"]) ?? "";
-  const names = refs.split("\n").map((ref) => ref.replace(/^refs\/(heads|remotes\/origin)\//, ""));
-  return [...new Set(names)].filter((name) => {
-    const parsed = parseBranch(config.branch, name);
-    return parsed?.cycle === cycle && (parsed.phase === "architect" || parsed.phase.startsWith("build-"));
-  });
 }
 
 /** 設計のあとの判定 */
@@ -138,7 +92,7 @@ export interface DesignFit {
 }
 
 export function designFit(config: ResolvedConfig, cycle: CycleContext, peak: number | undefined, declared: string[]): DesignFit {
-  const limit = config.peakBands.estimateLimit;
+  const limit = config.context.limit;
   const own = [...declared, ...documentPaths(join(cycle.directory, "design"))];
   const overlapping: string[] = [];
   let files: string[] | undefined;
@@ -153,7 +107,7 @@ export function designFit(config: ResolvedConfig, cycle: CycleContext, peak: num
     if (hits.length > 0) overlapping.push(`${cycleDirName(record)}: ${[...new Set(hits)].join(", ")}`);
   }
   return {
-    ...(peak !== undefined && peak > limit ? { overPeak: `ビルドの予測ピーク（${formatK(peak)}）が、見積もりの上限（${formatK(limit)}）を超えています` } : {}),
+    ...(peak !== undefined && peak > limit ? { overPeak: `ビルドの予測ピーク（${formatK(peak)}）が、上限（${formatK(limit)}）を超えています。ビルドを分け直してください` } : {}),
     overlapping,
   };
 }
@@ -186,7 +140,8 @@ const KEPT_DOCUMENTS = new Set([
 
 /**
  * 残すと決めたもの以外の文書がサイクルに無いか。読む人の決まっていない文書は、書く費用と、後の手順が読み直す費用だけが残る。
- * 企画をフェーズごとの経路で終えたサイクルの planning/ と、サイクルに属す patch の記録は、通し実行が書いたものではないので見ない
+ * v3 の planner で企画を終えたサイクルの planning/ と、以前の版がサイクルの下に置いた patch の記録（patches/）は、
+ * サイクルの手順が書いたものではないので見ない
  */
 export function extraDocumentsProblem(cycle: CycleContext): string | undefined {
   const planned = plannedBefore(cycle.directory);
@@ -195,7 +150,7 @@ export function extraDocumentsProblem(cycle: CycleContext): string | undefined {
     .map((entry) => relative(cycle.directory, join(entry.parentPath, entry.name)).split("\\").join("/"))
     .filter((path) => !KEPT_DOCUMENTS.has(path) && !path.startsWith("patches/") && !(planned && path.startsWith("planning/")));
   if (extra.length === 0) return undefined;
-  return `通し実行で残さない文書がサイクルにあります: ${extra.sort().join(", ")}。要る中身を PR の本文か design-delta.md に移して消してください`;
+  return `サイクルに残さない文書があります: ${extra.sort().join(", ")}。要る中身を PR の本文か design-delta.md に移して消してください`;
 }
 
 /** PR の本文の下書き（リポジトリルートからの相対パス） */
