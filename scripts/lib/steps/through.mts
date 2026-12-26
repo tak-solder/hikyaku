@@ -1,5 +1,5 @@
 /**
- * through（通し実行）のステップ。企画から PR までを、1つのセッションが進める。
+ * through（サイクル）のステップ。企画から PR までを、1つのセッションが進める。
  *
  * ステップは、次に判断が要る点（ユーザーへの問い・ゲート）までのまとまりで分ける。まとまりの中では報告しない
  * （報告のたびに全文脈を読み直すため）。手順書は段階ごとに1ファイル（manual）で、
@@ -7,7 +7,7 @@
  *
  *   - 確認だけの回では止まらない。G4・G10 は同意が要る回だけ手順に入り、確認の中身は PR に並べる
  *   - 記録（progress.jsonl・decisions.jsonl）はサイクルの直下に1つずつ置く。段階ごとに分けない
- *   - 企画を planner で終えたサイクルでは、設計から始める
+ *   - 企画を v3 の planner で終えたサイクルでは、設計から始める
  *   - 永続ドキュメントは pr のステップで、コードと同じ PR に書く。decisions・constraints に触れる差分は、
  *     G10 の同意が無ければ G10 が現れて pr を報告できない
  */
@@ -19,7 +19,7 @@ import type { ProgressEvent } from "../progress.mts";
 import { docChanges } from "../promotions.mts";
 import { acceptanceProblem, designFit, extraDocumentsProblem, plannedBefore, storiesProblem, type DesignFit } from "../through.mts";
 import { docReviewProblem } from "../doc-review.mts";
-import { designConsent } from "./architect.mts";
+import { designConsent, type DesignContext } from "./design-consent.mts";
 import { consentProblem } from "./consent.mts";
 import { currentEvents, type SkillSteps, type StepContext } from "./engine.mts";
 import { publicationStep } from "./publication.mts";
@@ -32,20 +32,9 @@ function latest(ctx: StepContext, step: string): ProgressEvent | undefined {
   return own(ctx, step).at(-1);
 }
 
-const designViews = new WeakMap<object, StepContext>();
-
-/**
- * 設計の報告を、architect の options と design-delta の報告として読む文脈。G3・G4 の同意の条件を
- * architect と同じ関数で判定するため（events ごとに1つ。architect 側の結果の使い回しが events で引くため）
- */
-export function designView(ctx: StepContext): StepContext {
-  const cached = designViews.get(ctx.events);
-  if (cached !== undefined) return cached;
-  const design = own(ctx, "design").findLast((event) => event.result === "done");
-  const events = design === undefined ? [] : ["options", "design-delta"].map((step) => ({ ...design, skill: "architect", step }));
-  const view = { ...ctx, unitDirectory: join(ctx.unitDirectory, "design"), events };
-  designViews.set(ctx.events, view);
-  return view;
+/** 設計の同意の判定に渡す文脈（gate brief G4 も同じものを使う） */
+export function designContext(ctx: StepContext): DesignContext {
+  return { config: ctx.config, directory: join(ctx.unitDirectory, "design"), design: own(ctx, "design").findLast((event) => event.result === "done") };
 }
 
 const fitCache = new WeakMap<object, DesignFit>();
@@ -81,7 +70,7 @@ function pendingConsent(ctx: StepContext): Pending {
   const cached = pendingCache.get(ctx.events);
   if (cached !== undefined) return cached;
   const problems: string[] = [];
-  const changes = docChanges(ctx.config, ctx.unitDirectory, false, "through");
+  const changes = docChanges(ctx.config, ctx.unitDirectory, "through");
   if (typeof changes === "string") problems.push(changes);
   let items: string[] = [];
   if (ctx.cycle.record.status === "active") {
@@ -105,7 +94,7 @@ const merged = consentProblem("through");
 
 /** 段階ごとの手順書（skills/ からのパス） */
 function manualOf(stage: string, steps: string[]): Record<string, string> {
-  return Object.fromEntries(steps.map((step) => [step, `planner/references/through/${stage}.md`]));
+  return Object.fromEntries(steps.map((step) => [step, `cycle/references/${stage}.md`]));
 }
 
 const cycleOf = (ctx: StepContext): string => ctx.cycle?.name ?? "C";
@@ -121,14 +110,6 @@ export const THROUGH_STEPS: SkillSteps = {
     ...manualOf("close", ["candidates", "G10", "pr", "publish"]),
   },
   unit: (phase) => (phase === "through" ? "" : undefined),
-  stop: (ctx) =>
-    latest(ctx, "fit")?.result === "skipped"
-      ? [
-          `フェーズごとの経路に切り替えました（${latest(ctx, "fit")?.reason ?? "理由なし"}）。`,
-          "企画の PR をまだ作っていなければ、コミットしてから start plan と step next plan で企画の残りの手順（PR まで）を行ってください。",
-          "そのあとは、フェーズごとに新しいセッションを開き、/hikyaku:architect → /hikyaku:builder → /hikyaku:close-cycle の順に進めます。design/design-delta.md は設計の下書きとして読めます。",
-        ].join("\n")
-      : undefined,
   steps: [
     {
       id: "stories",
@@ -165,17 +146,16 @@ export const THROUGH_STEPS: SkillSteps = {
       declaresRisk: true,
     },
     {
-      // 設計して初めて分かる「通し実行にできない」条件。当たった回だけ手順に入る
+      // 設計して初めて分かる、このまま進められない条件。当たった回だけ手順に入る
       id: "fit",
       kind: "run",
-      title: "通し実行を続けられるかの判定",
+      title: "ビルドの大きさと、並行するサイクルとの重なり",
       when: (ctx) => {
         if (own(ctx, "fit").length > 0) return true;
         if (movedOn(ctx)) return false;
         const fit = fitOf(ctx);
         return fit.overPeak !== undefined || fit.overlapping.length > 0;
       },
-      skippable: true,
       accepts: (ctx) => fitOf(ctx).overPeak,
       args: (ctx) => ({ overPeak: fitOf(ctx).overPeak ?? false, overlapping: fitOf(ctx).overlapping }),
     },
@@ -183,12 +163,13 @@ export const THROUGH_STEPS: SkillSteps = {
       id: "G4",
       kind: "gate",
       title: "設計の同意",
-      // 同意の条件は architect の G3・G4 と同じ。ビルドを終えたら見直さない（宣言や文書の変更で戻さない）
+      // 同意の条件は designConsent が決める。ビルドを終えたら見直さない（宣言や文書の変更で戻さない）
       consent: (ctx) => {
         if (own(ctx, "design").every((event) => event.result !== "done") || own(ctx, "build").some((event) => event.result === "done")) return false;
-        const reason = designConsent(designView(ctx));
+        const reason = designConsent(designContext(ctx));
         return reason === undefined ? false : { timing: "now", reason };
       },
+      // 確認だけの回では止まらない
       enabled: () => false,
       reworks: "design",
       ask: "G4",

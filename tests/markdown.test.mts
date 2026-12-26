@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseTables, renderTable, replaceTable, upsertMarkerBlock } from "../scripts/lib/markdown.mts";
+import { parseTables, renderTable, upsertMarkerBlock } from "../scripts/lib/markdown.mts";
 
 test("Markdown: エスケープされた | を含むセルを列ずれなく読み書きする", () => {
   const headers = ["title", "issue", "PR"];
@@ -16,14 +16,6 @@ test("Markdown: 表の直後に続く | を含む本文は取り込まない", (
   assert.equal(tables.length, 1);
   assert.deepEqual(tables[0]?.rows, [["001", "active"]]);
   assert.equal(tables[0]?.endLine, 2);
-});
-
-test("Markdown: テーブル差し替えで前後の手書き本文を保持する", () => {
-  const source = "# 索引\n\n| ID |\n| --- |\n| 001 |\n\n手書きの注記\n";
-  const table = parseTables(source)[0];
-  assert.ok(table);
-  const replacement = renderTable(["ID"], [["002"]]);
-  assert.equal(replaceTable(source, table, replacement), `# 索引\n\n${replacement}\n\n手書きの注記\n`);
 });
 
 test("Markdown: マーカーブロック更新は冪等で前後の本文を保持する", () => {

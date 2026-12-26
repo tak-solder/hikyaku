@@ -20,7 +20,7 @@ const run = promisify(execFile);
 
 const FOOTER = [
   "---",
-  "この issue は Hikyaku が PLAN の時点のリポジトリから生成しました（片方向投影）。ビルドの進捗はここに反映されません。",
+  "この issue は Hikyaku がリポジトリから生成しました（片方向投影）。サイクルの進捗はここに反映されません。",
   "**正はリポジトリ側です。** `hikyaku external sync` で起票し直すと、ここでの編集は上書きされます。",
 ];
 
@@ -46,19 +46,18 @@ function cycleLocation(config: ResolvedConfig, cycleName: string, filesRepositor
 /**
  * サイクルの issue の本文。
  *
- * ビルドの一覧と進捗は載せない。ビルドごとに同期しないので、載せると古い表示が残り続ける。
- * 進捗の正は各ビルドの完了の記録で、ここからはサイクルのディレクトリへのリンクだけを張る。
+ * 進捗は載せない。同期しないので、載せると古い表示が残り続ける。
+ * 進捗の正はリポジトリの記録（progress.jsonl）で、ここからはサイクルのディレクトリへのリンクだけを張る。
  */
 function renderBody(config: ResolvedConfig, ctx: CycleContext, filesRepository: string | undefined): string {
   return [
     ctx.record.summary === "" ? "" : `${ctx.record.summary}\n`,
-    `**profile**: ${ctx.record.profile || "—"}`,
     ctx.record.ticket === "" ? "" : `**チケット**: ${ctx.record.ticket}`,
     "",
     `**サイクル**: ${cycleLocation(config, ctx.name, filesRepository)}`,
     "",
-    "要件は `planning/user-stories.md`、ビルドの一覧と進捗は `tasklist.md` にあります（PLAN の PR がマージされると開けます）。",
-    "CLOSE の PR が `Closes` でこの issue を参照します。",
+    "要件は `planning/user-stories.md`、設計は `design/design-delta.md` にあります（サイクルの PR がマージされると開けます）。",
+    "サイクルの PR が `Closes` でこの issue を参照し、マージで閉じます。",
     "",
     ...FOOTER,
   ]
@@ -98,10 +97,9 @@ register({
     "**マスターは常にファイル側です。** issue は可視化のためのビューにすぎず、",
     "読み取りにも完了判定にも使いません。投影は片方向・冪等で、何度実行しても収束します。",
     "",
-    "起票するのはサイクルに1つの issue だけです。ビルドごとには起票しません。",
-    "本文は要約・profile・チケット・サイクルのディレクトリへのリンクで、ビルドの進捗は",
-    "載せません（進捗の正は各ビルドの完了の記録）。通常は PLAN の PR を作る直前に",
-    "planner が1回だけ呼び、以降のすべての PR がこの issue を参照します。",
+    "起票するのはサイクルに1つの issue だけです。",
+    "本文は要約・チケット・サイクルのディレクトリへのリンクで、進捗は載せません（進捗の正はリポジトリの記録）。",
+    "サイクルの手順が、サイクルを閉じる前（pr のステップ）に1回呼び、サイクルの PR がこの issue を参照します。",
     "",
     "参照は作成後に cycles.md の外部列へ自動で記録します。既に記録があれば、その issue の",
     "タイトルと本文を更新します。",
@@ -228,8 +226,8 @@ register({
   details: [
     "サイクルの issue が記録されているとき、PR から issue へリンクするための1行を返します。",
     "",
-    "  close     Closes #{サイクルの issue}",
-    "  その他     Refs #{サイクルの issue}（閉じない）",
+    "  through（サイクル）  Closes #{サイクルの issue}（サイクルの PR は1本で、マージでサイクルも issue も閉じる）",
+    "  その他               Refs #{サイクルの issue}（閉じない）",
     "",
     "GitHub のクローズキーワードは `#12` か URL しか解釈しないため、Markdown リンク",
     "ではなく素の番号で出します（リンクだけ張られて issue が閉じない事故を防ぐため）。",
@@ -237,14 +235,14 @@ register({
     "参照がまだ記録されていない、または target が none の場合は空を返します。",
     "PR 本文にリンクが無いこと自体は問題ではないので、エラーにはしません。",
     "",
-    "**issue が閉じても完了判定には使いません。** 判定は常に各ビルドの完了の記録（build-NN/progress.jsonl）です。",
+    "**issue が閉じても完了判定には使いません。** 判定は常にリポジトリの記録（cycles.md の status と progress.jsonl）です。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const phaseRaw = operands[0];
     if (phaseRaw === undefined || !isPhase(phaseRaw)) {
       throw new HikyakuError(
         "フェーズを指定してください",
-        "使用できる値: init | token-guide | create | plan | architect | build-NN | close | through",
+        "使用できる値: through | patch-YYYYMM-slug",
       );
     }
     const phase: Phase = phaseRaw;

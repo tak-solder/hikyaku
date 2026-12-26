@@ -1,7 +1,7 @@
 export const meta = {
   name: 'build',
   description: 'Hikyaku の通し実行と patch のビルド: 実装 → 検証 → レビュー → 直し を、サブエージェントの受け渡しで進める',
-  whenToUse: '通し実行と patch の build の段階で、hikyaku build input の出力を args に渡して起動する。ユーザーが引数なしで呼んだら起動せず、/hikyaku:planner から始めるよう伝える',
+  whenToUse: '通し実行と patch の build の段階で、hikyaku build input の出力を args に渡して起動する。ユーザーが引数なしで呼んだら起動せず、/hikyaku:cycle から始めるよう伝える',
   phases: [
     { title: '実装', detail: 'ビルドごとに build-worker 1体。触るファイルが重ならないものは並行' },
     { title: '検証', detail: 'コミット・全体のテスト・セキュリティ専任が要るかの判定' },
@@ -21,7 +21,7 @@ export const meta = {
 const started = readInput(args)
 if (started.reason !== undefined) {
   log(`何も起動していません: ${started.reason}`)
-  return { started: false, reason: started.reason, next: 'エージェントは起動していない。hikyaku build input の出力の args を、そのまま JSON の値で渡して起動し直す。ユーザーが直接呼んだなら、/hikyaku:planner から始めるよう伝える' }
+  return { started: false, reason: started.reason, next: 'エージェントは起動していない。hikyaku build input の出力の args を、そのまま JSON の値で渡して起動し直す。ユーザーが直接呼んだなら、/hikyaku:cycle から始めるよう伝える' }
 }
 const input = started.input
 /** 答え。args には「fix Q13」のように動きと番号だけが載り、本文は控えのファイルにある（本文を載せると、起動・完了の通知・再開のたびに全部の答えが積もるため） */

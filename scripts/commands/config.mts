@@ -3,11 +3,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
-import { removeConductor } from "../lib/config-migrate.mts";
+import { removeRetired } from "../lib/config-migrate.mts";
 import { repoRoot } from "../lib/paths.mts";
 import {
   IGNORED_HINT,
-  describeProvider,
   inspectConfigFile,
   loadConfig,
   type AppDeclaration,
@@ -16,8 +15,6 @@ import {
 } from "../lib/config.mts";
 import { cycleDir, cycleDirName, cyclesPath, loadCycles, type CycleStatus } from "../lib/cycles.mts";
 import { ceilingOf, effectiveDeclaration } from "../lib/risk.mts";
-import { deferredConsent } from "../lib/deferred-consent.mts";
-import { DEFAULT_BRANCH_MARK, resolveUnsafeSplit } from "../lib/integrity.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit, warn } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
@@ -25,41 +22,30 @@ import { describeSource, openCycle, openCycleIfAny } from "../lib/workspace.mts"
 
 register({
   name: "config",
-  summary: "設定をマージし、対象サイクルの profile を展開して表示する",
-  usage: "hikyaku config [<cycle>] [--root <path>] [--profile <name>] [--require-cycle | --no-cycle] [--json]",
+  summary: "ルートとサイクルの設定をマージして表示する",
+  usage: "hikyaku config [<cycle>] [--root <path>] [--require-cycle | --no-cycle] [--json]",
+  options: ["require-cycle", "no-cycle"],
+  maxOperands: 1,
   details: [
     "設定は次の順にキー単位でマージされます:",
     "  1. リポジトリルート/.hikyaku.config（必須）",
     "  2. {HIKYAKU_ROOT}/cycles/{NNN}-{slug}/.hikyaku.config（任意）",
     "",
-    "サイクル側で上書きできないのは hikyaku_root・profile・ask・data_integrity.release_branches・[app]・[boundaries] です",
+    "サイクル側で上書きできないのは hikyaku_root・ask・[app]・[boundaries] です",
     "（理由は docs/configuration/config-file.md の「サイクル側で上書きできないキー」）。",
     "",
     "サイクルを省略した場合は、現在のブランチ → .hikyaku.local の順で選択済みのサイクルを使い、",
     "未選択ならリポジトリルートの設定を返します。進行中サイクルの件数からは選びません。",
-    "サイクルを省略して --profile を指定すると、選択済みのサイクルも参照せず、",
-    "ルート設定に profile を当てた結果を返します（新しいサイクルの profile 確認用）。",
-    "既存サイクルでの what-if は config <cycle> --profile <name> と明示してください。",
     "--require-cycle は作業開始用です。引数 → ブランチ → 栞 → 唯一の active の順で対象を必須解決し、",
-    "未作成や未選択で複数候補があればエラーにします。--profile は解決したサイクルに適用します。",
+    "未作成や未選択で複数候補があればエラーにします。",
     "--no-cycle はサイクルに属さない patch 用です。選択済みのサイクルも参照せず、ルート設定を返します。",
     "",
-    "profile は承認ゲートとレビューの既定値をまとめて与えます。",
-    "個別キー（architecture_gate, plan_review, code_review など）で上書きできます。",
-    "--profile は what-if の確認用で、cycles.md の値より優先されます。",
-    "",
-    "ルート設定の ask に並べたキーは create-cycle が尋ねます。答えはそのサイクルの",
+    "ルート設定の ask に並べたキーは、サイクルを作るときに尋ねます。答えはそのサイクルの",
     ".hikyaku.config に記録されるので、答えていなければルート設定の値のままです。",
-    "",
-    "unsafeSplit は、マージ時点で本番データの安全を保てないビルド分割を許すかの判定です。",
-    "[data_integrity] allow_unsafe_split が true で、base_branch がリリースされるブランチ",
-    "（release_branches とデフォルトブランチ）に一致しないときだけ allowed: true になります。",
-    "デフォルトブランチ（origin/HEAD）が分からなければ allowed: false に倒します。",
     "",
     "[app]・[[app.areas]]・[boundaries] はアプリケーションの状況と境界の宣言で、ルート設定でのみ書けます。",
     "上限は、作業ツリーの宣言からのものと、base_branch・デフォルトブランチとの merge-base にある宣言",
-    "（ユーザーがマージした宣言）と比べた最も厳しいものを並べます。この版では宣言は検査と表示だけで、",
-    "ゲートの判定にはまだ使いません。",
+    "（ユーザーがマージした宣言）と比べた最も厳しいものを並べます。設計の同意（G4）の判定に使います。",
   ].join("\n"),
   run: ({ args, operands }) => {
     if (flagBoolean(args, "require-cycle") && flagBoolean(args, "no-cycle")) {
@@ -70,20 +56,13 @@ register({
       : openCycleIfAny(args, operands[0]);
     const config = opened
       ? opened.config
-      : loadConfig({
-          root: flagString(args, "root"),
-          profileOverride: flagString(args, "profile"),
-        });
-
-    const unsafeSplit = resolveUnsafeSplit(config);
-    // 事後同意の有効の判定（git を読むので loadConfig では計算しない）。サイクルが決まらなければ有効にならない
-    const deferred = deferredConsent(config, opened?.context.directory);
+      : loadConfig({ root: flagString(args, "root") });
 
     const retired = config.retired.map((error) => error.message);
-    for (const error of config.retired) warn(`${error.message}（v3 の作業では止まります）`);
+    for (const error of config.retired) warn(`${error.message}（作業では止まります）`);
     for (const name of config.ignored) warn(`${name} は廃止したので効きません。${IGNORED_HINT}`);
 
-    emit({ ...config, retired, cycle: opened?.context.name, cycleSource: opened?.context.source, unsafeSplit, deferredConsent: deferred }, () => {
+    emit({ ...config, retired, cycle: opened?.context.name, cycleSource: opened?.context.source }, () => {
       const lines: string[] = [];
       if (opened) {
         lines.push(
@@ -93,40 +72,14 @@ register({
       lines.push(
         `repoRoot     ${config.repoRoot}`,
         `hikyakuRoot  ${config.hikyakuRoot}`,
-        `profile      ${config.profile}`,
         `baseBranch   ${config.baseBranch ?? "(自動検出)"}`,
         "",
-        "承認ゲート（profile 管轄）:",
-        "  G1 user-stories      常に有効（同意）",
-        `  G2 codebase-survey   ${onOff(config.gates.codebaseSurvey)}`,
-        `  G3 設計案の選択      ${onOff(config.gates.designChoice)}（差し戻しからの再設計の回と、options の申告が上限を超える・重い領域に当たる・欠けている回は同意で常に有効）`,
-        `  G4 architecture      ${onOff(config.gates.architecture)}（差し戻しからの再設計の回と、設計が G3 の申告に無い重い領域・外との境界に触れる回、運用する人の行動を変える回は同意で常に有効）`,
-        `  G7 plan（単独）      ${onOff(config.gates.plan)}`,
-        `  G10 昇格             ${onOff(config.gates.promotion)}（decisions・constraints の変更か、ユーザーが決める未決の事項がある回は同意で常に有効）`,
-        "  ※ G6 tasklist・issue 変更 / G8 plan+test-spec は profile の管轄外で常に有効",
+        "ユーザーの同意で止まるゲート（設定では外せません）:",
+        "  G1  要件の合意        必ず",
+        "  G4  設計の同意        外との境界・運用する人の行動・尋ねていない残る危険と ADR に残す判断・[app] の上限を超える害に当たる回",
+        "  G10 永続化の同意      decisions・constraints の変更か、ユーザーが決める未決の事項がある回",
         "",
-        "レビュー:",
-        `  user_stories_review  ${onOff(config.reviews.userStories)}`,
-        `  architecture_review  ${onOff(config.reviews.architecture)}`,
-        `  tasklist_review      ${onOff(config.reviews.tasklist)}`,
-        `  plan_review          ${onOff(config.reviews.plan)}`,
-        `  code_review          ${onOff(config.reviews.code)}`,
-        `  security_review      ${config.reviews.security}`,
-        `  retrospective        ${config.reviews.retrospective}`,
-        `  validate             ${config.reviews.validate}`,
-        "",
-        `[review]（timeout ${config.review.timeoutMinutes} 分）:`,
-        ...(["code", "security", "doc"] as const).map((kind) => {
-          const settings = config.review[kind];
-          const rounds = kind === "doc" ? "" : `  回数 ${settings.maxRounds === 0 ? "無制限" : settings.maxRounds}${settings.autoFix ? "（auto_fix）" : ""}`;
-          const models = (["claude", "codex"] as const)
-            .map((provider) => {
-              const { model, effort } = settings.models[provider];
-              return model === undefined && effort === undefined ? "" : `  ${provider}: ${[model, effort].filter(Boolean).join(" / ")}`;
-            })
-            .join("");
-          return `  ${kind.padEnd(9)}${describeProvider(settings.provider)}${rounds}${models}`;
-        }),
+        `security_review  ${config.securityReview}（セキュリティ専任のレビュー。recommended は差分の判定に当たったとき）`,
         "",
         `branch       ${config.branch.prefix}${config.branch.separator}{cycle}${config.branch.separator}{phase}`,
         `pr.title     ${config.pr.title}`,
@@ -134,23 +87,14 @@ register({
         `session      ${config.session.title === "" ? "(変更しない)" : config.session.title}`,
         `external     ${config.external.target}`,
         "",
-        "[data_integrity]:",
-        `  release_branches    ${[unsafeSplit.defaultBranch === null ? `${DEFAULT_BRANCH_MARK}不明` : `${unsafeSplit.defaultBranch}${DEFAULT_BRANCH_MARK}`, ...config.dataIntegrity.releaseBranches].join(", ")}`,
-        `  allow_unsafe_split  ${config.dataIntegrity.allowUnsafeSplit}`,
-        `  安全でない分割      ${unsafeSplit.allowed ? "許す" : "許さない"}（${unsafeSplit.message}）`,
-        "",
-        `[consent] deferred    ${deferred.requested ? (deferred.effective ? "有効" : "選んでいるが有効でない") : "選んでいない"}（${deferred.reason}）`,
-        "",
         ...describeDeclaration(config),
         "",
-        "[diff]（tokens history build-NN の差分の集計）:",
+        "[diff]（差分の事実の分類）:",
         `  exclude  ${config.diff.exclude.join(", ")}`,
         `  tests    ${config.diff.tests.join(", ")}`,
         "",
-        "[context]（メインセッションのコンテキストの上限）:",
+        "[context]（ビルド1つを受け持つサブエージェントの文脈の上限）:",
         `  limit           ${config.context.limit.toLocaleString("en-US")}`,
-        `  estimate_ratio  ${percent(config.context.estimateRatio)}（見積もりの上限 ${config.peakBands.estimateLimit.toLocaleString("en-US")}）`,
-        `  merge_ratio     ${percent(config.context.mergeRatio)}（統合の目安 ${config.peakBands.mergeHint.toLocaleString("en-US")}）`,
       );
       if (config.external.githubRepo) lines.push(`  github_repo  ${config.external.githubRepo}`);
       if (config.askAtCreate.length > 0) {
@@ -163,7 +107,7 @@ register({
       }
       lines.push(
         "",
-        "security_review の判定基準:",
+        "セキュリティ専任のレビューを足すかを AI が見るときの基準（[review.security] triggers）:",
         ...config.security.triggers.split("\n").map((line) => `  ${line}`),
         "",
         `読み込んだ設定: ${config.sources.length > 0 ? config.sources.join(", ") : "(なし・既定値のみ)"}`,
@@ -175,12 +119,15 @@ register({
 
 register({
   name: "config migrate",
-  summary: "リポジトリルートの .hikyaku.config から、廃止した [conductor] の設定を消す",
+  summary: "リポジトリルートの .hikyaku.config から、v4 で廃止した設定を消す",
   usage: "hikyaku config migrate [--dry-run] [--json]",
   writes: true,
   options: [],
   details: [
-    "[conductor] と [conductor.*] のテーブル、[pr] reviewers_skip の \"conductor\" を消します。4.0.0 で廃止したので、残っていても効きません。",
+    "4.0.0 で廃止した設定を消します。残っていても効きません。対象は、profile、確認のゲート（*_gate）と中間レビュー（*_review。",
+    "security_review は残る）・retrospective・validate のキー、[review]（[review.security] triggers は残る）、[data_integrity]、",
+    "[consent]、[metrics]、[rules]、[conductor]、[context] の estimate_ratio / merge_ratio、[agents] cycle_scanner、",
+    "[pr] reviewers_skip の無くなった作業の種類です。",
     "書き換えは行単位の最小限で、ほかのテーブルとコメントは変えません。書き換えたあとの内容を解析し直し、ほかの値が",
     "変わっていないことを確かめてから書きます。",
     "",
@@ -193,10 +140,10 @@ register({
       throw new HikyakuError(`リポジトリルートに .hikyaku.config がありません: ${path}`, "/hikyaku:init を実行して生成してください。");
     }
     const dryRun = flagBoolean(args, "dry-run");
-    const result = removeConductor(readFileSync(path, "utf8"));
+    const result = removeRetired(readFileSync(path, "utf8"));
     if (result.changed && !dryRun) writeFileSync(path, result.content, "utf8");
     emit({ path, changed: result.changed, written: result.changed && !dryRun, removed: result.removed }, () => {
-      if (!result.changed) return `${path} に、廃止した [conductor] の設定はありません。`;
+      if (!result.changed) return `${path} に、廃止した設定はありません。`;
       return [
         path,
         "廃止した設定を消します:",
@@ -235,9 +182,9 @@ register({
     "示す問題:",
     "  - 存在しないキー（綴りの近いキーがあれば「もしかして」で候補を添える）",
     "  - 型の誤り・値の範囲外（使用できる値を添える）",
-    "  - 廃止したキー（移行先を案内する）。廃止した [conductor] は読み飛ばすので、警告だけを出す",
-    "  - その設定ファイルには書けないキー（サイクル設定の profile、ルート設定の [consent] など）",
-    "  - キー同士の関係（[context] の merge_ratio < estimate_ratio など）。ほかの問題が無いときだけ、",
+    "  - 廃止したキー（移行先を案内する）。v4 で廃止した設定（プロファイル・[review]・[conductor] など）は読み飛ばすので、警告だけを出す",
+    "  - その設定ファイルには書けないキー（サイクル設定の ask・[app] など）",
+    "  - キー同士の関係（[app] の3軸がそろっているか など）。ほかの問題が無いときだけ、",
     "    実際に読み込んで確かめる。サイクルの設定はルートの設定に重ねた結果で確かめる",
     "",
     "問題があれば終了コード 2 で終了します。閉じたサイクル（closed / abandoned）の設定の知らないキーと v3 で廃止したキーは、",
@@ -299,7 +246,7 @@ register({
         const mark = file.problems.length === 0 ? "✓" : file.problems.some((problem) => problem.severity === "error") ? "✗" : "!";
         lines.push(`${mark} ${label}`);
         for (const problem of file.problems) {
-          const note = problem.severity === "warning" ? "（閉じたサイクルの設定なので警告にとどめます）" : "";
+          const note = problem.severity !== "warning" ? "" : problem.kind === "ignored" ? "（効かない設定です。警告にとどめます）" : "（閉じたサイクルの設定なので警告にとどめます）";
           lines.push(`    - ${problem.message}${note}`);
           for (const line of problem.hint?.split("\n") ?? []) lines.push(`      ${line}`);
         }
@@ -327,10 +274,6 @@ function loadProblems(load: () => unknown): InspectedFile["problems"] {
   }
 }
 
-function onOff(value: boolean): string {
-  return value ? "on" : "off";
-}
-
 function describeCeiling(declaration: AppDeclaration | undefined): string {
   if (declaration === undefined) return "上限を設けない（宣言なし）";
   const ceiling = ceilingOf(declaration.axes);
@@ -350,7 +293,6 @@ function describeDeclaration(config: ResolvedConfig): string[] {
   } else {
     lines.push(
       `  exposure / data / impact  ${app.axes.exposure} / ${app.axes.data} / ${app.axes.impact}`,
-      `  merge_gate                ${app.mergeGate ?? "(未宣言)"}`,
       `  上限（作業ツリーの宣言）  ${describeCeiling(app)}`,
     );
     for (const area of app.areas) {
@@ -368,9 +310,4 @@ function describeDeclaration(config: ResolvedConfig): string[] {
     `  internal  ${boundaries.internal.length === 0 ? "(なし)" : boundaries.internal.join(", ")}`,
   );
   return lines;
-}
-
-/** 割合を小数第1位までの百分率で表す（2/3 → 66.7%） */
-function percent(ratio: number): string {
-  return `${Math.round(ratio * 1000) / 10}%`;
 }

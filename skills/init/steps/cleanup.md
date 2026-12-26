@@ -11,8 +11,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" init --root {HIKYAKU_ROOT} --dr
   ユーザーに削除を提案する
   - `.gitignore` が除外するのは `.hikyaku.local`（最後に作業したサイクルを記録するローカル専用ファイル）と
     `feedback/`（`feedback export` の書き出し）だけ。
-    包括パターンは書かない。close-cycle は別セッションで `handoff.md` と `retrospective.md` から候補を集めるため、
-    まとめて除外すると読めなくなる
+    包括パターンは書かない（サイクルの文書は、すべてコミットして引き継ぐ）
 - [ ] `{HIKYAKU_ROOT}/.hikyaku.config` があると警告されたら（v2.0 の初期実装が生成していた）、
   内容をリポジトリルートの `.hikyaku.config` へ移して削除するよう案内する
   - 設定を置ける場所はリポジトリルートとサイクルディレクトリの2箇所だけで、中間層は読み込まれない

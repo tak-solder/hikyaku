@@ -2,7 +2,7 @@
 name: patch
 description: "Hikyaku の小さな変更: サイクルを作らずに、バグ修正・軽い仕様変更・使い勝手の改善を、依頼のすり合わせから実装・検証・コードレビュー・PR まで1セッションで進める。QA のフィードバックを複数件まとめて受け取れる。ユーザーが patch の使用を明示的に指示したとき（`/hikyaku:patch` や「patch で対応して」など）だけ使う。小さな変更の依頼というだけでは使わない。"
 user-invocable: true
-argument-hint: "[--cycle {cycle}] {依頼}"
+argument-hint: "{依頼}"
 ---
 
 # Hikyaku Patch
@@ -28,18 +28,17 @@ PR に書かれ、ユーザーの決定が要ることが残っていない状�
 
 ## 始める・再開する
 
-`HK` は `node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts"`、`U` は作業単位（`patch-YYYYMM-slug`。サイクルに属すなら後ろにサイクル名）。
+`HK` は `node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts"`、`U` は作業単位（`patch-YYYYMM-slug`）。
 
 引数の1語目: `$0`（置き換わっていなければ引数なし）。全文は、このスキルを起動したメッセージの引数にある。
 
 依頼から slug（英小文字・数字・ハイフン）と一行の要約を決めて始める。patch のブランチに居れば再開になり、slug は使われない。
 
 ```bash
-HK patch start <slug> [--cycle <cycle>] --build-title "<依頼の要約>" && HK step next <出力の U>
+HK patch start <slug> --build-title "<依頼の要約>" && HK step next <出力の U>
 ```
 
-- `--cycle` は、引数で渡されたときだけ付ける。依頼が進行中のサイクルの QA（全ビルドのマージ後・CLOSE 前）だと読めるなら、属すかを尋ねる。
-  閉じたサイクルのあとの変更は、サイクルに属さない
+- 進行中のサイクルの PR への指摘は、patch ではなくそのサイクルの PR で直す（`/hikyaku:cycle <cycle>`）
 - 終了コード 2 は、切る元ではない作業ブランチに居る。規則どおりのブランチを切る（切る元へ切り替えてやり直す）/ いまのブランチで進める
   （`--keep-branch`）/ 別のブランチへ切り替える、から選んでもらう。別の作業のブランチかもしれず、外からは区別できない
 - 未初期化と出たら `/hikyaku:init` を案内して終える
@@ -62,5 +61,5 @@ HK patch start <slug> [--cycle <cycle>] --build-title "<依頼の要約>" && HK 
 
 公開したあとに頼まれたら、patch のブランチで行う（step は `done` を返す）。合意の範囲を広げる指摘は、ユーザーに確かめてから扱う。
 小さければ自分で、大きければ `build-worker` で直してテストを通し、直しと `HK step feedback U --summary "<直したこと>"` の記録を同じコミットに入れて push し、
-`HK pr update-body U --pr <URL> --facts` で事実の節を作り直す。永続ドキュメントに効く直しは、サイクルに属さなければ文面を示して同意を得てから
-この PR で直し、属すなら `handoff.md` に足す。
+`HK pr update-body U --pr <URL> --facts` で事実の節を作り直す。永続ドキュメントに効く直しは、文面を示して同意を得てから
+この PR で直す。

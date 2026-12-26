@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { cli, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
-import { expandBraces, matchesRule, measureRules, parseRule, ruleCandidates, ruleTouchFiles } from "../scripts/lib/rules.mts";
+import { expandBraces, matchesRule, measureRules, parseRule } from "../scripts/lib/rules.mts";
 
 test("expandBraces: 入れ子とカンマ無しを扱う", () => {
   assert.deepEqual(expandBraces("src/**/*.{ts,tsx}"), ["src/**/*.ts", "src/**/*.tsx"]);
@@ -48,65 +48,6 @@ test("parseRule: frontmatter の prevents / basis / importance を読み、不�
   assert.match(bad.problems[0] ?? "", /importance/);
 });
 
-const measured = (path: string, stale: boolean, reasons = {}) => ({
-  path, paths: ["src/**"], characters: 10, reasons, matched: stale ? 0 : 1, share: 0, load: 0, stale, heavy: false,
-});
-const NOW = new Date("2026-11-16T00:00:00Z");
-const daysAgo = (days: number): Date => new Date(NOW.getTime() - days * 24 * 60 * 60 * 1000);
-
-test("ruleCandidates: 回数が閾値と等しければ移す候補、1足りなければ並ばない", () => {
-  const input = (count: number) => ({
-    measures: [measured(".claude/rules/api.md", false)],
-    hits: new Map([[".claude/rules/api.md", { count, heavy: 1, sources: [] }]]),
-    threshold: 3,
-    lastTouched: new Map([[".claude/rules/api.md", daysAgo(40)]]),
-    now: NOW,
-  });
-  const [move] = ruleCandidates(input(3));
-  assert.deepEqual([move?.path, move?.kind, move?.hits, move?.heavy, move?.lastTouchedDays], [".claude/rules/api.md", "move", 3, 1, 40]);
-  assert.deepEqual(ruleCandidates(input(2)), []);
-});
-
-test("ruleCandidates: 一致しない rule は閾値に達していても stale の1行だけ、記録に挙がったが無い rule は閾値に関わらず missing", () => {
-  const candidates = ruleCandidates({
-    measures: [measured(".claude/rules/old.md", true)],
-    hits: new Map([
-      ["./.claude/rules/apii.md", { count: 1, heavy: 0, sources: ["001-a/build-01/handoff.md"] }],
-      [".claude/rules/old.md", { count: 4, heavy: 0, sources: [] }],
-    ]),
-    threshold: 3,
-    lastTouched: new Map([[".claude/rules/old.md", daysAgo(300)]]),
-    now: NOW,
-  });
-  assert.deepEqual(candidates.map((c) => [c.path, c.kind, c.hits, c.lastTouchedDays]), [
-    [".claude/rules/old.md", "stale", 4, 300],
-    [".claude/rules/apii.md", "missing", 1, undefined],
-  ]);
-});
-
-test("ruleCandidates: 最終変更日が分からなければ日数は undefined のまま候補を返す", () => {
-  const [move] = ruleCandidates({
-    measures: [measured(".claude/rules/api.md", false)],
-    hits: new Map([[".claude/rules/api.md", { count: 5, heavy: 0, sources: [] }]]),
-    threshold: 3,
-    lastTouched: new Map([[".claude/rules/api.md", undefined]]),
-    now: NOW,
-  });
-  assert.deepEqual([move?.kind, move?.lastTouchedDays], ["move", undefined]);
-});
-
-test("ruleTouchFiles: paths に当たる追跡ファイル。paths が無い・一致しない rule は rule ファイル自身", () => {
-  const files = ["src/api/pay.ts", "src/ui/a.ts", ".claude/rules/api.md"];
-  assert.deepEqual(ruleTouchFiles({ path: ".claude/rules/api.md", paths: ["src/api/**"], characters: 1 }, files), ["src/api/pay.ts"]);
-  assert.deepEqual(ruleTouchFiles({ path: ".claude/rules/old.md", paths: ["legacy/**"], characters: 1 }, files), [".claude/rules/old.md"]);
-  assert.deepEqual(ruleTouchFiles({ path: ".claude/rules/all.md", paths: undefined, characters: 1 }, files), [".claude/rules/all.md"]);
-  // 生成物は領域の開発頻度に数えない
-  assert.deepEqual(
-    ruleTouchFiles({ path: ".claude/rules/src.md", paths: ["src/**"], characters: 1 }, [...files, "src/gen/a.gen.ts"], ["*.gen.*"]),
-    ["src/api/pay.ts", "src/ui/a.ts"],
-  );
-});
-
 test("measureRules: 広さ × 大きさで測り、生成物を分母から除き、一致しない rule を見つける", () => {
   const files = ["src/a.ts", "src/b.ts", "tests/a.test.ts", "docs/x.md", "pnpm-lock.yaml"];
   const { measures, total } = measureRules(
@@ -139,4 +80,9 @@ test("rules check: rule を測り、一致しない rule があれば終了コ�
   const failed = cli(directory, "rules", "check");
   assert.equal(failed.status, 2);
   assert.match(failed.stdout + failed.stderr, /gone\.md/);
+});
+
+test("rules candidates: コマンドは無い（レビューの記録を書く文書が無くなったため）", (t) => {
+  const directory = workspace(t, true);
+  assert.notEqual(cli(directory, "rules", "candidates").status, 0);
 });

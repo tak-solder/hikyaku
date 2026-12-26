@@ -92,15 +92,6 @@ test("docs review: 全件を決め、直すと決めた文書が変わるまで�
   assert.match(succeeds(directory, "pr", "body", "through", "001", "--no-fetch"), /## 見直した既存の決まり[\s\S]*\*\*置き換える\*\* 更新は1件ずつ行う/);
 });
 
-test("docs review close: コードはマージ済みなので、設計が触れるとしたパスから並べる", (t) => {
-  const directory = changed(t);
-  write(directory, `${CYCLE}/design/design-delta.md`, "# 設計差分\n\n`src/tax.ts` を直す\n");
-  git(directory, "add", "-A");
-  git(directory, "commit", "-qm", "merged");
-  const review = JSON.parse(succeeds(directory, "docs", "review", "close", "001", "--no-fetch", "--json")) as { candidates: { key: string }[] };
-  assert.deepEqual(review.candidates.map((candidate) => candidate.key), ["docs/adr/20260103-tax.md"]);
-});
-
 test("docs review: 今回の答えで前提の種類が変わったものは、語が違い、ファイルが変わっていなくても並べる", (t) => {
   const directory = changed(t);
   const keys = () => (JSON.parse(succeeds(directory, "docs", "review", "through", "001", "--no-fetch", "--json")) as { candidates: { key: string; hits: string[] }[] }).candidates;

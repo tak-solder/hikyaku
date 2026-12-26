@@ -1,18 +1,10 @@
 /**
- * 受け入れ基準の追跡 — user-stories.md の受け入れ基準（US-N.M）と、
- * 各ビルドの issue.md が実現する受け入れ基準を突き合わせる。
+ * 受け入れ基準の読み取り — user-stories.md の受け入れ基準（US-N.M）の番号と出所を読む。
  *
- * 番号を振るかどうかはサイクルごとに決まる。user-stories.md に番号付きの
- * 受け入れ基準が1つも無ければ追跡しない（番号を導入する前に作ったサイクルを
- * 壊さないため）。
+ * PR の本文の「受け入れ基準ごとの確認」の表（through.mts の acceptanceProblem）と、ビルドの入力（through-build.mts）、
+ * G1 の提示（gate-brief.mts）が、同じ定義行の形を読む。
  */
 
-import { sectionItems } from "./promotions.mts";
-
-/** issue.md で、そのビルドが実現する受け入れ基準を列挙する節の見出し */
-export const ISSUE_CRITERIA_HEADING = "対応する受け入れ基準";
-
-const CRITERION = /US-\d+\.\d+/g;
 /** 受け入れ基準の定義行: `- [ ] US-1.1: ...`（チェック済みも含む） */
 const DEFINITION = /^\s*[-*]\s+\[[ xX]\]\s+(US-\d+\.\d+)\b/;
 
@@ -54,71 +46,7 @@ export function definedCriteria(userStories: string): string[] {
   return ids;
 }
 
-/**
- * issue.md の「対応する受け入れ基準」節に書かれた番号。
- * 節が無ければ undefined（節があって番号が無いのとは区別する）。
- */
-export function referencedCriteria(issue: string): string[] | undefined {
-  let inSection = false;
-  let found = false;
-  const ids: string[] = [];
-  for (const line of proseLines(issue)) {
-    const heading = /^(#{1,6})\s+(.*?)\s*$/.exec(line);
-    if (heading) {
-      inSection = heading[2] === ISSUE_CRITERIA_HEADING;
-      if (inSection) found = true;
-      continue;
-    }
-    if (inSection) ids.push(...(line.match(CRITERION) ?? []));
-  }
-  return found ? ids : undefined;
-}
-
-/**
- * test-spec.md で、受け入れ基準から一意に決まらず AI が解釈で決めた振る舞いの行に付ける印。
- * 番号の直後に付ける。G8 の提示（gate brief G8）がこの印の行だけを示す
- */
-export const INTERPRETED_MARK = "（解釈）";
-/** 印の読み取り。半角の括弧で書かれた印も拾う（見落とすと、解釈した振る舞いが G8 で示されない） */
-const INTERPRETED = /[（(]\s*解釈\s*[）)]/;
-
-/** test-spec.md の見出し（形はテンプレートの skills/builder/steps/test-spec.md と組） */
-export const TEST_CHECKS_HEADING = "受け入れ基準ごとに確かめること";
-export const UNTESTED_HEADING = "テストで確かめないこと";
-export const TEST_CHANGES_HEADING = "既存テストの削除・スキップ・期待値の変更";
-
-/** test-spec.md の「- US-1.1: 確かめること」の1行（続きの字下げの行を含む） */
-export interface TestCheck {
-  text: string;
-  interpreted: boolean;
-  /** 行頭のラベル（最初のコロンまで）に書かれた受け入れ基準の番号 */
-  criteria: string[];
-}
-
-export interface TestSpec {
-  checks: TestCheck[];
-  /** テストで確かめないこと（なし は除く） */
-  untested: TestCheck[];
-  /** 既存テストの削除・スキップ・期待値の変更（なし は除く） */
-  testChanges: string[];
-}
-
-function toCheck(text: string): TestCheck {
-  const label = /^[^:：]*/.exec(text)?.[0] ?? "";
-  return { text, interpreted: INTERPRETED.test(label), criteria: label.match(CRITERION) ?? [] };
-}
-
-/** test-spec.md を読む。コードブロックの中は読まない */
-export function parseTestSpec(source: string): TestSpec {
-  const items = (heading: string) => sectionItems(source, heading).filter((item) => !/^(なし|無し|該当なし)[。.]?$/.test(item));
-  return {
-    checks: items(TEST_CHECKS_HEADING).map(toCheck),
-    untested: items(UNTESTED_HEADING).map(toCheck),
-    testChanges: items(TEST_CHANGES_HEADING),
-  };
-}
-
-/** user-stories.md の受け入れ基準の出所（行末の `（出所: …）`）。形は planner のテンプレートと組 */
+/** user-stories.md の受け入れ基準の出所（行末の `（出所: …）`）。形は skills/cycle/references/plan.md の雛形と組 */
 export interface SourcedCriterion {
   id: string;
   /** 番号と出所を除いた文 */
@@ -167,7 +95,7 @@ export function sourcedStories(source: string): { criteria: SourcedCriterion[]; 
   return { criteria, marked };
 }
 
-/** issue.md の見出しの節（見出しの次の行から、同じかより上の階層の次の見出しの手前まで）。無ければ undefined */
+/** 見出しの節（見出しの次の行から、同じかより上の階層の次の見出しの手前まで）。無ければ undefined */
 export function markdownSection(source: string, title: string): string | undefined {
   const lines = source.split("\n");
   // コードブロックの中の `#` の行（シェルのコメントなど）は見出しとして読まない
@@ -185,64 +113,4 @@ export function markdownSection(source: string, title: string): string | undefin
     }
   }
   return lines.slice(start + 1, end).join("\n").trim();
-}
-
-export interface TraceabilityIssue {
-  /** buildID */
-  id: string;
-  /** issue.md の本文。読めなかったビルドは渡さない */
-  text: string;
-}
-
-export interface TraceabilityProblem {
-  /** 問題のあるビルド。サイクル全体の問題なら undefined */
-  build?: string;
-  message: string;
-}
-
-/**
- * 番号の重複、存在しない番号への参照、どのビルドにも割り当てられていない
- * 受け入れ基準を返す。番号が定義されていなければ何も検査しない。
- */
-export function validateTraceability(
-  defined: string[],
-  issues: TraceabilityIssue[],
-): TraceabilityProblem[] {
-  if (defined.length === 0) return [];
-  const problems: TraceabilityProblem[] = [];
-
-  const seen = new Set<string>();
-  for (const id of defined) {
-    if (seen.has(id)) problems.push({ message: `受け入れ基準の番号が重複しています: ${id}` });
-    seen.add(id);
-  }
-
-  // ビルド分割の前（tasklist が空）は割り当てが無くて当然なので、網羅は見ない
-  if (issues.length === 0) return problems;
-
-  const covered = new Set<string>();
-  for (const issue of issues) {
-    const ids = referencedCriteria(issue.text);
-    if (ids === undefined) {
-      problems.push({
-        build: issue.id,
-        message: `issue.md に「${ISSUE_CRITERIA_HEADING}」の節がありません`,
-      });
-      continue;
-    }
-    for (const id of ids) {
-      if (!seen.has(id)) {
-        problems.push({ build: issue.id, message: `user-stories.md に無い受け入れ基準を参照しています: ${id}` });
-      }
-      covered.add(id);
-    }
-  }
-
-  const missing = [...seen].filter((id) => !covered.has(id));
-  if (missing.length > 0) {
-    problems.push({
-      message: `どのビルドにも割り当てられていない受け入れ基準があります: ${missing.join(", ")}`,
-    });
-  }
-  return problems;
 }

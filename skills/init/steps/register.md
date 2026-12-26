@@ -32,7 +32,7 @@
 
   decisions   → docs/adr/                 (repo 管理・既存ADR形式)
   conventions → AGENTS.md                 (repo 管理)
-  overview    → 該当なし。未作成として登録し、初回の close-cycle で作成します
+  overview    → 該当なし。未作成として登録し、最初のサイクルの PR で作成します
 
   登録しないもの:
   docs/db.md（テーブル定義）— 正はマイグレーション。overview からポインタで指します

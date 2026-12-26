@@ -8,8 +8,7 @@
  *     パスは出力に含めない。件数の合計や最大値のように、作業の規模や時期の手がかりになる値も出さない
  *   - 外部に送る処理は持たない。送るかどうかの判断と起票はユーザーが行う
  *
- * upstream の本文だけは自由文で、中身を含みうる。ここでは要約も一般化もせず（AI やスクリプトが
- * 判断すると、何が消えたかをユーザーが確かめられない）、送る前に全文を読むよう書き出しの中で示す。
+ * 進め方の改善の提案（自由文）は記録から集めない。サイクルと patch の PR の本文の「Hikyaku への報告」にある。
  *
  * 起票の下書きは固定の枠を埋めるだけで、文面は作らない（文面の作成はスクリプトの仕事ではない）。
  */
@@ -17,11 +16,9 @@
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ResolvedConfig } from "./config.mts";
-import { cycleDir, loadCycles } from "./cycles.mts";
 import { gitSync } from "./git.mts";
 import { readProgress, PROGRESS_FILE, RESTART, type ProgressEvent } from "./progress.mts";
 import { PATCHES_DIR } from "./patch.mts";
-import { collectPromotions } from "./promotions.mts";
 
 export const FEEDBACK_DIR = "feedback";
 
@@ -46,7 +43,6 @@ export interface FeedbackSummary {
   gates: GateWait[];
   /** 記録に現れた Hikyaku の版 */
   versions: string[];
-  upstream: string[];
 }
 
 /** 中身を含まない欄だけを写す */
@@ -98,14 +94,14 @@ function byStep<T extends { skill: string; step: string }>(a: T, b: T): number {
  * 同じゲートの rejected の直後も数えない（差し戻しから提示し直すまでの手直しの時間で、待ちではない）。
  * round は読まない（回の種類で分けると、サイクルを特定しうる組み合わせが増える）
  */
-export function summarizeProgress(files: FeedbackEvent[][]): Omit<FeedbackSummary, "upstream"> {
+export function summarizeProgress(files: FeedbackEvent[][]): FeedbackSummary {
   const failed = new Map<string, StepCount>();
   const waits = new Map<string, { skill: string; step: string; minutes: number[] }>();
   const versions = new Set<string>();
 
   for (const events of files) {
-    // 直前の記録が別のスキルなら数えない。作業単位の progress.jsonl には内部スキル（build-manager・
-    // retrospective）の記録も混ざり、その作業の時間をゲートの待ちに数えてしまうため
+    // 直前の記録が別のスキルなら数えない。以前の版の作業単位の progress.jsonl には内部スキルの記録も混ざり、
+    // その作業の時間をゲートの待ちに数えてしまうため
     let previous: FeedbackEvent | undefined;
     for (const event of events) {
       if (event.hikyaku !== undefined) versions.add(event.hikyaku);
@@ -135,22 +131,9 @@ export function summarizeProgress(files: FeedbackEvent[][]): Omit<FeedbackSummar
   };
 }
 
-/** すべてのサイクルの「永続化すること」から、宛先が upstream の本文だけ（どのファイルから来たかは捨てる） */
-export function upstreamItems(hikyakuRoot: string): string[] {
-  const items: string[] = [];
-  for (const record of loadCycles(hikyakuRoot)) {
-    const directory = cycleDir(hikyakuRoot, record);
-    if (!existsSync(directory)) continue;
-    for (const candidate of collectPromotions(directory).candidates) {
-      if (candidate.kind === "upstream") items.push(candidate.text);
-    }
-  }
-  return items;
-}
-
 export function collectFeedback(config: Pick<ResolvedConfig, "hikyakuRoot">): FeedbackSummary {
   const files = progressFiles(config.hikyakuRoot).map((path) => readProgress(dirname(path)).map(pickFeedbackFields));
-  return { ...summarizeProgress(files), upstream: upstreamItems(config.hikyakuRoot) };
+  return summarizeProgress(files);
 }
 
 /** YYYYMMDD（ローカル時刻） */
@@ -196,7 +179,9 @@ export function renderFeedback(summary: FeedbackSummary, date: string): string {
     "このファイルは `hikyaku feedback export` が、作業の記録のうち中身を含まない欄（日時・スキル・ステップ・結果・版）から作りました。",
     "サイクル名・ビルド番号・ユーザーの答え・理由・PR は含めていません。外部には何も送っていません。",
     "",
-    "**送る前に全文を読んでください。** とくに「upstream」の節は記録に書かれた文をそのまま載せているので、リポジトリの中身が含まれていないかを確かめてください。送るかどうか、どこを削るかはユーザーが決め、起票もユーザーが行います。",
+    "**送る前に全文を読んでください。** 送るかどうか、どこを削るかはユーザーが決め、起票もユーザーが行います。",
+    "",
+    "進め方の改善の提案は、サイクルと patch の PR の本文の「Hikyaku への報告」にあります（このファイルには集めません）。",
     "",
     "## 止まった手順",
     "",
@@ -214,10 +199,6 @@ export function renderFeedback(summary: FeedbackSummary, date: string): string {
     for (const entry of summary.gates) lines.push(`| ${entry.skill} | ${entry.step} | ${entry.count} | ${entry.medianMinutes} |`);
   }
 
-  lines.push("", "## upstream", "", "「永続化すること」に宛先 `upstream` で書かれた本文です。自由文なので、送る前に全文を読んでください。", "");
-  if (summary.upstream.length === 0) lines.push("なし");
-  else for (const item of summary.upstream) lines.push(`- ${item}`);
-
   lines.push(
     "",
     "## 起票の下書き",
@@ -233,7 +214,7 @@ export function renderFeedback(summary: FeedbackSummary, date: string): string {
     "",
     "## 記録から",
     "",
-    "- 止まった手順・ゲートにかかった時間・upstream: このファイルの各節から、送ってよいものだけを貼る",
+    "- 止まった手順・ゲートにかかった時間: このファイルの各節から、送ってよいものだけを貼る",
     `- Hikyaku の版: ${summary.versions.length === 0 ? "（記録なし）" : summary.versions.join(", ")}`,
     "```",
     "",

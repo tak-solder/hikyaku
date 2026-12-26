@@ -36,7 +36,7 @@ body:
     id: where
     attributes:
       label: どのスキル・手順・ゲートで起きたか
-      placeholder: "builder の implement の手順 / G8（実装の直前に、実装手順とテストシナリオをまとめて承認）"
+      placeholder: "cycle の build の手順 / G4（設計の同意）"
 
   - type: dropdown
     id: frequency

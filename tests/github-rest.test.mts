@@ -65,7 +65,7 @@ process.exit(route.code ?? 0);
 function pull(overrides: Record<string, unknown> = {}) {
   return {
     number: 7, state: "open", draft: false, merged: false,
-    base: { ref: "main" }, head: { ref: "hikyaku/001-test/build-01", sha: SHA },
+    base: { ref: "main" }, head: { ref: "hikyaku/001-test/through", sha: SHA },
     user: { login: "author" }, requested_reviewers: [], requested_teams: [],
     ...overrides,
   };
@@ -77,13 +77,13 @@ test("pr ready: GraphQL が使えなければ REST で読み、CCR のルート�
     "GET repos/{owner}/{repo}/pulls/7": { stdout: pull({ draft: true, base: { ref: "main" } }) },
     "POST repos/{owner}/{repo}/pulls/7/ccr/ready_for_review": { stdout: {} },
   });
-  const result = gh.run("pr", "ready", "plan", "001", "--pr", "7", "--json");
+  const result = gh.run("pr", "ready", "through", "001", "--pr", "7", "--json");
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.deepEqual([output.ready, output.applied, output.via], [true, true, "rest"]);
   assert.ok(gh.calls().some((args) => args[1] === "repos/{owner}/{repo}/pulls/7/ccr/ready_for_review" && args.includes("POST")));
 
-  const dryRun = gh.run("pr", "ready", "plan", "001", "--pr", "7", "--dry-run", "--json");
+  const dryRun = gh.run("pr", "ready", "through", "001", "--pr", "7", "--dry-run", "--json");
   assert.equal(JSON.parse(dryRun.stdout).ready, true);
   assert.equal(gh.calls().filter((args) => args[1]?.endsWith("ready_for_review")).length, 1);
 });
@@ -96,7 +96,7 @@ test("pr request-reviewers: GraphQL が使えなければ人は REST で依頼�
     "GET repos/{owner}/{repo}/pulls/7/reviews": { stdout: [] },
     "POST repos/{owner}/{repo}/pulls/7/requested_reviewers": { stdout: {} },
   });
-  const result = gh.run("pr", "request-reviewers", "build-01", "001", "--pr", "7", "--json");
+  const result = gh.run("pr", "request-reviewers", "through", "001", "--pr", "7", "--json");
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
   assert.deepEqual([output.applied, output.reason, output.requested], [false, "graphql-unavailable", true]);
@@ -114,49 +114,49 @@ function onBranch(directory: string, branch: string): void {
 
 test("pr create: 開いている PR が無ければ Draft で作り、あれば作らずに返す", (t) => {
   const directory = workspace(t, true);
-  onBranch(directory, "hikyaku/001-test/build-01");
+  onBranch(directory, "hikyaku/001-test/through");
   write(directory, "body.md", "本文\n");
   const created = { number: 12, html_url: "https://github.com/o/r/pull/12", title: "t", draft: true };
   const gh = cloudGh(t, directory, {
     "GET repos/{owner}/{repo}/pulls": { stdout: [] },
     "POST repos/{owner}/{repo}/pulls": { stdout: created },
   });
-  const args = ["pr", "create", "build-01", "001", "--base", "main", "--body-file", "body.md", "--build-title", "題", "--json"];
+  const args = ["pr", "create", "through", "001", "--base", "main", "--body-file", "body.md", "--build-title", "題", "--json"];
   const result = gh.run(...args);
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
-  assert.deepEqual([output.pr, output.url, output.created, output.draft, output.base, output.head], [12, created.html_url, true, true, "main", "hikyaku/001-test/build-01"]);
+  assert.deepEqual([output.pr, output.url, output.created, output.draft, output.base, output.head], [12, created.html_url, true, true, "main", "hikyaku/001-test/through"]);
   const post = gh.calls().find((call) => call.includes("POST"));
   assert.ok(post?.includes("draft=true"));
   assert.ok(post?.includes("body=本文\n"));
   assert.ok(post?.some((arg) => arg.startsWith("title=") && arg.includes("題")));
 
-  gh.routes({ "GET repos/{owner}/{repo}/pulls": { stdout: [{ number: 9, html_url: "https://github.com/o/r/pull/9", title: "既存", draft: true, head: { ref: "hikyaku/001-test/build-01" } }] } });
+  gh.routes({ "GET repos/{owner}/{repo}/pulls": { stdout: [{ number: 9, html_url: "https://github.com/o/r/pull/9", title: "既存", draft: true, head: { ref: "hikyaku/001-test/through" } }] } });
   const existing = JSON.parse(gh.run(...args).stdout);
   assert.deepEqual([existing.pr, existing.created], [9, false]);
 
-  const dry = gh.run("pr", "create", "build-01", "001", "--base", "main", "--dry-run", "--json");
+  const dry = gh.run("pr", "create", "through", "001", "--base", "main", "--dry-run", "--json");
   assert.equal(dry.status, 0, dry.stderr);
   assert.equal(JSON.parse(dry.stdout).pr, 9);
 });
 
 test("pr create: 作ったあと、手順の下書き（.tmp/hikyaku-pr-*.md）だけを消す", (t) => {
   const directory = workspace(t, true);
-  onBranch(directory, "hikyaku/001-test/build-01");
-  write(directory, ".tmp/hikyaku-pr-build-01.md", "本文\n");
+  onBranch(directory, "hikyaku/001-test/through");
+  write(directory, ".tmp/hikyaku-pr-through.md", "本文\n");
   write(directory, ".tmp/keep.md", "ほかのファイル\n");
   write(directory, "body.md", "本文\n");
   const gh = cloudGh(t, directory, {
     "GET repos/{owner}/{repo}/pulls": { stdout: [] },
     "POST repos/{owner}/{repo}/pulls": { stdout: { number: 12, html_url: "https://github.com/o/r/pull/12", draft: true } },
   });
-  const result = gh.run("pr", "create", "build-01", "001", "--base", "main", "--body-file", ".tmp/hikyaku-pr-build-01.md", "--json");
+  const result = gh.run("pr", "create", "through", "001", "--base", "main", "--body-file", ".tmp/hikyaku-pr-through.md", "--json");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).draftRemoved, true);
-  assert.equal(existsSync(join(directory, ".tmp/hikyaku-pr-build-01.md")), false);
+  assert.equal(existsSync(join(directory, ".tmp/hikyaku-pr-through.md")), false);
   assert.equal(existsSync(join(directory, ".tmp/keep.md")), true, "手順の下書き以外は消さない");
 
-  const other = gh.run("pr", "create", "build-01", "001", "--base", "main", "--body-file", "body.md", "--json");
+  const other = gh.run("pr", "create", "through", "001", "--base", "main", "--body-file", "body.md", "--json");
   assert.equal(JSON.parse(other.stdout).draftRemoved, false);
   assert.equal(existsSync(join(directory, "body.md")), true);
 });
@@ -168,12 +168,14 @@ test("pr update-body --facts: いまの本文の事実の節だけを作り直�
     "GET repos/{owner}/{repo}/pulls/7": { stdout: { number: 7, body: current } },
     "PATCH repos/{owner}/{repo}/pulls/7": { stdout: {} },
   });
-  const dry = gh.run("pr", "update-body", "plan", "001", "--pr", "7", "--facts", "--dry-run", "--json");
+  const dry = gh.run("pr", "update-body", "through", "001", "--pr", "7", "--facts", "--dry-run", "--json");
   assert.equal(dry.status, 0, dry.stderr);
-  assert.equal(JSON.parse(dry.stdout).body, "人が書いた要約\n\n<!-- hikyaku:facts -->\n<!-- /hikyaku:facts -->\n\n末尾のメモ");
+  const replaced = JSON.parse(dry.stdout).body as string;
+  assert.ok(replaced.startsWith("人が書いた要約\n\n<!-- hikyaku:facts -->\n## 差分の事実") && replaced.endsWith("<!-- /hikyaku:facts -->\n\n末尾のメモ"));
+  assert.doesNotMatch(replaced, /古い事実/);
   assert.equal(gh.calls().some((call) => call.includes("PATCH")), false, "--dry-run は書き込まない");
 
-  const result = gh.run("pr", "update-body", "plan", "001", "--pr", "7", "--facts", "--json");
+  const result = gh.run("pr", "update-body", "through", "001", "--pr", "7", "--facts", "--json");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).updated, true);
   const patch = gh.calls().find((call) => call.includes("PATCH"));
@@ -188,11 +190,11 @@ test("pr create: Draft に対応していなければ Draft を外して作り�
   const directory = workspace(t, true);
   write(directory, "body.md", "本文\n");
   const gh = cloudGh(t, directory, { "GET repos/{owner}/{repo}/pulls": { stdout: [] } });
-  const wrong = gh.run("pr", "create", "build-01", "001", "--base", "main", "--body-file", "body.md");
+  const wrong = gh.run("pr", "create", "through", "001", "--base", "main", "--body-file", "body.md");
   assert.equal(wrong.status, 1);
-  assert.match(wrong.stderr, /build-01 のブランチ/);
+  assert.match(wrong.stderr, /through のブランチ/);
 
-  onBranch(directory, "hikyaku/001-test/build-01");
+  onBranch(directory, "hikyaku/001-test/through");
   gh.routes({
     "GET repos/{owner}/{repo}/pulls": { stdout: [] },
     "POST repos/{owner}/{repo}/pulls": [
@@ -200,7 +202,7 @@ test("pr create: Draft に対応していなければ Draft を外して作り�
       { stdout: { number: 13, html_url: "https://github.com/o/r/pull/13", draft: false } },
     ],
   });
-  const unsupported = gh.run("pr", "create", "build-01", "001", "--base", "main", "--body-file", "body.md", "--json");
+  const unsupported = gh.run("pr", "create", "through", "001", "--base", "main", "--body-file", "body.md", "--json");
   assert.equal(unsupported.status, 0, unsupported.stderr);
   assert.deepEqual([JSON.parse(unsupported.stdout).pr, JSON.parse(unsupported.stdout).draft], [13, false]);
   const posts = gh.calls().filter((call) => call.includes("POST"));
@@ -209,18 +211,18 @@ test("pr create: Draft に対応していなければ Draft を外して作り�
 
 test("pr create: いまの HEAD を含むマージ済みの PR があれば作らずに返し、同じ名前で切り直したブランチでは作る", (t) => {
   const directory = workspace(t, true);
-  onBranch(directory, "hikyaku/001-test/build-01");
+  onBranch(directory, "hikyaku/001-test/through");
   const commit = (message: string): string => {
     const run = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: directory, encoding: "utf8" });
     run("commit", "-q", "--allow-empty", "-m", message);
     return run("rev-parse", "HEAD").trim();
   };
   const sha = commit("done");
-  const branch = "hikyaku/001-test/build-01";
+  const branch = "hikyaku/001-test/through";
   const closed = `GET repos/{owner}/{repo}/pulls?state=closed&base=${encodeURIComponent("main")}&head={owner}:${encodeURIComponent(branch)}&per_page=100`;
   const pullOf = (merged_at: string | null) => ({ number: 5, html_url: "https://github.com/o/r/pull/5", title: "t", merged_at, head: { ref: branch, sha } });
   const gh = cloudGh(t, directory, { "GET repos/{owner}/{repo}/pulls": { stdout: [] }, [closed]: { stdout: [pullOf("2026-12-01T00:00:00Z")] } });
-  const dry = () => JSON.parse(gh.run("pr", "create", "build-01", "001", "--base", "main", "--dry-run", "--json").stdout);
+  const dry = () => JSON.parse(gh.run("pr", "create", "through", "001", "--base", "main", "--dry-run", "--json").stdout);
   assert.deepEqual([dry().pr, dry().merged, dry().created], [5, true, false]);
   assert.match(dry().note, /publish の done/);
 

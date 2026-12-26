@@ -8,11 +8,10 @@
 import { isPatchPhase } from "./branch.mts";
 import { REVIEWER_SKIP_TARGETS, type ReviewerSkipTarget } from "./config.mts";
 
-/** フェーズ名を、アサインをオフにできる単位に直す。build-NN は build */
+/** フェーズ名を、アサインをオフにできる単位に直す */
 export function skipTargetOf(phase: string): ReviewerSkipTarget | undefined {
-  if (/^build-\d+$/.test(phase)) return "build";
   if (isPatchPhase(phase)) return "patch";
-  return phase !== "build" && phase !== "patch" && (REVIEWER_SKIP_TARGETS as readonly string[]).includes(phase)
+  return phase !== "patch" && (REVIEWER_SKIP_TARGETS as readonly string[]).includes(phase)
     ? (phase as ReviewerSkipTarget)
     : undefined;
 }

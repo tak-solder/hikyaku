@@ -1,29 +1,26 @@
-/** diff facts — ビルドの差分から、問題を変えうる変更を事実として並べる（読み取り専用） */
+/** diff facts — サイクルと patch の差分から、問題を変えうる変更を事実として並べる（読み取り専用） */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { flagBoolean, flagString } from "../lib/args.mts";
-import { AGREEMENT_FILE, collectDiffFacts, factsUnit, renderFactsPr, renderFactsText } from "../lib/diff-facts.mts";
+import { flagString } from "../lib/args.mts";
+import { collectDiffFacts, factsUnit, renderFactsPr, renderFactsText } from "../lib/diff-facts.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { emit, isJsonMode } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { judgeSecurity, renderSecurity } from "../lib/security-signals.mts";
 import { requirePhase, resolvePrBase, scopeFor } from "../lib/stack.mts";
-import { isPatchPhase } from "../lib/branch.mts";
 
 const FORMATS = ["text", "json", "pr", "security"] as const;
 type Format = (typeof FORMATS)[number];
 
 register({
   name: "diff facts",
-  summary: "ビルドの差分から、テストの削除・スキップ・アサーション・設定の宣言・合意の文書の書き換えを事実として並べる",
-  usage: "hikyaku diff facts <build-NN|through|patch-YYYYMM-slug> [<cycle>] [--format text|json|pr|security] [--since <コミット>] [--no-fetch] [--root <path>] [--json]",
+  summary: "サイクルか patch の差分から、テストの削除・スキップ・アサーション・設定の宣言の変更を事実として並べる",
+  usage: "hikyaku diff facts <through|patch-YYYYMM-slug> [<cycle>] [--format text|json|pr|security] [--since <コミット>] [--no-fetch] [--root <path>] [--json]",
   options: ["format", "since", "no-fetch"],
   maxOperands: 2,
   details: [
     "PR のマージ先（hikyaku pr base と同じ）と HEAD の merge-base から、作業ツリーまでを比べます。",
-    "未コミットの変更と未追跡のファイルも含めます。このビルドの成果物（plan.md・progress.jsonl など）は一覧から除きます。",
-    "through（通し実行）では、サイクルのディレクトリをまるごと一覧から除きます（企画と設計の文書も同じ PR に入るため）。patch では、その記録のディレクトリを除きます。",
+    "未コミットの変更と未追跡のファイルも含めます。",
+    "through（サイクル）では、サイクルのディレクトリをまるごと一覧から除きます（企画と設計の文書も同じ PR に入るため）。patch では、その記録のディレクトリを除きます。\n<cycle> は through にだけ添えます。",
     "あわせて、セキュリティ専任のレビューが要るかを、設計（patch では差分）が触れる外との境界と、差分のパス・増減した行の語から判定します",
     "（security_review が on なら常に要り、off なら起動しません。差分を読めなければ要る側に倒します。JSON は security）。",
     "",
@@ -31,42 +28,37 @@ register({
     "  変更ファイルと種類（追加・変更・削除・リネームと、実装・テスト・生成物の分類）",
     "  テストファイルの削除（リネームでテストの分類から外れたものを含む）",
     "  削除されたテストの宣言・追加されたスキップの印・アサーションの行の変更（[diff] の印）",
-    "  設定の宣言（[app]・[[app.areas]]・[boundaries]・[consent]）の変更",
-    "  issue.md の変更と、G8 の承認より後の plan.md・test-spec.md の書き換え",
+    "  設定の宣言（[app]・[[app.areas]]・[boundaries]）の変更",
     "",
     "スコープの内か外か、アサーションの変更が緩和かどうかは判定しません。",
-    "合意との突き合わせは、builder の agreement-review で doc-reviewer（context: agreement）が行います。",
+    "合意との突き合わせは、作った本人ではないレビュー（change-reviewer）が行います。",
     "",
     "  --format text  既定。レビュアーとユーザーが読む形",
     "  --format json  事実の全件（--json と同じ）",
-    `  --format pr    PR 本文の節。変更ファイルの一覧は写さず、事実と ${AGREEMENT_FILE} の「返した理由」を並べる`,
+    "  --format pr    PR 本文の節。変更ファイルの一覧は写さず、事実だけを並べる",
     "",
-    "  --format security  through と patch だけ。セキュリティ専任のレビューが要るかの判定（required と signals）を1行の JSON で出す",
-    "  --since <コミット>  through と patch だけ。マージ先ではなく、そのコミットからの差分を見る（ビルドの段ごとのレビュー）",
+    "  --format security  セキュリティ専任のレビューが要るかの判定（required と signals）を1行の JSON で出す",
+    "  --since <コミット>  マージ先ではなく、そのコミットからの差分を見る（ビルドの段ごとのレビュー）",
     "",
     "基準を解決できないときも止めず、理由を注意に出します（終了コード 0）。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
-    const assembled = phase === "through" || isPatchPhase(phase);
-    if (!phase.startsWith("build-") && !assembled) {
-      throw new HikyakuError(`diff facts はビルド（build-NN）・通し実行（through）・patch でだけ実行します: ${phase}`);
-    }
+    if (phase === "init") throw new HikyakuError(`diff facts はサイクル（through）と patch でだけ実行します: ${phase}`);
     const raw = flagString(args, "format") ?? (isJsonMode() ? "json" : "text");
     if (!(FORMATS as readonly string[]).includes(raw)) {
       throw new HikyakuError(`--format の値が不正です: ${raw}`, `使用できる値: ${FORMATS.join(" | ")}`);
     }
     const format = raw as Format;
     const since = flagString(args, "since");
-    if (!assembled && (since !== undefined || format === "security")) throw new HikyakuError("--since と --format security は through と patch でだけ使えます");
     const scope = scopeFor(args, phase, operands[1]);
     const { unit, directory: buildDirectory } = factsUnit(scope, phase);
-    // マージ先を決められなくても止めない（agreement-review と PR の手順が事実の欠けを注意として読めるように）
+    // マージ先を決められなくても止めない（PR の手順が事実の欠けを注意として読めるように）
     let base: { name: string; ref: string | undefined };
     const notices: string[] = [];
     if (since !== undefined) base = { name: since, ref: since };
     else try {
-      const prBase = await resolvePrBase(scope, phase, { fetch: !flagBoolean(args, "no-fetch") });
+      const prBase = await resolvePrBase(scope);
       base = { name: prBase.base, ref: prBase.ref };
     } catch (error) {
       if (!(error instanceof HikyakuError)) throw error;
@@ -82,22 +74,20 @@ register({
       notices,
     });
     if (format === "pr") {
-      const agreementPath = join(buildDirectory, AGREEMENT_FILE);
-      const agreement = existsSync(agreementPath) ? readFileSync(agreementPath, "utf8") : undefined;
-      process.stdout.write(`${renderFactsPr(facts, agreement)}\n`);
+      process.stdout.write(`${renderFactsPr(facts)}\n`);
       return;
     }
-    // 専任のセキュリティレビューが要るか。通し実行はこの出力を見てレビューを起動するので、同じ1回で返す
-    const security = assembled ? await judgeSecurity(scope.config, phase === "through" ? buildDirectory : undefined, facts) : undefined;
-    if (format === "security" && security !== undefined) {
+    // 専任のセキュリティレビューが要るか。ビルドの手順はこの出力を見てレビューを起動するので、同じ1回で返す
+    const security = await judgeSecurity(scope.config, phase === "through" ? buildDirectory : undefined, facts);
+    if (format === "security") {
       process.stdout.write(`${JSON.stringify({ required: security.required, signals: security.signals })}\n`);
       return;
     }
-    const output = security === undefined ? facts : { ...facts, security };
+    const output = { ...facts, security };
     if (format === "json") {
       process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
       return;
     }
-    emit(output, () => (security === undefined ? renderFactsText(facts) : `${renderFactsText(facts)}\n\n${renderSecurity(security)}`));
+    emit(output, () => `${renderFactsText(facts)}\n\n${renderSecurity(security)}`);
   },
 });

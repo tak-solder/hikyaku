@@ -7,7 +7,6 @@ import { devNull, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { BuildRecord } from "../scripts/lib/tasklist.mts";
 import type { CycleRecord } from "../scripts/lib/cycles.mts";
 
 const cliPath = fileURLToPath(new URL("../scripts/hikyaku.mts", import.meta.url));
@@ -123,7 +122,7 @@ export function workspace(t: TestContext, withCycle = false): string {
   if (template === undefined) {
     template = initRepository(processDirectory("hikyaku-template-"));
     succeeds(template, "init", "--root", "docs/hikyaku");
-    if (withCycle) succeeds(template, "cycle", "new", "test", "--profile", "standard");
+    if (withCycle) succeeds(template, "cycle", "new", "test");
     workspaceTemplates.set(withCycle, template);
   }
   const directory = temporaryDirectory(t);
@@ -176,11 +175,6 @@ export const ESCALATION_BODY = [
   "",
 ].join("\n");
 
-/** 3つの節がそろった return.md（見出しの差し戻し元だけを変える） */
-export function returnRecord(heading = "# 差し戻し: build-01"): string {
-  return `${heading}\n\n## 何が崩れたか\n\n- 設計と要件が両立しない\n\n${ESCALATION_BODY}`;
-}
-
 /** Git 管理情報以外のファイルを比較し、予期しない書き込みも検出する。 */
 export function snapshot(directory: string): Record<string, string> {
   const files: Record<string, string> = {};
@@ -196,32 +190,9 @@ export function snapshot(directory: string): Record<string, string> {
   return files;
 }
 
-export function build(id: string, overrides: Partial<BuildRecord> = {}): BuildRecord {
-  return { id, title: `ビルド ${id}`, peak: 350_000, dependsOn: [], pr: "", ...overrides };
-}
-
 export function cycle(id = "001", overrides: Partial<CycleRecord> = {}): CycleRecord {
   return {
     id, slug: "test", status: "active", profile: "standard", hikyaku: "2.1.0",
     ticket: "", external: "", dependsOn: [], started: "2026-10-03", finished: "", summary: "", ...overrides,
   };
-}
-
-/** 中間レビュー（countsFindings）の done に添える件数。planner の review は呼び出し側で添える（builder の review と同じ ID のため） */
-export function findingCounts(step: string | undefined): string[] {
-  return step !== undefined && ["architecture-review", "tasklist-review", "plan-review"].includes(step)
-    ? ["--findings", "0", "--adopted", "0"]
-    : [];
-}
-
-/**
- * ビルドの完了の記録（builder の pr の done）を、そのビルドの progress.jsonl に書く（作業ツリー）。
- * ほかのビルドを完了にしておく準備に使う。PR 列は close-cycle まで書かれない
- */
-export function recordBuildPr(directory: string, id: number | string, pr: string, cycleDirectory = "docs/hikyaku/cycles/001-test"): void {
-  const path = join(directory, cycleDirectory, `build-${String(id).padStart(2, "0")}`, "progress.jsonl");
-  mkdirSync(dirname(path), { recursive: true });
-  const previous = existsSync(path) ? readFileSync(path, "utf8") : "";
-  const event = { at: new Date().toISOString(), skill: "builder", step: "pr", result: "done", pr };
-  writeFileSync(path, `${previous}${JSON.stringify(event)}\n`, "utf8");
 }

@@ -61,30 +61,30 @@ async function mergedPull(cwd: string, base: string, head: string): Promise<any 
 
 register({
   name: "pr create",
-  summary: "フェーズの Draft PR を作る（同じ向きで開いている PR があれば作らずに返す）",
+  summary: "サイクルや patch の Draft PR を作る（同じ向きで開いている PR があれば作らずに返す）",
   usage:
     "hikyaku pr create <phase> [<cycle>] --base <branch> --body-file <path> [--build-title <text>] [--dry-run] [--root <path>] [--json]",
   options: ["base", "body-file", "build-title"],
   maxOperands: 2,
   writes: true,
   details: [
-    "head はいま居るブランチで、フェーズの命名規則のブランチ（branch verify の expected）でなければ止めます。",
-    "push してから実行してください。base は pr baseの値を渡します。タイトルは pr title と同じ規則（--build-title は builder と patch）で決めます。",
+    "<phase> は init / through（サイクル）/ patch-YYYYMM-slug です。head はいま居るブランチで、命名規則のブランチ（branch verify の expected）でなければ止めます。",
+    "push してから実行してください。base は pr baseの値を渡します。タイトルは pr title と同じ規則（--build-title は patch の依頼の要約）で決めます。",
     "",
     "GitHub の REST（gh api）で作るので、gh の GraphQL が使えない環境（Claude Code のクラウドのセッションなど）でも",
     "動きます。作る前に、同じ head と base で開いている PR を探し、あれば作らずにそれを返します（created: false）。",
     "開いている PR が無くても、いまの HEAD を含む PR がマージ済みなら、作らずにそれを返します（merged: true）。公開の記録は",
     "ローカルにしか無く、別のマシンでは公開が済んでいないように見えるためです。同じ名前のブランチを切り直して",
-    "コミットを足した回（追加設計など）の HEAD は前の PR に含まれないので、新しい PR を作ります。",
+    "コミットを足した回の HEAD は前の PR に含まれないので、新しい PR を作ります。",
     "Draft に対応していないリポジトリでは、Draft を外して作り直し、draft: false を返します。",
     "",
     "--dry-run は、作る PR（タイトル・base・head）と、開いている PR があればそれを返し、作りません。",
     "--dry-run では --body-file を省けます（作る前に、開いている PR があるかだけを確かめるとき）。",
     "作成に失敗したら終了コード 1 で止まります。",
     "",
-    "--body-file がリポジトリの .tmp/hikyaku-pr-<phase>.md（各フェーズの手順が書かせる下書き）なら、PR を作ったあと",
+    "--body-file がリポジトリの .tmp/hikyaku-pr-<phase>.md（手順が書かせる下書き）なら、PR を作ったあと",
     "（開いている PR を返したときも）そのファイルを消します（draftRemoved: true）。コミットしない下書きが残ると、",
-    "次のビルドの diff facts に並ぶためです。PR を作れなかったときは残します。patch の下書きは、実装とレビューが合意として読み、",
+    "次の diff facts に並ぶためです。PR を作れなかったときは残します。patch の下書きは、実装とレビューが合意として読み、",
     "公開の前に仕上げるので消しません。",
   ].join("\n"),
   run: async ({ args, operands }) => {
@@ -103,14 +103,13 @@ register({
     if (head !== expected) {
       throw new HikyakuError(
         `いま居るブランチ（${head ?? "不明"}）が、${phase} のブランチ（${expected}）ではありません`,
-        "フェーズのブランチに切り替えて push してから実行してください。",
+        "そのブランチに切り替えて push してから実行してください。",
       );
     }
     if (head === base) throw new HikyakuError(`head と base が同じブランチです: ${head}`);
     const title = renderPrTitle(config.pr.title, {
       cycle,
       phase: phaseTitleLabel(phase),
-      buildId: /^build-(\d+)$/.exec(phase)?.[1],
       title: defaultTitleFor(phase, context?.record.summary, flagString(args, "build-title")),
     });
     const cwd = config.repoRoot;
@@ -186,7 +185,7 @@ register({
     "--body-file は本文を丸ごと差し替えます（追記ではありません）。--dry-run は書き込みません。",
     "",
     `--facts は、いまの PR の本文のうち目印（${FACTS_BEGIN} と ${FACTS_END}）の間だけを、pr body <phase> の出力で`,
-    "作り直します。通し実行では、受け入れ基準ごとの確認の表も、記録があれば作り直します。人が書いた部分には触れません。目印が無ければ（以前の版で作った PR）、末尾に足します。",
+    "作り直します。サイクルでは、受け入れ基準ごとの確認の表も、記録があれば作り直します。人が書いた部分には触れません。目印が無ければ（以前の版で作った PR）、末尾に足します。",
     "PR を作ったあとにレビューの指摘で直したとき、差分の事実（テストの削除・アサーションの変更など）を本文に",
     "反映するために使います。コミットも push もしません。--dry-run は差し替えた本文を出して書き込みません。",
     "マージの前にユーザーが同意する項目に決定が足りなければ、pr body と同じく終了コード 2 で止まります。",

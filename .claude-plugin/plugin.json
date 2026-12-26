@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "hikyaku",
   "version": "4.0.0",
-  "description": "PLAN → ARCHITECT → BUILD → CLOSE の4フェーズで構成される、AIエージェント協働開発ワークフロー",
+  "description": "チケットから PR までを1つのセッションで進める、AIエージェント協働開発ワークフロー（PLAN → DESIGN → BUILD → CLOSE）",
   "author": {
     "name": "tak-solder",
     "url": "https://github.com/tak-solder"
@@ -14,8 +14,8 @@
     "workflow",
     "agent-skills",
     "planning",
-    "architect",
-    "builder",
+    "design",
+    "build",
     "multi-cycle",
     "japanese"
   ]

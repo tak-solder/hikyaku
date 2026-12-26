@@ -671,33 +671,6 @@ export interface CommitSummary {
   subject: string;
 }
 
-/**
- * path の履歴で、needle を初めて足したコミット（git log -S の最も古いもの）。
- * 記録（progress.jsonl の承認の at）がコミットに入った時点を、日時ではなく履歴で求める。
- * 見つからなければ null、失敗は undefined
- */
-export async function commitIntroducing(cwd: string, path: string, needle: string): Promise<string | null | undefined> {
-  const result = await tryGit(cwd, ["log", "--reverse", "--format=%H", `-S${needle}`, "--", path]);
-  if (!result.ok) return undefined;
-  return result.stdout.split("\n").find((line) => line.trim() !== "")?.trim() ?? null;
-}
-
-/**
- * since のコミットより後（since..HEAD）に path を変えたコミット（新しい順）。
- * 日時ではなく履歴の前後で決める（rebase でコミット日時が書き換わっても、前のコミットを後と数えない）。失敗は undefined
- */
-export async function commitsTouchingSince(cwd: string, path: string, since: string): Promise<CommitSummary[] | undefined> {
-  const result = await tryGit(cwd, ["log", "--format=%h%x09%cI%x09%s", `${since}..HEAD`, "--", path]);
-  if (!result.ok) return undefined;
-  const commits: CommitSummary[] = [];
-  for (const line of result.stdout.split("\n")) {
-    if (line.trim() === "") continue;
-    const [sha = "", committedAt = "", ...subject] = line.split("\t");
-    commits.push({ sha, committedAt, subject: subject.join("\t") });
-  }
-  return commits;
-}
-
 /** 1回の git log に渡すファイルの数。引数の長さの上限（ARG_MAX）を超えないよう分ける */
 const LAST_TOUCHED_CHUNK = 500;
 
@@ -720,12 +693,6 @@ export async function lastTouched(cwd: string, files: string[]): Promise<Date | 
     if (latest === null || date > latest) latest = date;
   }
   return latest;
-}
-
-/** path に、HEAD からの未コミットの変更（ステージ済みを含む）があるか。未追跡も変更とみなす。失敗は undefined */
-export async function hasUncommittedChange(cwd: string, path: string): Promise<boolean | undefined> {
-  const result = await tryGit(cwd, ["status", "--porcelain", "--", path]);
-  return result.ok ? result.stdout.trim() !== "" : undefined;
 }
 
 /**
