@@ -76,7 +76,7 @@ function publishProblem(ctx: StepContext): string | undefined {
   return draftTableProblem(draft, agreedItems(draft), undefined);
 }
 
-const MANUAL = { agree: "patch/references/agree.md", build: "planner/references/through/build.md", close: "patch/references/close.md" };
+const MANUAL = { agree: "patch/references/agree.md", build: "cycle/references/build.md", close: "patch/references/close.md" };
 const unitOf = (ctx: StepContext): string => `${ctx.unit}${ctx.cycle === undefined ? "" : ` ${ctx.cycle.name}`}`;
 
 export const PATCH_STEPS: SkillSteps = {
@@ -102,7 +102,7 @@ export const PATCH_STEPS: SkillSteps = {
       accepts: (ctx) => agreementProblem(ctx.config.repoRoot, ctx.unit),
       args: (ctx) => ({
         draft: draftPath(ctx.unit),
-        estimateLimit: formatK(ctx.config.peakBands.estimateLimit),
+        limit: formatK(ctx.config.context.limit),
         cycle: ctx.cycle?.name ?? "なし",
         app: ctx.config.app === undefined ? "なし" : { ...ctx.config.app.axes, areas: ctx.config.app.areas },
         boundaries: ctx.config.boundaries.external.length + ctx.config.boundaries.internal.length === 0 ? "なし" : ctx.config.boundaries,
@@ -121,8 +121,8 @@ export const PATCH_STEPS: SkillSteps = {
       reworks: "scope",
       args: (ctx) => {
         const peak = latestPeak(ctx.events.filter((event) => event.skill === "patch"));
-        const estimateLimit = ctx.config.peakBands.estimateLimit;
-        return { peak: formatK(peak), estimateLimit: formatK(estimateLimit), overEstimate: peak !== undefined && peak > estimateLimit };
+        const limit = ctx.config.context.limit;
+        return { peak: formatK(peak), limit: formatK(limit), overLimit: peak !== undefined && peak > limit };
       },
     },
     { id: "pr", kind: "run", title: "Draft PR の作成（依頼と合意した挙動を本文に）", recordsPr: true },

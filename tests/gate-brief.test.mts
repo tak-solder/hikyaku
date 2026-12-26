@@ -73,10 +73,10 @@ interface BuildFiles {
   plan?: string;
 }
 
-/** サイクルのディレクトリと build-03 を作る */
+/** サイクルのディレクトリと through を作る */
 function buildDirectory(t: TestContext, files: BuildFiles): { cycle: string; build: string } {
   const cycle = temporaryDirectory(t);
-  const build = join(cycle, "build-03");
+  const build = join(cycle, "through");
   mkdirSync(join(cycle, "planning"), { recursive: true });
   mkdirSync(build, { recursive: true });
   if (files.stories !== undefined) writeFileSync(join(cycle, "planning", "user-stories.md"), files.stories);
@@ -239,7 +239,7 @@ test("renderG8Brief: 解釈の行と未対応の基準、例外と備えない�
   assert.match(text, /- US-3\.1（解釈）: x/);
   assert.match(text, /- US-3\.2/);
   assert.match(text, /テストで確かめないこと\n\nなし/);
-  assert.match(text, /plan\.md に節がありません/);
+  assert.match(text, /through\.md に節がありません/);
 });
 
 test("renderG8Brief: 追跡できないときは受け入れ基準の節を出す", () => {
@@ -250,7 +250,7 @@ test("renderG8Brief: 追跡できないときは受け入れ基準の節を出�
 
 test("renderG8Brief: test-spec が無ければ plan.md を提示する旨を出し、未対応の一覧は出さない", () => {
   const text = renderG8Brief({ ...G8_BASE, testSpec: false, uncovered: undefined, criteriaSection: "- [ ] a" }, undefined);
-  assert.match(text, /plan\.md を提示してください/);
+  assert.match(text, /through\.md を提示してください/);
   assert.doesNotMatch(text, /どの行にも無い受け入れ基準/);
 });
 
@@ -262,45 +262,45 @@ const BUILD = "docs/hikyaku/cycles/001-test";
 test("gate brief G8: 要約は解釈と未対応だけで、--full で plan.md と test-spec.md の全文が出る", (t) => {
   const directory = workspace(t, true);
   write(directory, `${BUILD}/planning/user-stories.md`, STORIES);
-  write(directory, `${BUILD}/build-03/issue.md`, ISSUE);
-  write(directory, `${BUILD}/build-03/plan.md`, "# plan 本文\n");
-  write(directory, `${BUILD}/build-03/test-spec.md`, spec(["US-3.1, US-3.3: 印なし", "—（解釈）: 解釈した"]));
-  const brief = succeeds(directory, "gate", "brief", "G8", "build-03", "001");
+  write(directory, `${BUILD}/through/issue.md`, ISSUE);
+  write(directory, `${BUILD}/through/through.md`, "# plan 本文\n");
+  write(directory, `${BUILD}/through/test-spec.md`, spec(["US-3.1, US-3.3: 印なし", "—（解釈）: 解釈した"]));
+  const brief = succeeds(directory, "gate", "brief", "G8", "through", "001");
   assert.match(brief, /—（解釈）: 解釈した/);
   assert.match(brief, /- US-3\.2/);
   assert.doesNotMatch(brief, /印なし/);
-  const full = succeeds(directory, "gate", "brief", "G8", "build-03", "001", "--full");
+  const full = succeeds(directory, "gate", "brief", "G8", "through", "001", "--full");
   assert.match(full, /# plan 本文/);
   assert.match(full, /印なし/);
-  const json = JSON.parse(succeeds(directory, "gate", "brief", "G8", "build-03", "001", "--json")) as G8Brief;
+  const json = JSON.parse(succeeds(directory, "gate", "brief", "G8", "through", "001", "--json")) as G8Brief;
   assert.deepEqual(json.uncovered, ["US-3.2"]);
 });
 
 test("gate brief G8: test-spec.md が未作成でも止めずに plan.md の提示に回す", (t) => {
   const directory = workspace(t, true);
-  write(directory, `${BUILD}/build-05/issue.md`, ISSUE);
-  write(directory, `${BUILD}/build-05/plan.md`, "# plan 本文\n");
-  assert.match(succeeds(directory, "gate", "brief", "G8", "build-05", "001"), /test-spec\.md がありません/);
-  const full = succeeds(directory, "gate", "brief", "G8", "build-05", "001", "--full");
+  write(directory, `${BUILD}/through/issue.md`, ISSUE);
+  write(directory, `${BUILD}/through/through.md`, "# plan 本文\n");
+  assert.match(succeeds(directory, "gate", "brief", "G8", "through", "001"), /test-spec\.md がありません/);
+  const full = succeeds(directory, "gate", "brief", "G8", "through", "001", "--full");
   assert.match(full, /# plan 本文/);
   assert.match(full, /（test-spec\.md がありません）/);
 });
 
 test("gate brief: phase と G の組み合わせが違えばエラー", (t) => {
   const directory = workspace(t, true);
-  const g4 = cli(directory, "gate", "brief", "G4", "build-03", "001");
+  const g4 = cli(directory, "gate", "brief", "G4", "through", "001");
   assert.notEqual(g4.status, 0);
   assert.match(g4.stderr, /G4 は architect/);
-  const g8 = cli(directory, "gate", "brief", "G8", "architect", "001");
+  const g8 = cli(directory, "gate", "brief", "G8", "through", "001");
   assert.notEqual(g8.status, 0);
   assert.match(g8.stderr, /G8 はビルド/);
-  const other = cli(directory, "gate", "brief", "G5", "architect", "001");
+  const other = cli(directory, "gate", "brief", "G5", "through", "001");
   assert.notEqual(other.status, 0);
 });
 
 test("gate brief G4: 宣言が無く design-delta.md が未作成でも止めずにその旨を出す", (t) => {
   const directory = workspace(t, true);
-  const text = succeeds(directory, "gate", "brief", "G4", "architect", "001");
+  const text = succeeds(directory, "gate", "brief", "G4", "through", "001");
   assert.match(text, /従来どおり/);
   assert.match(text, /design-delta\.md がまだありません/);
 });
@@ -332,8 +332,8 @@ test("g1Brief: 補ったもの・出所の無いもの・回答の無い質問�
 
 test("gate brief G1: plan でだけ動き、user-stories.md が無くても止めない", (t) => {
   const directory = workspace(t, true);
-  assert.match(succeeds(directory, "gate", "brief", "G1", "plan", "001"), /まだありません/);
-  assert.equal(cli(directory, "gate", "brief", "G1", "architect", "001").status, 1);
+  assert.match(succeeds(directory, "gate", "brief", "G1", "through", "001"), /まだありません/);
+  assert.equal(cli(directory, "gate", "brief", "G1", "through", "001").status, 1);
 });
 
 test("operationChanges: 節の項目を読み、「なし」とテンプレートの例の括弧は数えない", (t) => {

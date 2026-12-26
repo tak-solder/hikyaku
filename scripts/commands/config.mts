@@ -16,8 +16,6 @@ import {
 } from "../lib/config.mts";
 import { cycleDir, cycleDirName, cyclesPath, loadCycles, type CycleStatus } from "../lib/cycles.mts";
 import { ceilingOf, effectiveDeclaration } from "../lib/risk.mts";
-import { deferredConsent } from "../lib/deferred-consent.mts";
-import { DEFAULT_BRANCH_MARK, resolveUnsafeSplit } from "../lib/integrity.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit, warn } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
@@ -75,15 +73,11 @@ register({
           profileOverride: flagString(args, "profile"),
         });
 
-    const unsafeSplit = resolveUnsafeSplit(config);
-    // 事後同意の有効の判定（git を読むので loadConfig では計算しない）。サイクルが決まらなければ有効にならない
-    const deferred = deferredConsent(config, opened?.context.directory);
-
     const retired = config.retired.map((error) => error.message);
     for (const error of config.retired) warn(`${error.message}（v3 の作業では止まります）`);
     for (const name of config.ignored) warn(`${name} は廃止したので効きません。${IGNORED_HINT}`);
 
-    emit({ ...config, retired, cycle: opened?.context.name, cycleSource: opened?.context.source, unsafeSplit, deferredConsent: deferred }, () => {
+    emit({ ...config, retired, cycle: opened?.context.name, cycleSource: opened?.context.source }, () => {
       const lines: string[] = [];
       if (opened) {
         lines.push(
@@ -134,23 +128,14 @@ register({
         `session      ${config.session.title === "" ? "(変更しない)" : config.session.title}`,
         `external     ${config.external.target}`,
         "",
-        "[data_integrity]:",
-        `  release_branches    ${[unsafeSplit.defaultBranch === null ? `${DEFAULT_BRANCH_MARK}不明` : `${unsafeSplit.defaultBranch}${DEFAULT_BRANCH_MARK}`, ...config.dataIntegrity.releaseBranches].join(", ")}`,
-        `  allow_unsafe_split  ${config.dataIntegrity.allowUnsafeSplit}`,
-        `  安全でない分割      ${unsafeSplit.allowed ? "許す" : "許さない"}（${unsafeSplit.message}）`,
-        "",
-        `[consent] deferred    ${deferred.requested ? (deferred.effective ? "有効" : "選んでいるが有効でない") : "選んでいない"}（${deferred.reason}）`,
-        "",
         ...describeDeclaration(config),
         "",
-        "[diff]（tokens history build-NN の差分の集計）:",
+        "[diff]（差分の事実の分類）:",
         `  exclude  ${config.diff.exclude.join(", ")}`,
         `  tests    ${config.diff.tests.join(", ")}`,
         "",
-        "[context]（メインセッションのコンテキストの上限）:",
+        "[context]（ビルド1つを受け持つサブエージェントの文脈の上限）:",
         `  limit           ${config.context.limit.toLocaleString("en-US")}`,
-        `  estimate_ratio  ${percent(config.context.estimateRatio)}（見積もりの上限 ${config.peakBands.estimateLimit.toLocaleString("en-US")}）`,
-        `  merge_ratio     ${percent(config.context.mergeRatio)}（統合の目安 ${config.peakBands.mergeHint.toLocaleString("en-US")}）`,
       );
       if (config.external.githubRepo) lines.push(`  github_repo  ${config.external.githubRepo}`);
       if (config.askAtCreate.length > 0) {
@@ -368,9 +353,4 @@ function describeDeclaration(config: ResolvedConfig): string[] {
     `  internal  ${boundaries.internal.length === 0 ? "(なし)" : boundaries.internal.join(", ")}`,
   );
   return lines;
-}
-
-/** 割合を小数第1位までの百分率で表す（2/3 → 66.7%） */
-function percent(ratio: number): string {
-  return `${Math.round(ratio * 1000) / 10}%`;
 }

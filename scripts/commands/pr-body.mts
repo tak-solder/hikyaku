@@ -11,7 +11,6 @@ import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { cycleTimeline, readLedger } from "../lib/ledger.mts";
 import { emit } from "../lib/output.mts";
 import { declarationArgs, premisesPrSection, premisesReview } from "../lib/premises.mts";
-import { skippedFindingsPr } from "../lib/review-records.mts";
 import { cycleRefLine } from "../lib/refs.mts";
 import { register } from "../lib/registry.mts";
 import { consentProblem } from "../lib/steps/consent.mts";
@@ -41,15 +40,14 @@ register({
   maxOperands: 2,
   writes: true,
   details: [
-    "各フェーズの PR の本文を組み立てる手順（planner・architect・builder・close-cycle の pr、patch の publish）が、本文にそのまま貼る",
+    "PR の本文を組み立てる手順（サイクルの pr、patch の publish、init の pr）が、本文にそのまま貼る",
     "部分を1回で出します。中身は次のコマンドの出力と同じで、中身の無い節は出しません。",
     "",
-    "  基準ごとの確認   build criteria の記録から作る表（通し実行と patch）",
-    "  差分の事実       diff facts <build-NN> --format pr（ビルド・通し実行・patch）",
-    "  直さなかった指摘 handoff.md の「レビューの記録」のうち 見送り の行（ビルドだけ）",
+    "  基準ごとの確認   build criteria の記録から作る表（サイクルと patch）",
+    "  差分の事実       diff facts --format pr（サイクルと patch）",
     "  宣言の変更       ledger premises --format pr（[app]・[[app.areas]] が変わったときだけ）",
     "  未決事項         ledger pr-section <phase>（サイクルに属す作業単位だけ）",
-    "  見直した決まり   docs review で決めたこと（通し実行・patch・close）",
+    "  見直した決まり   docs review で決めたこと（サイクルと patch）",
     "  issue への参照   external ref <phase>（本文の末尾。patch には付けない）",
     "",
     "**マージの前にユーザーが同意する項目に決定が足りなければ、本文を出さずに終了コード 2 で止まります。**",
@@ -99,11 +97,7 @@ export async function composePrBody(args: ParsedArgs, phaseOperand: string | und
   if (problem !== undefined) return { phase, ok: false, problem };
 
   const sections: { name: string; markdown: string }[] = [];
-  if (/^build-\d+$/.test(phase) || assembled) sections.push({ name: "facts", markdown: await factsSection(args, phase, cycleOperand) });
-  const handoff = join(ctx.unitDirectory, "handoff.md");
-  if (/^build-\d+$/.test(phase) && existsSync(handoff)) {
-    sections.push({ name: "skipped", markdown: skippedFindingsPr(readFileSync(handoff, "utf8")) });
-  }
+  if (assembled) sections.push({ name: "facts", markdown: await factsSection(args, phase, cycleOperand) });
   if (declarationArgs(ctx)["declarationChanged"] !== false) {
     sections.push({ name: "premises", markdown: premisesPrSection(premisesReview(ctx.config)) });
   }
@@ -114,7 +108,7 @@ export async function composePrBody(args: ParsedArgs, phaseOperand: string | und
     // patch はサイクルの issue を参照しない（サイクルの PR の流れの外で作るため）
     if (!isPatchPhase(phase)) sections.push({ name: "ref", markdown: cycleRefLine(ctx.config.external.target, ctx.cycle.record.external, phase) });
   }
-  if (assembled || phase === "close") sections.push({ name: "reviewed", markdown: docReviewSection(ctx.config.repoRoot, criteriaUnit(assembled ? phase : "through", ctx.cycle)) });
+  if (assembled) sections.push({ name: "reviewed", markdown: docReviewSection(ctx.config.repoRoot, criteriaUnit(phase, ctx.cycle)) });
   const filled = sections.filter((section) => section.markdown.trim() !== "");
   const inner = filled.map((section) => section.markdown.trim()).join("\n\n");
   // 中身が無くても目印は出す（あとで差し替えるとき、置き場所が分かるように）
@@ -171,7 +165,7 @@ async function factsSection(args: Parameters<typeof scopeFor>[0], phase: string,
   const notices: string[] = [];
   let base: { name: string; ref: string | undefined };
   try {
-    const prBase = await resolvePrBase(scope, phase as Parameters<typeof resolvePrBase>[1], { fetch: !flagBoolean(args, "no-fetch") });
+    const prBase = await resolvePrBase(scope);
     base = { name: prBase.base, ref: prBase.ref };
   } catch (error) {
     if (!(error instanceof HikyakuError)) throw error;

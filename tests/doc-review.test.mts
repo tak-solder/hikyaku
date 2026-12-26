@@ -63,7 +63,7 @@ test("docs review: 全件を決め、直すと決めた文書が変わるまで�
   write(directory, `${CYCLE}/planning/user-stories.md`, "- [ ] US-1.1: a（出所: チケット）\n");
   const event = (step: string, result = "done") => JSON.stringify({ at: "2026-01-01T00:00:00.000Z", skill: "through", step, result, ...(result === "skipped" ? { reason: "x" } : {}) });
   write(directory, `${CYCLE}/progress.jsonl`, `${[event("stories"), event("G1", "approved"), event("design"), event("build"), event("candidates"), event("G10", "approved")].join("\n")}\n`);
-  succeeds(directory, "cycle", "close", "001");
+  succeeds(directory, "cycle", "through", "001");
   write(directory, ".tmp/hikyaku-pr-through.md", "| 基準 | 確認 |\n|---|---|\n| US-1.1 | t |\n\nビルドの実行: Workflow（エージェント 3 体）\n");
   const report = () => cli(directory, "step", "report", "through", "pr", "001", "--result", "done").stderr;
   const record = (text: string) => cliInput(directory, text, {}, "docs", "review", "through", "001", "--record", "--no-fetch");
@@ -97,7 +97,7 @@ test("docs review close: コードはマージ済みなので、設計が触れ�
   write(directory, `${CYCLE}/design/design-delta.md`, "# 設計差分\n\n`src/tax.ts` を直す\n");
   git(directory, "add", "-A");
   git(directory, "commit", "-qm", "merged");
-  const review = JSON.parse(succeeds(directory, "docs", "review", "close", "001", "--no-fetch", "--json")) as { candidates: { key: string }[] };
+  const review = JSON.parse(succeeds(directory, "docs", "review", "through", "001", "--no-fetch", "--json")) as { candidates: { key: string }[] };
   assert.deepEqual(review.candidates.map((candidate) => candidate.key), ["docs/adr/20260103-tax.md"]);
 });
 

@@ -31,7 +31,6 @@ import type { ResolvedConfig } from "./config.mts";
 import { currentEvents, evaluate, type SkillSteps } from "./steps/engine.mts";
 import type { CycleContext } from "./workspace.mts";
 import { ownerOf, SKILL_STEPS } from "./steps/index.mts";
-import { buildDirName, normalizeBuildId, type BuildRecord } from "./tasklist.mts";
 
 export const LEDGER_FILE = "decisions.jsonl";
 
@@ -265,38 +264,33 @@ export type When =
 /** 参照先の検査に使う、サイクルの実在する単位 */
 export interface RefContext {
   cycleDirectory: string;
-  builds: BuildRecord[];
   /** 事項を記録する作業単位 */
   opening: string;
 }
 
 const WHEN_HINT = "使用できる値: now | phase:<フェーズ> | gate:<G?>[@<作業単位>] | merge[@<作業単位>] | close";
 /** 固定のフェーズ。gate の @unit を省いたとき、ゲートを持つスキルがこれを担えばそれを補う */
-const FIXED_UNITS = ["plan", "architect", "close", "create", "through"] as const;
+const FIXED_UNITS = ["through"] as const;
 
-/** 作業単位を正規化する（build-3 → build-03）。フェーズでなければ undefined */
+/** 作業単位。フェーズでなければ undefined */
 function normalizeUnit(raw: string): string | undefined {
   const value = raw.trim();
-  if (/^build-\d+$/i.test(value)) return buildDirName(normalizeBuildId(value));
   return isPhase(value) ? value : undefined;
 }
 
 /** サイクルに実在する作業単位か */
-export function unitExists(unit: string, ctx: Pick<RefContext, "cycleDirectory" | "builds">): boolean {
+export function unitExists(unit: string, ctx: Pick<RefContext, "cycleDirectory">): boolean {
   if ((FIXED_UNITS as readonly string[]).includes(unit)) return true;
-  if (unit.startsWith("build-")) {
-    return ctx.builds.some((build) => buildDirName(normalizeBuildId(build.id)) === unit);
-  }
   const patch = patchUnitDirectory(unit);
   return patch !== undefined && existsSync(join(ctx.cycleDirectory, patch));
 }
 
 function requireUnit(raw: string, ctx: RefContext): string {
   const unit = normalizeUnit(raw);
-  if (unit === undefined || unit === "init" || unit === "token-guide" || !unitExists(unit, ctx)) {
+  if (unit === undefined || unit === "init" || !unitExists(unit, ctx)) {
     throw new HikyakuError(
       `「いつ」の参照先がこのサイクルにありません: ${raw}`,
-      "plan / architect / close / create / through（通し実行）、tasklist.md にあるビルド（build-NN）、このサイクルの patch（patch-YYYYMM-slug）を指定してください。",
+      "through（サイクル）か、このサイクルの patch（patch-YYYYMM-slug）を指定してください。",
     );
   }
   return unit;
@@ -348,11 +342,10 @@ export function parseWhen(raw: string, ctx: RefContext): When {
     if (target !== undefined) {
       unit = requireUnit(target, ctx);
     } else {
-      const fixed = ctx.opening === "through" && owners.some((owner) => handles(owner, "through")) ? "through" : FIXED_UNITS.find((phase) => owners.some((owner) => owner.internal !== true && owner.unit?.(phase) !== undefined));
-      unit = fixed ?? ctx.opening;
+      unit = owners.some((owner) => handles(owner, "through")) ? "through" : ctx.opening;
     }
     if (!owners.some((owner) => handles(owner, unit))) {
-      throw new HikyakuError(`${gate} は ${unit} の手順にありません`, "ゲートを担う作業単位を @ で指定してください（例: gate:G8@build-02）。");
+      throw new HikyakuError(`${gate} は ${unit} の手順にありません`, "ゲートを担う作業単位を @ で指定してください（例: gate:G10@through）。");
     }
     return { kind: "gate", gate, unit };
   }

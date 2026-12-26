@@ -30,11 +30,10 @@ import { register } from "../lib/registry.mts";
 import { recordGateConsent, syncAnswers, type RecordMeta } from "../lib/question-answers.mts";
 import { readStdin } from "../lib/stdin.mts";
 import { openCycle } from "../lib/workspace.mts";
-import { CURRENT_SESSION_VARIABLE, formatTokens, measureCurrent } from "../lib/session.mts";
+import { CURRENT_SESSION_VARIABLE, measureCurrent } from "../lib/session.mts";
 import { parseTokenAmount } from "../lib/tokens.mts";
 import { assertCurrentConfig } from "../lib/config.mts";
 import { checkEscalation, describeEscalationProblems } from "../lib/escalation.mts";
-import { readReturn, RETURN_FILE } from "../lib/phase.mts";
 import { splitList } from "../lib/rules.mts";
 import {
   allowedResults,
@@ -46,17 +45,7 @@ import {
   type EvaluatedStep,
   type Evaluation,
 } from "../lib/steps/engine.mts";
-import { checkpointsOf, CHECKPOINT_STEPS } from "../lib/steps/checkpoints.mts";
-import {
-  nextItemId,
-  openItem,
-  readLedger,
-  readUnitLedger,
-  unacceptedObjections,
-  type Ledger,
-  type OpenRecord,
-} from "../lib/ledger.mts";
-import { g1ConsentRecord } from "../lib/deferred-consent.mts";
+import { readLedger, readUnitLedger, unacceptedObjections } from "../lib/ledger.mts";
 import {
   buildDirective,
   CLI,
@@ -70,7 +59,7 @@ import {
 } from "../lib/steps/directive.mts";
 import { stopReason, type StopInput } from "../lib/steps/hook.mts";
 import { directiveOf, findUnits } from "../lib/steps/locate.mts";
-import { instructionPath, SKILL_STEPS, stepsOf } from "../lib/steps/index.mts";
+import { instructionPath, SKILL_STEPS } from "../lib/steps/index.mts";
 
 /** 通し実行の、1段階の手順書の上限（バイト）。メインの文脈に最後まで残り、往復のたびに読み直されるため */
 const MANUAL_LIMIT = 8_000;
@@ -145,10 +134,6 @@ register({
     "--harm と --paths は、architect の options の done に添える申告です（G3 に提示する案のうち最も重い害と、",
     "全案が触れるパスの glob。--paths は波括弧の外のカンマで区切る）。欠けていても受け付けますが、",
     "[app] を宣言したワークスペースでは G3 が同意になります。",
-    "--loses は、事後同意（[consent] deferred）が有効なサイクルで、architect の options（G3）・design-delta（G4）の",
-    "done が上限を超える受け入れになるときに必須です（退けた安全側の案の利点）。そのとき step report は止まらずに",
-    "risk の事項（who=user・when=merge@architect）を decisions.jsonl に積みます（--dry-run では書きません）。",
-    "planner の G1 の承認では、サイクル設定の [consent] deferred の値を設定から読んで記録に残します。",
     "記録には、報告した時点のコンテキスト・セッション ID・Hikyaku の版が入ります（#68）。",
     "progress.jsonl は成果物と一緒にコミットしてください。PR を作ったあとの公開（publish）の報告だけは、コミットしない",
     "同じディレクトリの progress.local.jsonl に書きます（.git/info/exclude に入れます）。",
@@ -168,14 +153,12 @@ register({
       );
     }
     const notes: string[] = copied.length === 0 ? [] : [`決定の記録（decisions.jsonl）に写しました: ${copied.join(", ")}`];
-    const event = buildEvent(opened, evaluation, evaluated, args, notes);
+    const event = buildEvent(opened, evaluation, evaluated, args);
     const after: Opened = { ...opened, ctx: { ...opened.ctx, events: [...opened.ctx.events, event] } };
-    const deferred = deferredRiskRecord(opened, after, evaluated, event, args, notes);
 
     if (flagBoolean(args, "dry-run")) {
       const lines = [`（dry-run）次の1行を追記します:\n${JSON.stringify(event)}`];
-      if (deferred !== undefined) lines.push(`事後同意の事項として、decisions.jsonl に次の1行を追記します:\n${JSON.stringify(deferred.record)}`);
-      emit({ dryRun: true, event, ...(deferred === undefined ? {} : { deferredRisk: deferred.record }) }, () => [...lines, ...notes].join("\n"));
+      emit({ dryRun: true, event }, () => [...lines, ...notes].join("\n"));
       return;
     }
     appendProgress(opened.ctx.unitDirectory, event, { local: evaluated.definition.localRecord === true });
@@ -187,12 +170,6 @@ register({
       const reason = consent === false ? "" : consent.reason;
       const id = recordGateConsent(opened.ctx.cycle.directory, { id: stepId, title: evaluated.definition.title, reason, input: event.input ?? "承認" }, recordMeta(stepId));
       notes.push(`同意を決定の記録に写しました: ${id}`);
-    }
-    if (deferred !== undefined) {
-      // 進捗を書いたあとに積む（事項の at が done より後になり、G3・G4 の consent がこの回の事項として数える）
-      const record = { ...deferred.record, at: new Date().toISOString() };
-      openItem(deferred.cycleDirectory, record, deferred.ledger);
-      notes.push(`上限を超える受け入れを事後同意の事項 ${record.id} として積みました（マージの前の同意ゲートでユーザーが同意します）`);
     }
     const prefix = [`記録しました: ${stepId} ${event.result}`, ...notes].join("\n");
     emitDirective(buildDirective(after, evaluate(after.skill, after.ctx)), { recorded: event }, `${prefix}\n\n`);
@@ -207,90 +184,7 @@ function syncThroughAnswers(opened: Opened, step: string | undefined, dryRun: bo
   return syncAnswers(opened.ctx.cycle.directory, recordMeta(step ?? ""));
 }
 
-/**
- * done の報告で、上限を超える受け入れを事後同意の事項（risk）として積むか（defers のステップ）。報告を足した後の
- * 記録で評価し、値を返せば --loses を必須にする。ledger は進捗を書く前に読み、読めなければ報告を受け付けない
- * （進捗だけが書かれ、事項の無いまま G3・G4 が同意に戻るのを避ける）
- */
-function deferredRiskRecord(
-  opened: Opened,
-  after: Opened,
-  evaluated: EvaluatedStep,
-  event: ProgressEvent,
-  args: ParsedArgs,
-  notes: string[],
-): { record: OpenRecord; ledger: Ledger; cycleDirectory: string } | undefined {
-  const definition = evaluated.definition;
-  const loses = flagString(args, "loses");
-  if (loses !== undefined && definition.defers === undefined) throw new HikyakuError(`${definition.id} には --loses を添えられません`);
-  if (definition.defers === undefined || event.result !== "done") {
-    if (loses !== undefined) throw new HikyakuError("--loses は done の報告にだけ添えられます");
-    return undefined;
-  }
-  const cycle = opened.ctx.cycle;
-  const risk = cycle === undefined ? undefined : definition.defers(after.ctx);
-  if (risk === undefined || cycle === undefined) {
-    if (loses !== undefined) notes.push("--loses は使いませんでした（この回は上限を超える受け入れを事後同意に回しません）");
-    return undefined;
-  }
-  if (loses === undefined || loses.trim() === "") {
-    throw new HikyakuError(
-      `${definition.id} の done には --loses で、退けた安全側の案の利点（失うもの）を添えてください`,
-      [
-        `事後同意が有効なので、${risk.gate} の上限を超える受け入れ（${risk.summary}）を止まらずに risk の事項として積みます。`,
-        "ユーザーがマージの前に同意するときに読む「失うもの」を、この報告で書いてください。",
-      ].join("\n"),
-    );
-  }
-  let ledger: Ledger;
-  try {
-    ledger = readLedger(cycle.directory);
-  } catch (error) {
-    throw new HikyakuError(
-      `${definition.id} の報告を受け付けません: 未決事項の記録を読めず、事後同意の事項を積めません`,
-      `${error instanceof Error ? error.message : String(error)}（hikyaku ledger list で確かめてください）`,
-    );
-  }
-  const record: OpenRecord = {
-    record: "open",
-    at: event.at,
-    id: nextItemId(ledger, opened.phase),
-    unit: opened.phase,
-    step: risk.step,
-    type: "risk",
-    summary: risk.summary,
-    when: `merge@${opened.phase}`,
-    who: "user",
-    premises: risk.premises,
-    loses: loses.trim(),
-    ...(risk.harm === undefined ? {} : { harm: risk.harm }),
-    ask: risk.gate,
-    source: "step-report",
-    ...(event.session === undefined ? {} : { session: event.session }),
-    hikyaku: pluginVersion(),
-  };
-  return { record, ledger, cycleDirectory: cycle.directory };
-}
-
-/** planner の G1 の承認で、提示した事後同意の値を記録する（値は設定から読み、LLM の引数では受け取らない） */
-function recordG1Consent(opened: Opened, evaluation: Evaluation, evaluated: EvaluatedStep, event: ProgressEvent, notes: string[]): void {
-  const cycle = opened.ctx.cycle;
-  if (opened.skill.skill !== "planner" || evaluated.definition.id !== "G1" || event.result !== "approved" || cycle === undefined) return;
-  // 最後の提示の起点: G1 の直前に完了したステップの記録か、その後の G1 の差し戻しのうち最後のもの
-  const index = evaluation.steps.indexOf(evaluated);
-  const prior = evaluation.steps.slice(0, index).reverse().find((step) => (step.status === "complete" || step.status === "skipped") && step.event !== undefined);
-  let after = prior?.event?.at;
-  if (after !== undefined) {
-    for (const recorded of opened.ctx.events) {
-      if (recorded.skill === "planner" && recorded.step === "G1" && recorded.result === "rejected" && recorded.at > after) after = recorded.at;
-    }
-  }
-  const recorded = g1ConsentRecord(opened.ctx.config, cycle.directory, after);
-  event.deferredConsent = recorded.value;
-  if (recorded.note !== undefined) notes.push(recorded.note);
-}
-
-function buildEvent(opened: Opened, evaluation: Evaluation, evaluated: EvaluatedStep, args: ParsedArgs, notes: string[]): ProgressEvent {
+function buildEvent(opened: Opened, evaluation: Evaluation, evaluated: EvaluatedStep, args: ParsedArgs): ProgressEvent {
   const definition = evaluated.definition;
   const resultRaw = flagString(args, "result");
   if (resultRaw === undefined || !STEP_RESULTS.includes(resultRaw as StepResult)) {
@@ -374,7 +268,6 @@ function buildEvent(opened: Opened, evaluation: Evaluation, evaluated: Evaluated
     event.approval = consent !== false && consent.timing === "now" ? "consent" : "confirm";
     Object.assign(event, definition.records?.(opened.ctx) ?? {});
   }
-  recordG1Consent(opened, evaluation, evaluated, event, notes);
 
   if (args.flags.has("bp")) {
     throw new HikyakuError("--bp は廃止しました", "見積もり直した予測ピークを --peak <トークン数>（380k など）で添えてください。");
@@ -511,27 +404,6 @@ function assertObjectionsSettled(opened: Opened, step: string): void {
   );
 }
 
-/**
- * 差し戻しからの再設計の回を始める条件: return.md があり、行き詰まりの報告の形式を満たすこと（US-3.4）。
- * return.md は手順の外で書かれるので、拒むのは書いた直後ではなく、この回を始めるとき
- */
-function assertReturnRecord(opened: Opened): void {
-  const cycle = opened.ctx.cycle;
-  const record = cycle === undefined ? undefined : readReturn(cycle.directory);
-  if (record === undefined) {
-    throw new HikyakuError(
-      `--round return を受け付けません: 差し戻しの記録（${RETURN_FILE}）がありません`,
-      "差し戻し元のビルドのブランチで始めてください。差し戻しでない再設計なら --round を付けずに区切ります。",
-    );
-  }
-  if (record.problems.length > 0) {
-    throw new HikyakuError(
-      `--round return を受け付けません: 差し戻しの記録（${RETURN_FILE}）が欠けています`,
-      `${describeEscalationProblems(record.problems)}\n差し戻した builder のセッションか、ユーザーが ${RETURN_FILE} を直してから区切り直してください。`,
-    );
-  }
-}
-
 /** PR の URL か番号（12 / #12）。実在の確認はしない（ネットワークへ行かない） */
 function isPrReference(value: string): boolean {
   const trimmed = value.trim();
@@ -570,7 +442,6 @@ register({
         );
       }
       event.round = round;
-      if (opened.skill.skill === "architect" && round === "return") assertReturnRecord(opened);
     }
     const measured = measureCurrent(process.env);
     if (measured.sessionId !== undefined) event.session = measured.sessionId;
@@ -644,7 +515,6 @@ register({
   run: ({ args, operands }) => {
     const opened = open(args, operands[0], operands[1]);
     const evaluation = evaluate(opened.skill, opened.ctx);
-    const checkpoints = checkpointsOf(opened.ctx.events);
     emit(
       {
         skill: opened.skill.skill,
@@ -659,7 +529,6 @@ register({
           at: step.event?.at ?? null,
           note: step.note ?? null,
         })),
-        checkpoints,
         feedback: feedbackOf(opened),
       },
       () => {
@@ -682,15 +551,6 @@ register({
           lines.push("", `PR を出したあとの修正（${feedback.length} 回）:`);
           for (const entry of feedback) lines.push(`  ${entry.at}  ${entry.summary}${entry.sources.length > 0 ? `（${entry.sources.join(", ")}）` : ""}`);
         }
-        if (checkpoints.length > 0) {
-          lines.push(
-            "",
-            "区切りでのコンテキスト:",
-            ...checkpoints.map(
-              (entry) => `  ${entry.label}: ${formatTokens(entry.tokens)} / 上限 ${formatTokens(opened.ctx.config.context.limit)}`,
-            ),
-          );
-        }
         return lines.join("\n");
       },
     );
@@ -707,7 +567,6 @@ register({
     "scripts/lib/steps/ の各ステップに skills/<skill>/steps/<id>.md があるか、",
     "定義に無い指示ファイルが残っていないかを検査します。段階ごとに手順書をまとめたスキル（through）では、",
     "ステップごとの節と、1ファイルの大きさの上限を見ます。",
-    `区切りの定義（${Object.keys(CHECKPOINT_STEPS).join(" / ")}）が実在するステップを指しているかも見ます。`,
     "gate が承認の種類（consent。確認なら false）を持つか、gate でないステップが consent / enabled を",
     "持っていないかも検査します。",
   ].join("\n"),
@@ -738,11 +597,6 @@ register({
         if (!ids.includes(file.replace(/\.md$/, ""))) {
           problems.push(`skills/${skill.skill}/steps/${file} に対応するステップが scripts/lib/steps/${skill.skill}.mts にありません`);
         }
-      }
-    }
-    for (const [checkpoint, { skill, step }] of Object.entries(CHECKPOINT_STEPS)) {
-      if (!stepsOf(skill)?.steps.some((definition) => definition.id === step)) {
-        problems.push(`区切り ${checkpoint} が指す ${skill} の ${step} がありません`);
       }
     }
     if (problems.length > 0) throw new ValidationError(problems);

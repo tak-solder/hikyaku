@@ -1,6 +1,6 @@
 /** cycle new / list / status / close — サイクルのライフサイクル操作 */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { flagBoolean, flagList, flagString, type ParsedArgs } from "../lib/args.mts";
 import { branchName } from "../lib/branch.mts";
@@ -8,7 +8,6 @@ import {
   checkExternalTarget,
   EXTERNAL_TARGETS,
   loadConfig,
-  PROFILE_NAMES,
   type AskKey,
   type ExternalTarget,
   type ProfileName,
@@ -29,19 +28,13 @@ import {
 import { HikyakuError } from "../lib/errors.mts";
 import { listRemoteBranches } from "../lib/git.mts";
 import { localPath, readLocalState, writeLocalState } from "../lib/local.mts";
-import { deriveState, phaseLabel, RETURN_FILE, suggestFor } from "../lib/phase.mts";
+import { deriveState, phaseLabel, suggestFor } from "../lib/phase.mts";
 import { emit, table } from "../lib/output.mts";
+import { formatRef } from "../lib/refs.mts";
 import { pluginVersion } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
-import { formatRef } from "../lib/refs.mts";
 import { closingUserItems, cycleTimeline, itemJson, itemLine, readLedger, summarize, whoLabel, type LedgerSummary } from "../lib/ledger.mts";
-import { buildDirName, fillPrColumn, isComplete, isLegacyTasklist, loadTasklist, normalizeBuildId, RECORDED_WITHOUT_PR, renderTasklistFile, tasklistPath, type BuildRecord } from "../lib/tasklist.mts";
-import { prOfRecord } from "../lib/pr-history.mts";
-import { readProgress } from "../lib/progress.mts";
-import { resolveViews, sectionNote } from "../lib/views.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
-import { dependencyJson, pendingCycleDependencies } from "../lib/cycle-deps.mts";
-import { SPIKE_FILE, spikeMarker } from "../lib/spike.mts";
 
 function today(): string {
   return new Date().toISOString().slice(0, 10);
@@ -200,16 +193,12 @@ register({
   name: "cycle new",
   summary: "サイクルを採番してディレクトリを作り、cycles.md に追記する",
   usage:
-    "hikyaku cycle new <slug> --profile <name> [--ticket <ref>] [--depends 001,002] [--spike]\n" +
+    "hikyaku cycle new <slug> [--ticket <ref>] [--depends 001,002]\n" +
     "                           [--base-branch <name>] [--branch-prefix <text>] [--branch-separator <text>]\n" +
     "                           [--pr-title <template>] [--session-title <template>]\n" +
     `                           [--external <${EXTERNAL_TARGETS.join("|")}>] [--external-repo <owner/repo>] [--dry-run]`,
   writes: true,
   details: [
-    "--profile は必須です。サイクルの進め方は作成時に明示的に選ぶ必要があります",
-    `（${PROFILE_NAMES.join(" | ")}）。config の profile は推奨値の提示にすぎず、`,
-    "無条件には採用しません。",
-    "",
     "ルート設定の ask に並べたキーは「作成時に決める」という宣言です。--dry-run の",
     "出力に対象キー・既定値・対応するオプションが並ぶので、ユーザーに尋ねてから",
     "渡し直してください。渡された値は {サイクル}/.hikyaku.config に書き出します。",
@@ -222,12 +211,7 @@ register({
     "cycles.md には作成時の Hikyaku バージョンも記録します。ディレクトリ構造や",
     "ファイル形式は作成時に決まるため、後からそれを解釈するのに必要です。",
     "",
-    "--depends はサイクルレベルの依存です。ビルドレベルのクロスサイクル依存は",
-    "依存グラフが2次元になって破綻するため、扱いません。",
-    "",
-    "--spike はスパイク（マージしない比較の実験）のサイクルにします（サイクルのディレクトリに spike.md を書きます）。",
-    "ビルドの実験のコードはデフォルトブランチに入れず、結果の文書と完了の記録だけを入れます（spike record）。",
-    "スパイクのサイクルに依存するサイクルは、ビルドだけでなく設計（start architect）もその完了を待ちます。",
+    "--depends はサイクルの依存です。依存先が終わるまで、このサイクルは始められません。",
   ].join("\n"),
   run: ({ args, operands }) => {
     // サイクルディレクトリはこのコマンドが作る。まだサイクル設定は存在しえないので
@@ -235,29 +219,11 @@ register({
     const config = loadConfig({ root: flagString(args, "root") });
     const rawSlug = operands[0];
     if (rawSlug === undefined) {
-      throw new HikyakuError("slug を指定してください", "例: hikyaku cycle new billing --profile express");
+      throw new HikyakuError("slug を指定してください", "例: hikyaku cycle new billing");
     }
 
-    const profile = flagString(args, "profile");
-    if (profile === undefined) {
-      throw new HikyakuError(
-        "--profile を指定してください",
-        [
-          "サイクルの進め方は作成時に明示的に選ぶ必要があります。",
-          "",
-          "  express   承認は要件と plan だけ・レビューは有効。ユーザーの時間を節約する",
-          "  economy   承認は残しレビューを落とす。AI 実行コストを節約する",
-          "  standard  全レビュー有効・各フェーズで承認",
-          "  thorough  codebase-survey の確認を追加、validate を各ステップで実行",
-        ].join("\n"),
-      );
-    }
-    if (!(PROFILE_NAMES as string[]).includes(profile)) {
-      throw new HikyakuError(
-        `profile の値が不正です: ${profile}`,
-        `使用できる値: ${PROFILE_NAMES.join(" | ")}`,
-      );
-    }
+    // profile は廃止した。以前の版の呼び出しが渡しても読まない（cycles.md の列は、以前のサイクルを読むために残す）
+    const profile: ProfileName = "standard";
 
     const decided = readDecided(args);
     const slug = normalizeSlug(rawSlug);
@@ -276,7 +242,7 @@ register({
       id: nextCycleId(records),
       slug,
       status: "active",
-      profile: profile as ProfileName,
+      profile,
       hikyaku: pluginVersion(),
       ticket: flagString(args, "ticket") ?? "",
       external: "",
@@ -299,13 +265,11 @@ register({
     const remaining = config.askAtCreate.filter((key) => !ANSWERED[key](decided));
     const cycleConfig = hasAnyDecision(decided) ? renderCycleConfig(name, decided) : undefined;
     const cycleConfigPath = join(directory, ".hikyaku.config");
-    const spike = flagBoolean(args, "spike");
 
     emit(
       {
         cycle: record,
         directory,
-        spike,
         dryRun,
         activeCycles: active.map((r) => cycleDirName(r)),
         askAtCreate: remaining,
@@ -318,13 +282,11 @@ register({
         const lines = [
           `サイクル ${name} を作成します`,
           "",
-          `  profile   ${record.profile}`,
           `  hikyaku   ${record.hikyaku}`,
           `  チケット  ${record.ticket || "—"}`,
           `  依存      ${dependsOn.length > 0 ? dependsOn.join(", ") : "—"}`,
-          ...(spike ? [`  スパイク  ${relative(config.repoRoot, join(directory, SPIKE_FILE))} を書きます（実験のコードはマージしないサイクル）`] : []),
           `  ディレクトリ  ${relative(config.repoRoot, directory)}`,
-          `  ブランチ  ${branchName(naming, "create", name)}`,
+          `  ブランチ  ${branchName(naming, "through", name)}`,
         ];
         if (cycleConfig !== undefined) {
           lines.push(
@@ -351,7 +313,6 @@ register({
     mkdirSync(join(directory, "planning"), { recursive: true });
     mkdirSync(join(directory, "design"), { recursive: true });
     if (cycleConfig !== undefined) writeFileSync(cycleConfigPath, cycleConfig, "utf8");
-    if (spike) writeFileSync(join(directory, SPIKE_FILE), spikeMarker(name), "utf8");
     writeFileSync(cyclesPath(config.hikyakuRoot), renderCyclesFile([...records, record]), "utf8");
   },
 });
@@ -464,86 +425,45 @@ register({
     "並行サイクルの検出はここを起点に行います。",
     "",
     "状態は保存せず導出します:",
-    "  planning      user-stories.md が無い",
-    "  architecting  user-stories.md はあるが tasklist.md（またはビルド）が無い",
-    "  building      未完了のビルドがある",
-    "  completed     **全ビルドがデフォルトブランチにマージ済み**。だが昇格がまだ",
-    "  closed        cycles.md に記録された status",
-    "",
-    "作業ツリーに差し戻しの記録（return.md）があれば、building のまま",
-    "「差し戻し中」と注記します。記録は差し戻し元のビルドのブランチにしか無いので、",
-    "そのブランチに居るときだけ表示されます。",
-    "",
-    "ビルド列は「マージ済み / 全体」です。このツリーでは完了しているがまだ",
-    "マージされていないビルドがあれば (+n) が付きます（スタック中など）。",
-    "デフォルトブランチを読めない場合は ?/全体 になります。",
-    "",
-    "**ネットワークへは行きません。** リモート追跡参照をそのまま読むため、",
-    "最後に fetch した時点より後のマージは反映されません。1つのサイクルを",
-    "詳しく見るときは cycle status を使ってください。",
+    "  planning   user-stories.md が無い",
+    "  designing  user-stories.md はあるが design-delta.md が無い",
+    "  building   設計を終えた（ビルド・永続化・PR の途中。手順の現在地は step where）",
+    "  legacy     v3 までの経路で設計かビルドを始めた（v4 では進められない）",
+    "  closed     cycles.md に記録された status",
   ].join("\n"),
-  run: async ({ args }) => {
+  run: ({ args }) => {
     const root = flagString(args, "root");
     const config = loadConfig({ root });
     const records = loadCycles(config.hikyakuRoot);
     const onlyActive = flagBoolean(args, "active");
 
-    const rows = await Promise.all(
-      records
-        .filter((record) => !onlyActive || record.status === "active")
-        .map(async (record) => {
-          const directory = cycleDir(config.hikyakuRoot, record);
-          // base_branch はサイクル側で上書きできるので、そのサイクルの設定で読む
-          const cycleConfig = loadConfig({ root, cycleDir: directory, closedCycle: record.status !== "active" });
-          const ctx: CycleContext = {
-            record,
-            name: cycleDirName(record),
-            directory,
-            builds: loadTasklist(directory),
-            source: "explicit",
-          };
-          const views = await resolveViews(cycleConfig, ctx, { fetch: false });
-          const state = deriveState(directory, record, views.builds, views.mergedIds);
-          const total = views.builds.length;
-          const merged =
-            views.mergedIds === undefined
-              ? "?"
-              : String(views.builds.filter((b) => views.mergedIds?.has(b.id)).length);
-          const pending = state.mergePending.length > 0 ? ` (+${state.mergePending.length})` : "";
-          return {
-            record,
-            phase: state.phase,
-            label: phaseLabel(state),
-            returned: state.returned ?? null,
-            progress: total > 0 ? `${merged}/${total}${pending}` : "—",
-          };
-        }),
-    );
+    const rows = records
+      .filter((record) => !onlyActive || record.status === "active")
+      .map((record) => {
+        const state = deriveState(cycleDir(config.hikyakuRoot, record), record);
+        return { record, phase: state.phase, label: phaseLabel(state) };
+      });
 
     emit(
       {
         cycles: rows.map((row) => ({
           ...row.record,
           phase: row.phase,
-          returned: row.returned,
-          progress: row.progress,
         })),
       },
       () =>
         rows.length === 0
           ? onlyActive && records.length > 0
-            ? "進行中のサイクルはありません。新しく始めるなら /hikyaku:create-cycle で作成してください。"
-            : "サイクルはまだありません。/hikyaku:create-cycle で作成してください。"
+            ? "進行中のサイクルはありません。新しく始めるなら /hikyaku:cycle にチケットを渡してください。"
+            : "サイクルはまだありません。/hikyaku:cycle にチケットを渡して始めてください。"
           : table(
               rows.map((row) => [
                 cycleDirName(row.record),
                 row.label,
-                row.record.profile || "—",
-                row.progress,
                 row.record.ticket || "—",
                 row.record.summary || "—",
               ]),
-              ["サイクル", "状態", "profile", "ビルド", "チケット", "要約"],
+              ["サイクル", "状態", "チケット", "要約"],
             ),
     );
   },
@@ -552,28 +472,13 @@ register({
 register({
   name: "cycle status",
   summary: "1つのサイクルの状態と、中断していればその再開点を表示する",
-  usage: "hikyaku cycle status <id|slug> [--no-fetch] [--root <path>] [--json]",
+  usage: "hikyaku cycle status <id|slug> [--root <path>] [--json]",
   details: [
-    "ブランチ上の成果物の有無から「どこまで進んだか」を割り出します。",
-    "成果物が1つできるごとにコミット & push されていることが前提です",
-    "（コミットされていなければ他セッションからは見えません）。",
+    "段階（planning / designing / building）は文書の有無から導きます。手順の中の現在地は step where が返します。",
     "",
-    "必須成果物と条件付き成果物を区別します。条件付きが無くても未完了とは限りません。",
+    "着手中のブランチは origin から取得します。到達できない場合は表示が落ちるだけです。",
     "",
-    "着手中のブランチは origin から取得します。到達できない場合は表示が落ちるだけで、",
-    "着手可能・待機の判定には影響しません。",
-    "",
-    "中断点は **HEAD の tasklist.md** で未完了のビルドから割り出します。",
-    "デフォルトブランチ基準にすると、マージ待ちで完了済みの先行ビルドが未完了に",
-    "混ざり、スタック中に中断点が古いビルドへ戻ります。",
-    "completed かどうかだけはリポジトリ全体の問いなので、デフォルトブランチを見ます。",
-    "",
-    "作業ツリーに差し戻しの記録（return.md）があれば、フェーズは building のまま",
-    "「差し戻し中」と表示し、差し戻し元を指定した architect を案内します。",
-    "記録は差し戻し元のビルドのブランチにしか無いので、他のブランチからは見えません。",
-    "",
-    "依存しているサイクル（cycles.md の依存列）のうち、全ビルドの完了の記録が HEAD に無いものを",
-    "JSON の cycleDependencies に返します（spike が true ならスパイクのサイクルで、設計もその完了を待ちます）。",
+    "依存しているサイクル（cycles.md の依存列）のうち、終わっていないものを JSON の cycleDependencies に返します。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const root = flagString(args, "root");
@@ -590,33 +495,20 @@ register({
     const config = loadConfig({ root, cycleDir: directory, closedCycle: record.status !== "active" });
 
     const remote = await listRemoteBranches(config.repoRoot);
-    const ctx: CycleContext = {
-      record,
-      name,
-      directory,
-      builds: loadTasklist(directory),
-      source: "explicit",
-    };
-    const views = await resolveViews(config, ctx, {
-      remoteTips: remote.tips,
-      fetch: !flagBoolean(args, "no-fetch"),
-    });
-    const builds = views.builds;
-    const state = deriveState(directory, record, builds, views.mergedIds);
+    const ctx: CycleContext = { record, name, directory, source: "explicit" };
+    const state = deriveState(directory, record);
 
-    // 依存しているサイクル（#161）。スパイクなら設計も待つ（#151）。閉じたサイクルでは読まない
-    const cycleWaits = record.status === "active" ? await pendingCycleDependencies(config, record) : [];
+    // 依存しているサイクルのうち、終わっていないもの。閉じたサイクルでは読まない
+    const cycleWaits = record.status !== "active" ? [] : records.filter((other) => other.status === "active" && record.dependsOn.some((value) => dependencyTarget(records, value)?.id === other.id));
 
-    const prefix = branchName(config.branch, "plan", name).replace(/plan$/, "");
+    const prefix = branchName(config.branch, "through", name).replace(/through$/, "");
     const inProgress = remote.names.filter((branchRef) => branchRef.startsWith(prefix));
 
-    // 未決事項。merge の事項は、ベースブランチへマージ済みのビルドで期限を過ぎたとする
-    // 記録を読めなくても status は止めない（直し方は ledger list が示す）
-    const merged = views.mergedIds === undefined ? undefined : new Set([...views.mergedIds].map((id) => buildDirName(normalizeBuildId(id))));
+    // 未決事項。記録を読めなくても status は止めない（直し方は ledger list が示す）
     let ledger: LedgerSummary = { due: [], open: [], rejected: [] };
     let ledgerError: string | null = null;
     try {
-      ledger = summarize(readLedger(directory), cycleTimeline(config, ctx, merged));
+      ledger = summarize(readLedger(directory), cycleTimeline(config, ctx));
     } catch (error) {
       ledgerError = error instanceof Error ? error.message : String(error);
     }
@@ -625,20 +517,10 @@ register({
       {
         cycle: record,
         phase: state.phase,
-        returned: state.returned ?? null,
-        resumeAt: state.resumeAt,
-        artifacts: state.artifacts,
+        resumeAt: state.resumeAt ?? null,
         branches: inProgress,
-        mergePending: state.mergePending,
-        readiness: { source: views.head.source, ref: views.head.ref ?? null, sha: views.head.sha ?? null },
-        merged: {
-          source: views.base.source,
-          ref: views.base.ref ?? null,
-          sha: views.base.sha ?? null,
-          ids: views.mergedIds === undefined ? null : [...views.mergedIds],
-        },
         remoteUnavailable: remote.unavailable,
-        cycleDependencies: cycleWaits.map(dependencyJson),
+        cycleDependencies: cycleWaits.map((other) => ({ cycle: other.id, name: cycleDirName(other) })),
         ledger: {
           due: ledger.due.map(itemJson),
           open: ledger.open.map(itemJson),
@@ -650,44 +532,12 @@ register({
       () => {
         const lines = [
           `cycle ${name}: ${phaseLabel(state)}${versionNote(record.hikyaku)}`,
-          `  profile   ${record.profile || "—"}`,
         ];
-
-        if (state.returned !== undefined) {
-          lines.push(
-            "",
-            `  記録: ${RETURN_FILE}`,
-            "  設計の前提が崩れたため、architect に差し戻されています。再設計が終わるまで",
-            "  このビルドは進められません（再設計は architect がこのブランチ上で行います）。",
-          );
-        }
-
-        if (state.artifacts.length > 0) {
-          lines.push("", "  成果物:");
-          for (const artifact of state.artifacts) {
-            const mark = artifact.present ? "✓" : artifact.required ? "✗" : "·";
-            const note = artifact.present ? "" : artifact.required ? "" : "（条件付き）";
-            const cursor = artifact.path === state.resumeAt ? "  ← ここから再開" : "";
-            lines.push(`    ${mark} ${artifact.path}${note}${cursor}`);
-          }
-        }
-
-        if (builds.length > 0) {
-          const merged =
-            views.mergedIds === undefined
-              ? "?"
-              : String(builds.filter((b) => views.mergedIds?.has(b.id)).length);
-          lines.push("", `  ビルド: ${merged}/${builds.length} マージ済み`);
-          if (state.mergePending.length > 0) {
-            lines.push(
-              `    このツリーでは完了・マージ待ち: ${state.mergePending.map(buildDirName).join(", ")}`,
-            );
-          }
-        }
+        if (state.resumeAt !== undefined) lines.push("", `  次に作る文書: ${state.resumeAt}`);
 
         if (cycleWaits.length > 0) {
           lines.push("", "  依存しているサイクルを待っています:");
-          for (const wait of cycleWaits) lines.push(`    ${wait.spike ? "（スパイク。設計も待つ）" : ""}${wait.reason ?? wait.id}`);
+          for (const other of cycleWaits) lines.push(`    ${cycleDirName(other)}`);
         }
 
         if (ledgerError !== null) {
@@ -703,13 +553,6 @@ register({
         } else if (inProgress.length > 0) {
           lines.push("", "  着手中のブランチ:", ...inProgress.map((b) => `    ${b}`));
         }
-
-        lines.push(
-          "",
-          `  ${sectionNote("判定", views.head, " の完了の記録（未コミットの変更は数えません）")}`,
-          `  ${sectionNote("マージ状況", views.base, " の完了の記録")}`,
-        );
-        if (views.fetched) lines.push(`    origin/${views.baseBranch} を更新しました`);
 
         lines.push(
           "",
@@ -738,23 +581,12 @@ register({
   usage: "hikyaku cycle close <id|slug> [--summary <text>] [--dry-run]",
   writes: true,
   details: [
-    "永続ドキュメントへの昇格が済んだサイクルを closed にします。",
-    "昇格そのものは /hikyaku:close-cycle が行い、このコマンドは cycles.md の",
-    "status と完了日を更新するだけです。",
-    "",
-    "全ビルドが完了していない場合は警告しますが、中止（abandoned）にする場合も",
-    "あるため実行は止めません。--status abandoned で中止として記録できます。",
+    "永続ドキュメントを書き終えたサイクルを closed にします。cycles.md の status と完了日を更新するだけです。",
+    "コードと同じ PR に入るので、PR のマージでサイクルが閉じます。--status abandoned で中止として記録できます。",
     "",
     "closed にするときは、ユーザーが決める事項（未決事項の記録の who=user）に決定の無いものがあれば止めます",
-    "（--dry-run も止めます。いつ が merge@close の事項は close の PR の前に確かめるので数えません）。",
-    "close-cycle の G10 で事項ごとにユーザーの決定を hikyaku ledger decide で記録してから実行し直します。",
+    "（--dry-run も止めます）。G10 で事項ごとにユーザーの決定を hikyaku ledger decide で記録してから実行し直します。",
     "次のサイクルへ持ち越すことも、ユーザーの決定として記録すれば通ります。--status abandoned では止めません。",
-    "",
-    "tasklist.md の PR 列も、各ビルドの完了の記録（build-NN/progress.jsonl の pr の done）を取り込んだ履歴から",
-    "まとめて埋めます。サイクルの途中は、並行するビルドの PR がコンフリクトしないよう PR 列を書きません。",
-    "完了の記録は PR を作る前に書くので、PR は履歴から導きます。記録の行を入れたコミットを最初に取り込んだ",
-    "マージのメッセージ（Merge pull request #N）か、squash の件名の (#N) を読み、",
-    "読めなければ gh でコミットに紐づく PR を引きます。導けなければ「（完了の記録）」と書きます。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const config = loadConfig({ root: flagString(args, "root") });
@@ -778,17 +610,10 @@ register({
             `${whoLabel("user")}が決める事項に決定がありません（${undecided.length} 件）。決めないまま閉じると、決める場が無くなります`,
             ...undecided.map((item) => `  ${item.open.id}（いつ: ${item.open.when}・記録: ${item.open.unit}）: ${item.open.summary}`),
           ].join("\n"),
-          `事項ごとにユーザーの答えを hikyaku ledger decide close <ID> ${cycleDirName(record)} --decision <decided|consented|rejected> --by user --input "<ユーザーの答え>" で記録してから実行し直してください。次のサイクルへ持ち越すなら、そう決めたことを --input に書いて decided で記録します（close-cycle では G10 で尋ねます）`,
+          `事項ごとにユーザーの答えを hikyaku ledger decide through <ID> ${cycleDirName(record)} --decision <decided|consented|rejected> --by user --input "<ユーザーの答え>" で記録してから実行し直してください。次のサイクルへ持ち越すなら、そう決めたことを --input に書いて decided で記録します`,
         );
       }
     }
-    const builds = withHistoryPrs(config.repoRoot, directory, loadTasklist(directory));
-    const incomplete = builds.filter((build) => !isComplete(build));
-    // 完了の記録から読んだ PR を、締めるときに PR 列へ書く（v2 の形式は書き換えない）
-    const listPath = tasklistPath(directory);
-    const filled = builds.filter((build) => build.prSource === "record");
-    const fillsPrColumn = filled.length > 0 && !isLegacyTasklist(readFileSync(listPath, "utf8"));
-
     const updated: CycleRecord = {
       ...record,
       status,
@@ -797,21 +622,9 @@ register({
     };
     const dryRun = flagBoolean(args, "dry-run");
 
-    const prColumn = fillsPrColumn ? filled.map((b) => b.id) : [];
-    const prs = filled.map((build) => ({ id: build.id, title: build.title, pr: build.pr }));
-    emit({ cycle: updated, incomplete: incomplete.map((b) => b.id), prColumn, prs, dryRun }, () => {
+    emit({ cycle: updated, dryRun }, () => {
       const lines = [`サイクル ${cycleDirName(record)} を ${status} にします`, `  完了日  ${updated.finished}`];
       if (updated.summary !== "") lines.push(`  要約    ${updated.summary}`);
-      if (prColumn.length > 0) {
-        lines.push(`  PR 列   ${prColumn.map(buildDirName).join(", ")} を完了の記録を取り込んだ履歴から埋めます（tasklist.md）`);
-        for (const build of filled) lines.push(`    ${buildDirName(build.id)}  ${build.title}  ${build.pr}`);
-      }
-      if (incomplete.length > 0 && status === "closed") {
-        lines.push(
-          "",
-          `  ⚠ 未完了のビルドが ${incomplete.length} 件あります: ${incomplete.map((b) => `build-${b.id}`).join(", ")}`,
-        );
-      }
       if (dryRun) lines.push("", "(--dry-run のため書き込んでいません)");
       return lines.join("\n");
     });
@@ -820,7 +633,6 @@ register({
 
     const next = records.map((r) => (r.id === record.id ? updated : r));
     writeFileSync(cyclesPath(config.hikyakuRoot), renderCyclesFile(next), "utf8");
-    if (fillsPrColumn) writeFileSync(listPath, renderTasklistFile(cycleDirName(record), fillPrColumn(builds)), "utf8");
   },
 });
 
@@ -831,12 +643,9 @@ register({
   writes: true,
   details: [
     "サイクルをまたぐ依存を cycles.md の「依存」列に記録します。依存先は ID・slug・ディレクトリ名で指定できます。",
-    "architect の cycle-scan で、並行するサイクルとの重複に「寄せる（相手のマージを前提に設計する）」と",
-    "答えたときに使います。",
+    "並行するサイクルと触れるパスが重なり、相手のマージを待つと決めたときに使います。",
     "",
-    "依存を足したサイクルのビルドは、依存先の全ビルドの完了の記録がこのツリーの履歴に在るまで待機になります",
-    "（next・start build-NN が理由を添えて返します）。依存先が closed になるのは待ちません。",
-    "ビルド単位のクロスサイクル依存は扱いません。",
+    "依存を足したサイクルは、依存先が終わるまで始められません（start が理由を添えて返します）。",
     "",
     "自分自身・存在しないサイクル・循環になる依存は拒みます。依存先が中止（abandoned）されたときは",
     "--remove で外すか、設計を見直すかをユーザーが決めます。",
@@ -903,24 +712,4 @@ function dependencyLoop(records: CycleRecord[], start: string): string[] | undef
 /** 他コマンドから使う: 進行中サイクルの一覧 */
 export function activeCycles(hikyakuRoot: string): CycleRecord[] {
   return loadCycles(hikyakuRoot).filter((record) => record.status === "active");
-}
-
-/**
- * PR の URL を持たない完了の記録（PR を作る前に書く）のビルドに、履歴から導いた PR を補う。
- * 導けなければ印（RECORDED_WITHOUT_PR）のまま
- */
-function withHistoryPrs(repoRoot: string, cycleDirectory: string, builds: BuildRecord[]): BuildRecord[] {
-  return builds.map((build) => {
-    if (build.prSource !== "record" || build.pr !== RECORDED_WITHOUT_PR) return build;
-    const unit = join(cycleDirectory, buildDirName(build.id));
-    let at: string | undefined;
-    try {
-      at = readProgress(unit).findLast((event) => event.skill === "builder" && event.step === "pr" && event.result === "done")?.at;
-    } catch {
-      return build;
-    }
-    if (at === undefined) return build;
-    const pr = prOfRecord(repoRoot, relative(repoRoot, join(unit, "progress.jsonl")).split("\\").join("/"), at);
-    return pr === undefined ? build : { ...build, pr: formatRef(pr, "PR") };
-  });
 }

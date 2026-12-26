@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { flagBoolean, flagString } from "../lib/args.mts";
+import { flagString } from "../lib/args.mts";
 import { AGREEMENT_FILE, collectDiffFacts, factsUnit, renderFactsPr, renderFactsText } from "../lib/diff-facts.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { emit, isJsonMode } from "../lib/output.mts";
@@ -17,7 +17,7 @@ type Format = (typeof FORMATS)[number];
 register({
   name: "diff facts",
   summary: "ビルドの差分から、テストの削除・スキップ・アサーション・設定の宣言・合意の文書の書き換えを事実として並べる",
-  usage: "hikyaku diff facts <build-NN|through|patch-YYYYMM-slug> [<cycle>] [--format text|json|pr|security] [--since <コミット>] [--no-fetch] [--root <path>] [--json]",
+  usage: "hikyaku diff facts <through|patch-YYYYMM-slug> [<cycle>] [--format text|json|pr|security] [--since <コミット>] [--no-fetch] [--root <path>] [--json]",
   options: ["format", "since", "no-fetch"],
   maxOperands: 2,
   details: [
@@ -49,9 +49,7 @@ register({
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
     const assembled = phase === "through" || isPatchPhase(phase);
-    if (!phase.startsWith("build-") && !assembled) {
-      throw new HikyakuError(`diff facts はビルド（build-NN）・通し実行（through）・patch でだけ実行します: ${phase}`);
-    }
+    if (!assembled) throw new HikyakuError(`diff facts はサイクル（through）と patch でだけ実行します: ${phase}`);
     const raw = flagString(args, "format") ?? (isJsonMode() ? "json" : "text");
     if (!(FORMATS as readonly string[]).includes(raw)) {
       throw new HikyakuError(`--format の値が不正です: ${raw}`, `使用できる値: ${FORMATS.join(" | ")}`);
@@ -66,7 +64,7 @@ register({
     const notices: string[] = [];
     if (since !== undefined) base = { name: since, ref: since };
     else try {
-      const prBase = await resolvePrBase(scope, phase, { fetch: !flagBoolean(args, "no-fetch") });
+      const prBase = await resolvePrBase(scope);
       base = { name: prBase.base, ref: prBase.ref };
     } catch (error) {
       if (!(error instanceof HikyakuError)) throw error;

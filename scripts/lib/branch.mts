@@ -14,31 +14,18 @@ import { HikyakuError } from "./errors.mts";
 /** フェーズは閉じた集合。これがブランチ名の解析を成立させている */
 export type Phase =
   | "init"
-  | "token-guide"
-  | "create"
-  | "plan"
-  | "architect"
-  | "close"
   | "through"
-  | `build-${string}`
   | `patch-${string}`;
 
-/**
- * サイクルに属さないフェーズ。ブランチ名は {prefix}{sep}{phase} になる。
- * init はワークスペースの初期化、token-guide は予測ピークのガイドの校正（どちらもサイクル横断）
- */
-export const CYCLELESS_PHASES = ["init", "token-guide"] as const;
+/** サイクルに属さないフェーズ。ブランチ名は {prefix}{sep}{phase} になる。init はワークスペースの初期化 */
+export const CYCLELESS_PHASES = ["init"] as const;
 
-/**
- * through は通し実行（企画から CLOSE までを1つのセッションと1本の PR で行う経路）の作業単位
- */
-export const FIXED_PHASES = ["init", "token-guide", "create", "plan", "architect", "close", "through"] as const;
+/** through はサイクル（企画から CLOSE までを1つのセッションと1本の PR で行う）の作業単位 */
+export const FIXED_PHASES = ["init", "through"] as const;
 
 export function isCyclelessPhase(phase: string): boolean {
   return (CYCLELESS_PHASES as readonly string[]).includes(phase);
 }
-
-const BUILD_PHASE = /^build-\d{2,}$/;
 
 /**
  * patch（/hikyaku:patch）の作業単位。patch-{YYYYMM}-{slug}。
@@ -70,12 +57,7 @@ export function patchPhase(id: PatchId): Phase {
 }
 
 export function isPhase(value: string): value is Phase {
-  return (FIXED_PHASES as readonly string[]).includes(value) || BUILD_PHASE.test(value) || PATCH_PHASE.test(value);
-}
-
-export function buildPhase(buildId: string | number): Phase {
-  const id = typeof buildId === "number" ? String(buildId) : buildId;
-  return `build-${id.padStart(2, "0")}` as Phase;
+  return (FIXED_PHASES as readonly string[]).includes(value) || PATCH_PHASE.test(value);
 }
 
 export interface BranchNaming {
@@ -84,7 +66,7 @@ export interface BranchNaming {
 }
 
 /**
- * init / token-guide はサイクルに属さないので {prefix}{sep}{phase} になる。
+ * init はサイクルに属さないので {prefix}{sep}{phase} になる。
  * patch はサイクルの有無に関わらず {prefix}{sep}patch{sep}{YYYYMM}{sep}{slug}
  */
 export function branchName(naming: BranchNaming, phase: Phase, cycle?: string): string {
@@ -149,18 +131,7 @@ export function parseBranch(naming: BranchNaming, name: string): ParsedBranch | 
     }
   }
 
-  const buildTail = new RegExp(`${escapeRegExp(separator)}(build-\\d{2,})$`);
-  const match = buildTail.exec(rest);
-  if (match?.[1]) {
-    const cycle = rest.slice(0, match.index);
-    return cycle === "" ? undefined : { cycle, phase: match[1] as Phase };
-  }
-
   return undefined;
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**
@@ -224,7 +195,6 @@ export function renderSessionTitle(template: string, phase: Phase, cycle: string
   return renderPrTitle(template, {
     cycle,
     phase: phaseTitleLabel(phase),
-    buildId: /^build-(\d+)$/.exec(phase)?.[1],
     title,
   });
 }

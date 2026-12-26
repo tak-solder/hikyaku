@@ -1,9 +1,8 @@
 /**
- * フェーズの解決と、スタック元の導出。
+ * フェーズの解決と、PR のマージ先の導出。
  *
- * PR のマージ先（pr base）と、差分を測る基準（tokens history build-NN）は同じ答えでなければ
- * ならない。基準がずれると、PR に含まれない差分を測ったり、逆に先行ビルドの
- * 差分まで数えたりする。導出をここに1つだけ置くのはそのため。
+ * PR のマージ先（pr base）と、差分を測る基準は同じ答えでなければならない。基準がずれると、PR に含まれない
+ * 差分を測る。導出をここに1つだけ置くのはそのため。サイクルも patch も PR は1本で、ほかのブランチには積まない。
  */
 
 import { existsSync } from "node:fs";
@@ -14,30 +13,20 @@ import { loadConfig, type ResolvedConfig } from "./config.mts";
 import { cycleDirName } from "./cycles.mts";
 import { patchCycleOf, patchUnitDirectory } from "./patch.mts";
 import { HikyakuError } from "./errors.mts";
-import {
-  currentBranch,
-  defaultBranch,
-  isAncestor,
-  listKnownBranches,
-  localSha,
-  nearestAncestorBranch,
-  type KnownBranch,
-} from "./git.mts";
-import { normalizeBuildId } from "./tasklist.mts";
-import { resolveViews, type TasklistViews } from "./views.mts";
+import { currentBranch, defaultBranch, isAncestor, localSha } from "./git.mts";
 import { openCycle, type CycleContext } from "./workspace.mts";
 
 export function requirePhase(raw: string | undefined): Phase {
   if (raw === undefined) {
     throw new HikyakuError(
       "フェーズを指定してください",
-      "使用できる値: init | token-guide | create | plan | architect | build-NN | close | through | patch-YYYYMM-slug",
+      "使用できる値: init | through | patch-YYYYMM-slug",
     );
   }
   if (!isPhase(raw)) {
     throw new HikyakuError(
       `フェーズの値が不正です: ${raw}`,
-      "使用できる値: init | token-guide | create | plan | architect | build-NN（NN は2桁以上の数字）| close | through | patch-YYYYMM-slug（slug は英小文字・数字・ハイフン）",
+      "使用できる値: init | through | patch-YYYYMM-slug（slug は英小文字・数字・ハイフン）",
     );
   }
   return raw;
@@ -47,7 +36,7 @@ export interface Scope {
   /** サイクル固有設定を重ねた設定。init ではリポジトリルートの設定 */
   config: ResolvedConfig;
   cycle: string | undefined;
-  /** init 以外では対象サイクル。スタック元の導出に使う */
+  /** init 以外では対象サイクル */
   context: CycleContext | undefined;
 }
 
@@ -105,87 +94,6 @@ function patchScope(args: ParsedArgs, phase: Phase, operand: string | undefined)
 }
 
 /**
- * スタック元のブランチを導出する。
- *
- * デフォルトブランチへマージせず、先行フェーズのブランチから積んだ場合、
- * PR の base はデフォルトブランチではなくそのブランチになる。状態は保存せず、
- * 「同じサイクルの Hikyaku ブランチのうち、HEAD の祖先で、まだ base に
- * 取り込まれていない、最も近いもの」として導出する。
- *
- * 取り込み済みの判定は2つ併用する。
- *
- *   祖先関係      git merge-base --is-ancestor で base に含まれるか
- *   base の完了の記録  そのビルドの完了の記録がデフォルトブランチに在るか
- *
- * 後者が要るのは、**squash merge / rebase merge ではマージ済みでも
- * ブランチの先端が base の祖先にならない**ため。どれだけ fetch しても
- * 祖先関係は false のままなので、Hikyaku 自身の完了の定義で補う。
- *
- * 積んでいなければ undefined を返す（＝PR の base はデフォルトブランチ）。
- *
- * 通し実行（through）は PR が1本なので何にも積まない。通し実行から切り替えたサイクルでも、PR を作らない
- * through のブランチはスタック元にしない。
- */
-export async function stackParent(
-  config: ResolvedConfig,
-  context: CycleContext | undefined,
-  phase: Phase,
-  base: string | undefined,
-  options: { fetch: boolean; inputs?: StackInputs },
-): Promise<KnownBranch | undefined> {
-  if (context === undefined || phase === "through") return undefined;
-
-  const { views, branches, baseRefs } = options.inputs ?? (await stackInputs(config, context, base, options));
-
-  const candidates = branches.filter((branch) => {
-    if (branch.name === base) return false;
-    const parsed = parseBranch(config.branch, branch.name);
-    if (parsed === undefined || parsed.cycle !== context.name || parsed.phase === phase || parsed.phase === "through") {
-      return false;
-    }
-    // マージ済みのビルドは、祖先関係に関わらずスタック元にならない
-    const buildId = /^build-(\d+)$/.exec(parsed.phase)?.[1];
-    if (buildId !== undefined && views.mergedIds?.has(normalizeBuildId(buildId)) === true) {
-      return false;
-    }
-    return true;
-  });
-  if (candidates.length === 0) return undefined;
-
-  // 取り込み済みを1つも除外できないなら、スタック元を推測しない。
-  // この状態で祖先を拾うと、既にマージ済みのブランチや無関係のブランチへ
-  // PR を向けることになる。デフォルトブランチへフォールバックするほうが安全
-  if (views.mergedIds === undefined && baseRefs.length === 0) return undefined;
-
-  return nearestAncestorBranch(config.repoRoot, candidates, baseRefs);
-}
-
-/** スタック元の判定の材料 */
-export interface StackInputs {
-  views: TasklistViews;
-  branches: KnownBranch[];
-  /** base のうち、ローカルで解決できる ref（origin/<base> と <base>） */
-  baseRefs: string[];
-}
-
-export async function stackInputs(
-  config: ResolvedConfig,
-  context: CycleContext,
-  base: string | undefined,
-  options: { fetch: boolean },
-): Promise<StackInputs> {
-  const views = await resolveViews(config, context, { fetch: options.fetch });
-  const branches = await listKnownBranches(config.repoRoot);
-  const baseRefs: string[] = [];
-  if (base !== undefined) {
-    for (const ref of [`origin/${base}`, base]) {
-      if ((await localSha(config.repoRoot, ref)) !== undefined) baseRefs.push(ref);
-    }
-  }
-  return { views, branches, baseRefs };
-}
-
-/**
  * ブランチ名を、ローカルで解決できる ref に直す。
  *
  * 追跡参照しか無いブランチ名をそのまま git merge-base に渡すと解決に失敗し、
@@ -216,8 +124,6 @@ export interface PrBase {
   base: string;
   /** ローカルで解決できる ref（git merge-base / git diff に渡す） */
   ref: string | undefined;
-  /** 積んでいる場合のスタック元 */
-  stacked: KnownBranch | undefined;
   /** 設定または自動検出のデフォルトブランチ */
   defaultBase: string | undefined;
 }
@@ -227,15 +133,10 @@ export interface PrBase {
  *
  * **PR を作るときも、差分を測るときも、基準はこの1つ。**
  */
-export async function resolvePrBase(
-  scope: Scope,
-  phase: Phase,
-  options: { fetch: boolean },
-): Promise<PrBase> {
-  const { config, context } = scope;
+export async function resolvePrBase(scope: Scope): Promise<PrBase> {
+  const { config } = scope;
   const defaultBase = defaultBaseOf(config);
-  const stacked = await stackParent(config, context, phase, defaultBase, options);
-  const base = stacked?.name ?? defaultBase;
+  const base = defaultBase;
 
   if (base === undefined) {
     throw new HikyakuError(
@@ -244,7 +145,7 @@ export async function resolvePrBase(
     );
   }
 
-  return { base, ref: await resolvableRef(config.repoRoot, base), stacked, defaultBase };
+  return { base, ref: await resolvableRef(config.repoRoot, base), defaultBase };
 }
 
 export interface BranchCheck {
@@ -259,7 +160,6 @@ export interface BranchCheck {
   startPoint: string | undefined;
   /** 切る元に居るか。切る元が分からなければ null（推測しない） */
   onBaseBranch: boolean | null;
-  stacked: KnownBranch | undefined;
   prBase: string | undefined;
 }
 
@@ -271,7 +171,6 @@ export async function verifyBranch(
   config: ResolvedConfig,
   phase: Phase,
   cycle: string | undefined,
-  context: CycleContext | undefined,
 ): Promise<BranchCheck> {
   const expected = branchName(config.branch, phase, cycle);
   const actual = currentBranch(config.repoRoot);
@@ -279,12 +178,9 @@ export async function verifyBranch(
   const ok = actual === expected;
 
   const base = config.baseBranch ?? defaultBranch(config.repoRoot);
-  const inputs = context === undefined ? undefined : await stackInputs(config, context, base, { fetch: false });
   const start = { name: base, ref: base === undefined ? undefined : await resolvableRef(config.repoRoot, base) };
   const startPoint = start.name;
   const onBaseBranch = startPoint === undefined || actual === undefined ? null : actual === startPoint;
 
-  const stacked = await stackParent(config, context, phase, base, { fetch: false, ...(inputs === undefined ? {} : { inputs }) });
-  const prBase = stacked?.name ?? base;
-  return { ok, expected, actual, parsed, base, start, startPoint, onBaseBranch, stacked, prBase };
+  return { ok, expected, actual, parsed, base, start, startPoint, onBaseBranch, prBase: base };
 }

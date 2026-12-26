@@ -110,14 +110,6 @@ export const THROUGH_STEPS: SkillSteps = {
     ...manualOf("close", ["candidates", "G10", "pr", "publish"]),
   },
   unit: (phase) => (phase === "through" ? "" : undefined),
-  stop: (ctx) =>
-    latest(ctx, "fit")?.result === "skipped"
-      ? [
-          `フェーズごとの経路に切り替えました（${latest(ctx, "fit")?.reason ?? "理由なし"}）。`,
-          "企画の PR をまだ作っていなければ、コミットしてから start plan と step next plan で企画の残りの手順（PR まで）を行ってください。",
-          "そのあとは、フェーズごとに新しいセッションを開き、/hikyaku:architect → /hikyaku:builder → /hikyaku:close-cycle の順に進めます。design/design-delta.md は設計の下書きとして読めます。",
-        ].join("\n")
-      : undefined,
   steps: [
     {
       id: "stories",
@@ -154,17 +146,16 @@ export const THROUGH_STEPS: SkillSteps = {
       declaresRisk: true,
     },
     {
-      // 設計して初めて分かる「通し実行にできない」条件。当たった回だけ手順に入る
+      // 設計して初めて分かる、このまま進められない条件。当たった回だけ手順に入る
       id: "fit",
       kind: "run",
-      title: "通し実行を続けられるかの判定",
+      title: "ビルドの大きさと、並行するサイクルとの重なり",
       when: (ctx) => {
         if (own(ctx, "fit").length > 0) return true;
         if (movedOn(ctx)) return false;
         const fit = fitOf(ctx);
         return fit.overPeak !== undefined || fit.overlapping.length > 0;
       },
-      skippable: true,
       accepts: (ctx) => fitOf(ctx).overPeak,
       args: (ctx) => ({ overPeak: fitOf(ctx).overPeak ?? false, overlapping: fitOf(ctx).overlapping }),
     },

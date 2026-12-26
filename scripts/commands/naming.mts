@@ -3,7 +3,6 @@
 import { flagBoolean, flagString } from "../lib/args.mts";
 import { defaultTitleFor, isPatchPhase, phaseTitleLabel, renderPrTitle, renderSessionTitle } from "../lib/branch.mts";
 import { ValidationError } from "../lib/errors.mts";
-import { listRemoteBranches } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { requirePhase, resolvePrBase, scopeFor, verifyBranch } from "../lib/stack.mts";
@@ -69,15 +68,11 @@ register({
     "サイクルを省略すると通常の解決に委ねますが、現在のブランチも判断材料に",
     "使うため、フェーズのサイクルが分かっている場合は明示してください。",
     "",
-    "stackedOn / prBase は「先行フェーズのブランチの上に積んでいるか」の**目安**です。",
-    "このコマンドは fetch しないため（origin/HEAD の参照が無いときの問い合わせを除く）、リモートで先行 PR がマージされた直後は",
-    "まだスタック中と見えることがあります。**PR の base として正なのは pr base** で、",
-    "そちらは必要ならリモート追跡参照を更新します。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
     const { config, cycle, context } = scopeFor(args, phase, operands[1]);
-    const { ok, expected, actual, parsed, base, start, startPoint, onBaseBranch, stacked, prBase } = await verifyBranch(config, phase, cycle, context);
+    const { ok, expected, actual, parsed, base, start, startPoint, onBaseBranch, prBase } = await verifyBranch(config, phase, cycle);
     // サイクルのフェーズで PR のマージ先を決められないなら、ブランチ名が合っていても先へ進ませない
     // （ok だけを見て進むと、マージ先の無いまま PR を作ろうとする）
     const baseResolved = context === undefined || base !== undefined;
@@ -94,7 +89,6 @@ register({
         startPoint: startPoint ?? null,
         startPointRef: start.ref ?? null,
         onBaseBranch,
-        stackedOn: stacked?.name ?? null,
         prBase: prBase ?? null,
         baseResolved,
       },
@@ -103,9 +97,7 @@ register({
         return [`✓ ${actual}`, `! ${BASE_UNRESOLVED}`].join("\n");
       }
       if (ok) {
-        return stacked === undefined
-          ? `✓ ${actual}`
-          : `✓ ${actual}\nスタック元: ${stacked.name}（PR の base はこのブランチ）`;
+        return `✓ ${actual}`;
       }
 
       const lines = [
@@ -194,57 +186,21 @@ register({
 
 register({
   name: "pr base",
-  summary: "PR のマージ先ブランチを返す（スタックしていればスタック元）",
-  usage: "hikyaku pr base <phase> [<cycle>] [--ref] [--no-fetch] [--root <path>] [--json]",
+  summary: "PR のマージ先ブランチを返す",
+  usage: "hikyaku pr base <phase> [<cycle>] [--ref] [--root <path>] [--json]",
   details: [
-    "通常はデフォルトブランチを返します。先行フェーズのブランチから積んでいる",
-    "（スタックしている）場合は、そのブランチを返します。",
-    "",
-    "スタック元は状態として保存せず、ブランチの祖先関係から導出します。同じサイクルの",
-    "Hikyaku ブランチのうち、HEAD の履歴に含まれていて、**まだ base に取り込まれて",
-    "いない**、最も近いものがスタック元です。マージ済みのブランチも HEAD の祖先に",
-    "なるため、取り込み済みを除かないと「デフォルトブランチから切っただけ」を",
-    "スタックと誤判定します。",
-    "",
-    "  stackedOn: null    積んでいない。PR の base はデフォルトブランチ",
-    "  stackedOn: <name>  積んでいる。PR の base はそのブランチ",
-    "",
-    "積んだままデフォルトブランチへ PR を作ると、先行ビルドの差分まで含んだ PR に",
-    "なります。**PR を作る直前に実行してください。**",
+    "base_branch か、デフォルトブランチを返します。サイクルも patch も PR は1本で、ほかのブランチには積みません。",
     "",
     "**--ref を付けるとローカルで解決できる ref を返します。** PR の base に渡すのは",
     "ブランチ名ですが、git merge-base や git diff に渡すには解決できる ref が要ります。",
     "リモート追跡参照しか無いブランチを名前のまま渡すと解決に失敗し、コミット済み",
-    "差分が空になります。レビューの差分基準にはこちらを使ってください。",
-    "",
-    "  hikyaku pr base build-01 002-billing         → hikyaku/002-billing/build-01",
-    "  hikyaku pr base build-01 002-billing --ref   → origin/hikyaku/002-billing/build-01",
-    "",
-    "**PR の base として正なのはこのコマンドです。** branch verify の stackedOn は",
-    "ネットワークへ行かないため（毎フェーズの冒頭とコミット直前に走るため）、",
-    "リモートで先行 PR がマージされた直後は古い可能性があります。あちらは目安、",
-    "PR を作るときはこちらを使ってください。",
-    "",
-    "マージ状況を確認できない（デフォルトブランチの tasklist も base の ref も",
-    "読めない）場合は、スタック元を推測せずデフォルトブランチを返します。",
+    "差分が空になります。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
     const scope = scopeFor(args, phase, operands[1]);
-    const { config, cycle } = scope;
-
-    // PR の base に使う名前と、ローカルの git 操作に使う ref は別物。
-    // リモート追跡参照しか無いブランチ名をそのまま git merge-base に渡すと解決に失敗する
-    const { base: prBase, ref: localRef, stacked, defaultBase } = await resolvePrBase(scope, phase, {
-      fetch: !flagBoolean(args, "no-fetch"),
-    });
-
-    // スタック元がリモートに無ければ PR は作れない（マージ後に削除された等）
-    let missingOnRemote = false;
-    if (stacked !== undefined) {
-      const remote = await listRemoteBranches(config.repoRoot);
-      missingOnRemote = remote.unavailable === undefined && !remote.names.includes(stacked.name);
-    }
+    const { cycle } = scope;
+    const { base: prBase, ref: localRef, defaultBase } = await resolvePrBase(scope);
 
     const wantRef = flagBoolean(args, "ref");
 
@@ -252,26 +208,11 @@ register({
       {
         base: prBase,
         ref: localRef ?? null,
-        stackedOn: stacked?.name ?? null,
-        stackedOnMissingOnRemote: missingOnRemote,
         baseBranch: defaultBase ?? null,
         phase,
         cycle,
       },
-      () => {
-        const head = wantRef ? (localRef ?? prBase) : prBase;
-        if (stacked === undefined) return head;
-        const lines = [head, `（スタック元です。デフォルトブランチ ${defaultBase ?? "?"} ではありません）`];
-        if (missingOnRemote) {
-          lines.push(
-            "",
-            `! ${stacked.name} は origin にありません。マージ後に削除された可能性があります。`,
-            "  この名前では PR を作れません。ローカルに古い追跡参照が残っていないか",
-            "  確認してください（git fetch --prune origin）。",
-          );
-        }
-        return lines.join("\n");
-      },
+      () => (wantRef ? (localRef ?? prBase) : prBase),
     );
   },
 });

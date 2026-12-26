@@ -32,7 +32,6 @@ import {
   DEFAULT_SKIP_MARKERS,
   DEFAULT_TEST_DECLARATIONS,
 } from "./diff-stats.mts";
-import type { PeakBands } from "./tokens.mts";
 import type { BranchNaming } from "./branch.mts";
 import { withoutConductor } from "./config-migrate.mts";
 import { HikyakuError } from "./errors.mts";
@@ -370,8 +369,6 @@ export interface ResolvedConfig {
   diff: DiffPatterns;
   /** [context] — メインセッションのコンテキストの上限と割合 */
   context: ContextLimits;
-  /** [context] から求めた予測ピークの判定の帯（見積もりの上限・統合の目安） */
-  peakBands: PeakBands;
   /** [rules] — rule を機械の検査やリファクタへ移す候補を出す感度 */
   rules: RulesConfig;
   /** [areas] — 領域が休眠しているとみなす期間 */
@@ -415,11 +412,6 @@ export interface ContextLimits {
 }
 
 export const DEFAULT_CONTEXT_LIMITS: ContextLimits = { limit: 600_000, estimateRatio: 0.9, mergeRatio: 2 / 3 };
-
-/** 上限と割合から、予測ピークの判定の帯を求める */
-export function peakBandsOf(limits: ContextLimits): PeakBands {
-  return { mergeHint: Math.round(limits.limit * limits.mergeRatio), estimateLimit: Math.round(limits.limit * limits.estimateRatio) };
-}
 
 export interface RulesConfig {
   /** レビューの記録で、同じ rule がこの回数以上引かれたら移す候補にする（サイクルをまたいで数える） */
@@ -1716,7 +1708,6 @@ function finalize(
     consent: readConsent(readTable(merged, "consent")),
     diff: readDiffPatterns(readTable(merged, "diff")),
     context: contextLimits,
-    peakBands: peakBandsOf(contextLimits),
     rules: readRulesConfig(readTable(merged, "rules")),
     areas: readAreasConfig(readTable(merged, "areas")),
     metrics: readMetricsConfig(readTable(merged, "metrics")),

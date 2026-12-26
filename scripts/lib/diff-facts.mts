@@ -20,7 +20,6 @@ import { isPatchPhase } from "./branch.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { HikyakuError } from "./errors.mts";
 import { patchUnitDirectory } from "./patch.mts";
-import { buildDirName, normalizeBuildId } from "./tasklist.mts";
 import { classifyPath, findMarker, type DiffPatterns, type FileKind } from "./diff-stats.mts";
 import {
   commitIntroducing,
@@ -534,9 +533,7 @@ function withoutCheckMarks(text: string): string {
 export function factsUnit(scope: { config: ResolvedConfig; context: { directory: string } | undefined }, phase: string): { unit: string; directory: string } {
   if (isPatchPhase(phase)) return { unit: phase, directory: join(scope.context?.directory ?? scope.config.hikyakuRoot, patchUnitDirectory(phase) as string) };
   if (scope.context === undefined) throw new HikyakuError("対象のサイクルを決められません");
-  // build-001 と build-01 は同じビルド。ディレクトリ名はほかのコマンドと同じく正規化して引く
-  const unit = phase === "through" ? phase : buildDirName(normalizeBuildId(phase));
-  return { unit, directory: phase === "through" ? scope.context.directory : join(scope.context.directory, unit) };
+  return { unit: phase, directory: scope.context.directory };
 }
 
 /**

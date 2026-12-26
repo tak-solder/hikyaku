@@ -8,7 +8,6 @@ import {
   consentDecided,
   consentItemsOf,
   cycleTimeline,
-  deferrablePremisesProblem,
   decideItem,
   DECISIONS,
   findItem,
@@ -47,8 +46,6 @@ import { register } from "../lib/registry.mts";
 import { open, type Opened } from "../lib/steps/directive.mts";
 import { evaluate } from "../lib/steps/engine.mts";
 import { directiveOf, type FoundUnit } from "../lib/steps/locate.mts";
-import { consentGateSlot } from "../lib/steps/consent.mts";
-import { deferredConsent } from "../lib/deferred-consent.mts";
 import { effectiveDeclaration, exceedsCeilingFor, type Harm } from "../lib/risk.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
 
@@ -84,7 +81,7 @@ function currentStep(args: ParsedArgs, opened: Opened & { cycle: CycleContext })
     cycle: opened.cycle.name,
     skill: opened.skill,
     directory: opened.ctx.unitDirectory,
-    cycleRoot: opened.phase === "close" || opened.phase === "create",
+    cycleRoot: false,
     events: opened.ctx.events,
   };
   const root = flagString(args, "root");
@@ -139,7 +136,6 @@ register({
     const who = parseWho(required(args, "who"));
     const when = parseWhen(required(args, "when"), {
       cycleDirectory: opened.cycle.directory,
-      builds: opened.cycle.builds,
       opening: opened.phase,
     });
     // 受け入れたリスクはユーザーが持つ（設計の原則 9・11）。AI に決めさせる risk を作ると、close まで誰も決めずに残る
@@ -161,10 +157,9 @@ register({
     const premises = premisesRaw === undefined || premisesRaw.trim() === "" ? [] : parsePremises(premisesRaw);
     let exceedsCeiling = false;
     if (type === "objection") {
-      // マージの前の同意へ回す異議は ledger object --defer だけが書く（事後同意が有効か・上限を超えるか・置き場があるかを
-      // 確かめずに同意ゲートへ積む経路、または同意ゲートに載らずにゲートの承認を素通りする経路を作らない）
+      // 異議はその場で決める（ゲートの承認を素通りする経路を作らない）
       if (when.kind === "merge") {
-        throw new HikyakuError("異議の「いつ」に merge は指定できません", "マージの前の同意へ回すなら hikyaku ledger object --defer を使います。");
+        throw new HikyakuError("異議の「いつ」に merge は指定できません", "その場でユーザーの決定を聞き、hikyaku ledger object で記録します。");
       }
       exceedsCeiling = exceedsCeilingFor(effectiveDeclaration(opened.ctx.config), harm as Harm | undefined, premises);
     }
@@ -286,7 +281,7 @@ register({
   name: "ledger object",
   summary: "ゲートや問いでの異議と、それへのユーザーの決定を対で記録する",
   usage:
-    "hikyaku ledger object <phase> [<cycle>] --summary <text> --basis <text> --loses <text> --harm 高|中 (--decision consented|decided --input <ユーザーの答え> [--accepts <text>] | --defer) [--premises <ref,...>] [--ask <id>] [--dry-run] [--json]",
+    "hikyaku ledger object <phase> [<cycle>] --summary <text> --basis <text> --loses <text> --harm 高|中 --decision consented|decided --input <ユーザーの答え> [--accepts <text>] [--premises <ref,...>] [--ask <id>] [--dry-run] [--json]",
   details: [
     "ユーザーの選択が、その人自身の宣言・記録・前提と食い違うときに唱えた異議（objection）と、ユーザーの決定を",
     "その作業単位の decisions.jsonl に対で書きます。好みの違いには異を唱えません。",
@@ -301,20 +296,15 @@ register({
     "  --ask       問いの ID（ゲートの ID か design-conflict）",
     "",
     "害が高で consented なら --accepts と --premises が必須です。害が中でも、AI に任せてよい上限（[app] の宣言）を",
-    "超える異議は高と同じに扱い、consented には --accepts と --premises が要ります（事後同意が有効かに関わらず）。",
+    "超える異議は高と同じに扱い、consented には --accepts と --premises が要ります。",
     "上限は宣言の軸と、--premises に挙げた area:<name> の重い領域で決まり、基準の宣言を読めない回は超えるとみなします。",
     "高として扱う異議が片づいていない（決定が無い、または受け入れの言葉の無い決定）ゲートは、step report で承認を",
     "受け付けません。中の異議は記録だけで進みます。",
     "",
-    "  --defer     事後同意（[consent] deferred）が有効なサイクルで、上限を超える異議の同意をマージの前の同意ゲートへ回す。",
-    "              --decision・--input・--accepts は渡さず、決定なしで when=merge@<phase> の事項を記録します。",
-    "              --premises（app.* か area:* だけ）が必須。事後同意が無効、上限を超えない、今の回に同意ゲートが",
-    "              現れない（plan / close / create、差し戻しからの再設計の回、この回で PR を作るステップを終えた後）なら拒みます。",
-    "",
     "記録したときのその作業単位の現在のステップを step に残すので、ゲートを提示している間に呼んでください。",
   ].join("\n"),
   writes: true,
-  options: ["summary", "basis", "loses", "harm", "decision", "input", "accepts", "premises", "ask", "defer"],
+  options: ["summary", "basis", "loses", "harm", "decision", "input", "accepts", "premises", "ask"],
   maxOperands: 2,
   run: ({ args, operands }) => {
     const opened = openUnit(args, operands[0], operands[1]);
@@ -323,7 +313,6 @@ register({
     const loses = required(args, "loses").trim();
     const harm = required(args, "harm") as Harm;
     if (!HARMS.includes(harm)) throw new HikyakuError(`--harm の値が不正です: ${harm}`, `使用できる値: ${HARMS.join(" / ")}`);
-    const defer = args.flags.get("defer") === true;
     const premisesRaw = flagString(args, "premises");
     const premises = premisesRaw === undefined || premisesRaw.trim() === "" ? [] : parsePremises(premisesRaw);
     const ask = flagString(args, "ask");
@@ -332,34 +321,22 @@ register({
     }
     const exceedsCeiling = exceedsCeilingFor(effectiveDeclaration(opened.ctx.config), harm, premises);
 
-    let decision: Decision | undefined;
-    let input: string | undefined;
-    let accepts: string | undefined;
-    if (defer) {
-      for (const name of ["decision", "input", "accepts"]) {
-        if (args.flags.has(name)) {
-          throw new HikyakuError(`--defer と --${name} は一緒に渡せません`, "--defer は決定なしで記録し、ユーザーの決定はマージの前の同意ゲートで記録します。");
-        }
+    const decision = required(args, "decision") as Decision;
+    if (!OBJECTION_DECISIONS.includes(decision)) {
+      throw new HikyakuError(`--decision の値が不正です: ${decision}`, `使用できる値: ${OBJECTION_DECISIONS.join(" / ")}`);
+    }
+    const input = required(args, "input");
+    const accepts = flagString(args, "accepts");
+    if ((harm === "高" || exceedsCeiling) && decision === "consented") {
+      const what = harm === "高" ? "害が高" : "AI に任せてよい上限を超える";
+      if (accepts === undefined || accepts.trim() === "") {
+        throw new HikyakuError(
+          `${what}異議を受け入れて進めるには、--accepts にユーザーが受け入れると書いた言葉を添えてください`,
+          "ユーザーが何を受け入れるかを自分の言葉で書くまで、先へ進みません（AI が代わりに書かない）。",
+        );
       }
-      assertDeferrable(opened, premises, exceedsCeiling);
-    } else {
-      decision = required(args, "decision") as Decision;
-      if (!OBJECTION_DECISIONS.includes(decision)) {
-        throw new HikyakuError(`--decision の値が不正です: ${decision}`, `使用できる値: ${OBJECTION_DECISIONS.join(" / ")}`);
-      }
-      input = required(args, "input");
-      accepts = flagString(args, "accepts");
-      if ((harm === "高" || exceedsCeiling) && decision === "consented") {
-        const what = harm === "高" ? "害が高" : "AI に任せてよい上限を超える";
-        if (accepts === undefined || accepts.trim() === "") {
-          throw new HikyakuError(
-            `${what}異議を受け入れて進めるには、--accepts にユーザーが受け入れると書いた言葉を添えてください`,
-            "ユーザーが何を受け入れるかを自分の言葉で書くまで、先へ進みません（AI が代わりに書かない）。",
-          );
-        }
-        if (premises.length === 0) {
-          throw new HikyakuError(`${what}異議を受け入れて進めるには、--premises に拠り所にした前提の参照を添えてください`);
-        }
+      if (premises.length === 0) {
+        throw new HikyakuError(`${what}異議を受け入れて進めるには、--premises に拠り所にした前提の参照を添えてください`);
       }
     }
 
@@ -374,7 +351,7 @@ register({
       ...(step === undefined ? {} : { step }),
       type: "objection",
       summary,
-      when: defer ? `merge@${opened.phase}` : "now",
+      when: "now",
       who: "user",
       ...(premises.length === 0 ? {} : { premises }),
       basis,
@@ -384,28 +361,26 @@ register({
       ...(exceedsCeiling ? { exceedsCeiling: true as const } : {}),
       ...meta(),
     };
-    const decide: DecideRecord | undefined = decision === undefined ? undefined : {
+    const decide: DecideRecord = {
       record: "decide",
       at,
       id: open.id,
       unit: opened.phase,
       decision,
       by: "user",
-      ...(input === undefined ? {} : { input }),
+      input,
       ...(accepts === undefined ? {} : { accepts }),
       ...meta(),
     };
     const dryRun = args.flags.get("dry-run") === true;
     if (!dryRun) {
       openItem(opened.cycle.directory, open, ledger);
-      if (decide !== undefined) {
-        decideItem(opened.cycle.directory, decide, { items: [...ledger.items, { open, decisions: [], latest: undefined }], orphans: ledger.orphans });
-      }
+      decideItem(opened.cycle.directory, decide, { items: [...ledger.items, { open, decisions: [], latest: undefined }], orphans: ledger.orphans });
     }
     const path = relative(opened.ctx.config.repoRoot, ledgerPath(opened.cycle.directory, opened.phase));
-    emit({ record: open, decision: decide ?? null, path, dryRun }, () =>
+    emit({ record: open, decision: decide, path, dryRun }, () =>
       [
-        `${dryRun ? "記録します（--dry-run のため書き込みません）" : "記録しました"}: ${open.id}（異議・害 ${harm}）${decision ?? `マージの前の同意へ回す（${open.when}）`}`,
+        `${dryRun ? "記録します（--dry-run のため書き込みません）" : "記録しました"}: ${open.id}（異議・害 ${harm}）${decision}`,
         `  要約      ${summary}`,
         `  根拠      ${basis}`,
         `  失うもの  ${loses}`,
@@ -417,34 +392,6 @@ register({
     );
   },
 });
-
-/**
- * ledger object --defer を受け付けるか。事後同意が有効で、前提が宣言（app.*・area:*）だけで、上限を超え、
- * 今の回に同意ゲートの置き場があるときだけ。ADR deferred-consent: 上限を超える受け入れは、有効なときだけ積む
- */
-function assertDeferrable(opened: Opened & { cycle: CycleContext }, premises: string[], exceedsCeiling: boolean): void {
-  const judged = deferredConsent(opened.ctx.config, opened.cycle.directory);
-  if (!judged.effective) {
-    throw new HikyakuError(
-      `事後同意が有効でないので、異議の同意をマージの前に回せません: ${judged.reason}`,
-      "その場でユーザーの決定を聞き、--decision と --input（受け入れるなら --accepts と --premises）で記録してください。",
-    );
-  }
-  const premisesProblem = deferrablePremisesProblem(opened.ctx.config, premises);
-  if (premisesProblem !== undefined) {
-    throw new HikyakuError(`--defer の --premises を受け付けません: ${premisesProblem}`);
-  }
-  if (!exceedsCeiling) {
-    throw new HikyakuError(
-      "この異議は AI に任せてよい上限を超えないので、マージの前に回しません",
-      "その場でユーザーの決定を聞き、--decision と --input で記録してください。",
-    );
-  }
-  const problem = consentGateSlot(opened.skill, opened.ctx);
-  if (problem !== undefined) {
-    throw new HikyakuError(`${problem}。積んでも同意を取る場面がないので、--defer を受け付けません`, "その場でユーザーの決定を聞き、--decision と --input で記録してください。");
-  }
-}
 
 function loadCycleLedger(args: ParsedArgs, key: string | undefined): { context: CycleContext; ledger: Ledger; timeline: CycleTimeline } {
   const opened = openCycle(args, key);

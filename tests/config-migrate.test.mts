@@ -10,7 +10,7 @@ hikyaku_root = "docs/hikyaku"
 
 [pr]
 auto_ready = false # 残す
-reviewers_skip = ["plan", "conductor"]
+reviewers_skip = ["through", "conductor"]
 
 # 子の worktree の準備
 [conductor]
@@ -36,7 +36,7 @@ hikyaku_root = "docs/hikyaku"
 
 [pr]
 auto_ready = false # 残す
-reviewers_skip = ["plan"]
+reviewers_skip = ["through"]
 
 # 見積もり
 [context]
@@ -52,13 +52,13 @@ test("removeConductor: 空の見出し・ドット記法・v2 の形も消す", 
 });
 
 test("removeConductor: 安全に書き換えられなければ止める", () => {
-  assert.throws(() => removeConductor('a = 1\n[pr]\nreviewers_skip = [\n  "plan", # 残す\n  "conductor", # 消す, ここも\n]\n[x]\nconductor = { a = 1 }\n'), Error);
+  assert.throws(() => removeConductor('a = 1\n[pr]\nreviewers_skip = [\n  "through", # 残す\n  "conductor", # 消す, ここも\n]\n[x]\nconductor = { a = 1 }\n'), Error);
 });
 
 test("CLI: [conductor] が残っていても止まらず、config validate・doctor・config が警告し、config migrate で消える", (t) => {
   const directory = workspace(t, true);
   write(directory, ".hikyaku.config", FULL);
-  succeeds(directory, "step", "next", "plan", "001");
+  succeeds(directory, "step", "next", "through", "001");
   const validated = cli(directory, "config", "validate");
   assert.equal(validated.status, 0, validated.stderr);
   assert.match(validated.stdout, /\[conductor\].*効きません/);
@@ -75,6 +75,6 @@ test("CLI: [conductor] が残っていても止まらず、config validate・doc
 test("CLI: サイクルの設定に [conductor] が残っていても読み飛ばす", (t) => {
   const directory = workspace(t, true);
   write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", '[conductor]\nmodel = "opus"\n');
-  succeeds(directory, "step", "next", "plan", "001");
+  succeeds(directory, "step", "next", "through", "001");
   assert.match(cli(directory, "config", "001").stderr, /cycles\/001-test\/\.hikyaku\.config: \[conductor\]/);
 });

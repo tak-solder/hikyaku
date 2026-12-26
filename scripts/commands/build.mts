@@ -95,7 +95,7 @@ register({
     if (running !== undefined) throw new HikyakuError(`このビルドは始めています（${running}）`, "続けるなら --resume の args と Run ID で再開してください。ビルドの分け方を変えて作業ツリーの続きから始めるなら --continuing を付けます。");
     // 始めの基準は今のコミット（企画と設計の文書を、レビューする差分に入れない）。続きからなら、前の実行のコミットも見る
     const head = gitSync(scope.config.repoRoot, ["rev-parse", "HEAD"])?.trim();
-    const prBase = continuing ? (await resolvePrBase(scope, phase, { fetch: !flagBoolean(args, "no-fetch") })).ref : undefined;
+    const prBase = continuing ? (await resolvePrBase(scope)).ref : undefined;
     const base = prBase === undefined ? head : gitSync(scope.config.repoRoot, ["merge-base", "HEAD", prBase])?.trim();
     if (base === undefined || base === "") throw new HikyakuError("差分の基準のコミットを決められません", "企画と設計をコミットしてから実行してください。");
     const security = flagBoolean(args, "security") || scope.config.reviews.security === "on";

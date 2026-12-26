@@ -272,7 +272,7 @@ test("agreementReasons: 「## 返した理由」の箇条書きだけを取り�
 
 function emptyFacts(overrides: Partial<DiffFacts> = {}): DiffFacts {
   return {
-    phase: "build-01",
+    phase: "through",
     complete: true,
     base: { name: "main", ref: "main", mergeBase: "0123456789" },
     files: [],
@@ -366,7 +366,7 @@ test("findMarker: 読み飛ばす件数の skip は印として数えず、条�
 // hikyaku diff facts（一時リポジトリ）
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
-const BUILD = `${CYCLE}/build-01`;
+const BUILD = `${CYCLE}/through`;
 // ビルドの記録はどのコマンドも読む（完了の判定）ので、正しい形で書く
 const PROGRESS_LINE = `${JSON.stringify({ at: "2026-11-20T00:00:00.000Z", skill: "builder", step: "load", result: "done" })}\n`;
 
@@ -383,7 +383,7 @@ function commitAll(directory: string, message: string, at?: string): void {
   git(directory, ["commit", "-q", "-m", message], at === undefined ? {} : { GIT_COMMITTER_DATE: at, GIT_AUTHOR_DATE: at });
 }
 
-/** main に基準のコミットを置き、build-01 のブランチへ切り替えた状態 */
+/** main に基準のコミットを置き、through のブランチへ切り替えた状態 */
 function branched(t: TestContext, setup: (directory: string) => void = () => {}): string {
   const directory = workspace(t, true);
   const config = join(directory, ".hikyaku.config");
@@ -395,12 +395,12 @@ function branched(t: TestContext, setup: (directory: string) => void = () => {})
   write(directory, "tests/keep.test.ts", 'it("keeps", () => {\n  assert.equal(1, 1);\n});\n');
   setup(directory);
   commitAll(directory, "base");
-  git(directory, ["switch", "-q", "-c", "hikyaku/001-test/build-01"]);
+  git(directory, ["switch", "-q", "-c", "hikyaku/001-test/through"]);
   return directory;
 }
 
 function facts(directory: string): DiffFacts & { afterG8: { approvedAt?: string } } {
-  return JSON.parse(succeeds(directory, "diff", "facts", "build-01", "001", "--format", "json", "--no-fetch")) as DiffFacts;
+  return JSON.parse(succeeds(directory, "diff", "facts", "through", "001", "--format", "json", "--no-fetch")) as DiffFacts;
 }
 
 /** G8 の承認を progress.jsonl に追記する（コミットは呼び出し元が行う） */
@@ -429,15 +429,15 @@ test("diff facts: 変更ファイルと種類を並べ、スコープの内外�
 });
 
 test("diff facts: ビルドの正当な成果物は一覧から除き、issue.md とほかのビルドは残す", (t) => {
-  const directory = branched(t, (d) => write(d, `${CYCLE}/build-02/plan.md`));
+  const directory = branched(t, (d) => write(d, `${CYCLE}/through/through.md`));
   for (const name of ["handoff.md", "agreement.md"]) write(directory, `${BUILD}/${name}`, "x\n");
   write(directory, `${BUILD}/progress.jsonl`, PROGRESS_LINE);
   write(directory, `${BUILD}/issue.md`, "# 書き換えた\n");
-  write(directory, `${CYCLE}/build-02/plan.md`, "# 書き換えた\n");
+  write(directory, `${CYCLE}/through/through.md`, "# 書き換えた\n");
   const result = facts(directory);
   const paths = result.files.map((file) => file.path);
   assert.ok(paths.includes(`${BUILD}/issue.md`));
-  assert.ok(paths.includes(`${CYCLE}/build-02/plan.md`));
+  assert.ok(paths.includes(`${CYCLE}/through/through.md`));
   for (const name of ["progress.jsonl", "handoff.md", "agreement.md"]) assert.ok(!paths.includes(`${BUILD}/${name}`), name);
   assert.equal(result.issueChanged, true);
 });
@@ -464,9 +464,9 @@ test("diff facts: 0 を足したビルド ID でも同じビルドのディレ�
   const directory = branched(t);
   write(directory, `${BUILD}/issue.md`, "# 書き換えた\n");
   write(directory, `${BUILD}/progress.jsonl`, PROGRESS_LINE);
-  const result = JSON.parse(succeeds(directory, "diff", "facts", "build-001", "001", "--format", "json", "--no-fetch")) as DiffFacts;
+  const result = JSON.parse(succeeds(directory, "diff", "facts", "through1", "001", "--format", "json", "--no-fetch")) as DiffFacts;
   assert.equal(result.issueChanged, true);
-  assert.equal(result.phase, "build-01");
+  assert.equal(result.phase, "through");
   assert.ok(!result.files.some((file) => file.path.endsWith("progress.jsonl")));
 });
 
@@ -514,13 +514,13 @@ test("diff facts: ルートとサイクルの設定の宣言の変更を並べ�
 test("diff facts: G8 の承認後の test-spec.md と plan.md の書き換え（コミットと未コミット）", (t) => {
   const directory = branched(t);
   write(directory, `${BUILD}/test-spec.md`, "# v1\n");
-  write(directory, `${BUILD}/plan.md`, "# v1\n");
+  write(directory, `${BUILD}/through.md`, "# v1\n");
   commitAll(directory, "before");
   approveG8(directory, "2026-11-16T10:00:00+09:00");
   commitAll(directory, "record G8");
   write(directory, `${BUILD}/test-spec.md`, "# v2\n");
   commitAll(directory, "rewrite test-spec");
-  write(directory, `${BUILD}/plan.md`, "# v2\n");
+  write(directory, `${BUILD}/through.md`, "# v2\n");
   commitAll(directory, "rewrite plan");
   write(directory, `${BUILD}/test-spec.md`, "# v3\n");
   const result = facts(directory);
@@ -529,30 +529,30 @@ test("diff facts: G8 の承認後の test-spec.md と plan.md の書き換え（
   const spec = result.afterG8.files.find((file) => file.path === `${BUILD}/test-spec.md`);
   assert.deepEqual(spec?.commits.map((commit) => commit.subject), ["rewrite test-spec"]);
   assert.equal(spec?.uncommitted, true);
-  const plan = result.afterG8.files.find((file) => file.path === `${BUILD}/plan.md`);
+  const plan = result.afterG8.files.find((file) => file.path === `${BUILD}/through.md`);
   assert.deepEqual(plan?.commits.map((commit) => commit.subject), ["rewrite plan"]);
   assert.equal(plan?.uncommitted, false);
 });
 
 test("diff facts: plan.md の実装ステップのチェックボックスを付けただけなら、書き換えに並べない", (t) => {
   const directory = branched(t);
-  write(directory, `${BUILD}/plan.md`, "# plan\n\n## 実装ステップ\n\n- [ ] Step 1: 作る\n- [ ] Step 2: 確かめる\n");
-  commitAll(directory, "plan");
+  write(directory, `${BUILD}/through.md`, "# plan\n\n## 実装ステップ\n\n- [ ] Step 1: 作る\n- [ ] Step 2: 確かめる\n");
+  commitAll(directory, "through");
   approveG8(directory, "2026-11-16T10:00:00+09:00");
   commitAll(directory, "G8");
-  write(directory, `${BUILD}/plan.md`, "# plan\n\n## 実装ステップ\n\n- [x] Step 1: 作る\n- [X] Step 2: 確かめる\n");
+  write(directory, `${BUILD}/through.md`, "# plan\n\n## 実装ステップ\n\n- [x] Step 1: 作る\n- [X] Step 2: 確かめる\n");
   commitAll(directory, "check steps");
   assert.deepEqual(facts(directory).afterG8.files, []);
   // 印のほかに中身も変えたら並べる
-  write(directory, `${BUILD}/plan.md`, "# plan\n\n## 実装ステップ\n\n- [x] Step 1: 作る\n- [x] Step 2: 別のことを確かめる\n");
+  write(directory, `${BUILD}/through.md`, "# plan\n\n## 実装ステップ\n\n- [x] Step 1: 作る\n- [x] Step 2: 別のことを確かめる\n");
   assert.equal(facts(directory).afterG8.files.length, 1);
 });
 
 test("diff facts: 承認の記録と同じコミットに入った書き換え（G8 の差し戻しで直したもの）は並べない", (t) => {
   const directory = branched(t);
-  write(directory, `${BUILD}/plan.md`, "# v1\n");
-  commitAll(directory, "plan");
-  write(directory, `${BUILD}/plan.md`, "# 差し戻しで直した\n");
+  write(directory, `${BUILD}/through.md`, "# v1\n");
+  commitAll(directory, "through");
+  write(directory, `${BUILD}/through.md`, "# 差し戻しで直した\n");
   approveG8(directory, "2026-11-16T10:00:00+09:00");
   commitAll(directory, "G8 approved with fix");
   assert.deepEqual(facts(directory).afterG8.files, []);
@@ -577,7 +577,7 @@ test("diff facts: 基準は最後の G8 承認で、日時ではなく履歴の�
 test("diff facts: G8 の承認の記録が未コミットなら、判定できないことを注意に出す", (t) => {
   const directory = branched(t);
   approveG8(directory, "2026-11-16T10:00:00+09:00");
-  write(directory, `${BUILD}/plan.md`, "# 直した\n");
+  write(directory, `${BUILD}/through.md`, "# 直した\n");
   const result = facts(directory);
   assert.deepEqual(result.afterG8.files, []);
   assert.equal(result.complete, false);
@@ -625,12 +625,12 @@ test("diff facts: マージ先を決められないリポジトリでも終了�
 test("diff facts --format pr: agreement.md の返した理由を並べ、無ければその旨を出す", (t) => {
   const directory = branched(t);
   write(directory, "tests/keep.test.ts", "// 統合した\n");
-  const missing = cli(directory, "diff", "facts", "build-01", "001", "--format", "pr", "--no-fetch");
+  const missing = cli(directory, "diff", "facts", "through", "001", "--format", "pr", "--no-fetch");
   assert.equal(missing.status, 0, missing.stderr);
   assert.match(missing.stdout, /tests\/keep\.test\.ts/);
   assert.match(missing.stdout, /agreement\.md がありません/);
   write(directory, `${BUILD}/agreement.md`, "# 突き合わせ\n\n## 返した理由\n\n- 重複したテストを統合した\n");
-  const out = succeeds(directory, "diff", "facts", "build-01", "001", "--format", "pr", "--no-fetch");
+  const out = succeeds(directory, "diff", "facts", "through", "001", "--format", "pr", "--no-fetch");
   assert.match(out, /tests\/keep\.test\.ts:1/);
   assert.match(out, /- 重複したテストを統合した/);
 });
@@ -638,14 +638,14 @@ test("diff facts --format pr: agreement.md の返した理由を並べ、無け�
 test("diff facts --format text: 人とレビュアーが読む形", (t) => {
   const directory = branched(t);
   write(directory, "tests/new.test.ts", 'it("n", () => {});\n');
-  const out = succeeds(directory, "diff", "facts", "build-01", "001", "--format", "text", "--no-fetch");
-  assert.equal(out.split("\n")[0], "差分の事実: build-01");
+  const out = succeeds(directory, "diff", "facts", "through", "001", "--format", "text", "--no-fetch");
+  assert.equal(out.split("\n")[0], "差分の事実: through");
   assert.match(out, /## 変更ファイル\n\n- 追加・テスト・未追跡: tests\/new\.test\.ts/);
 });
 
 test("diff facts: build-NN でない phase はエラー", (t) => {
   const directory = branched(t);
-  for (const phase of ["architect", "build-8x"]) {
+  for (const phase of ["through", "build-8x"]) {
     const result = cli(directory, "diff", "facts", phase, "001", "--no-fetch");
     assert.equal(result.status, 1, phase);
   }
@@ -659,13 +659,13 @@ test("review action: agreement は max_rounds に関わらず1回で終え、con
   const config = join(directory, ".hikyaku.config");
   writeFileSync(config, `${readFileSync(config, "utf8")}\n[review]\nmax_rounds = 3\n`);
   const action = (...flags: string[]) =>
-    JSON.parse(succeeds(directory, "review", "action", "doc", "build-01", "001", "--context", "agreement", "--round", "1", ...flags, "--json")) as {
+    JSON.parse(succeeds(directory, "review", "action", "doc", "through", "001", "--context", "agreement", "--round", "1", ...flags, "--json")) as {
       action: string; nextRound: number | null; deferUncertain: boolean;
     };
   assert.deepEqual(action("--has-findings"), { action: "fix", nextRound: null, deferUncertain: false });
   assert.deepEqual(action("--uncertain"), { action: "done", nextRound: null, deferUncertain: true });
   assert.equal(action().action, "done");
-  const other = cli(directory, "review", "action", "doc", "build-01", "001", "--context", "foo", "--round", "1");
+  const other = cli(directory, "review", "action", "doc", "through", "001", "--context", "foo", "--round", "1");
   assert.notEqual(other.status, 0);
   assert.match(other.stderr, /--context agreement/);
 });
@@ -680,22 +680,22 @@ test("step: どのプロファイルでも verify の次は agreement-review で
     succeeds(directory, "tasklist", "add", "001", "--title", "基盤", "--peak", "350k");
     write(directory, `${BUILD}/issue.md`);
     // verify まで終えた記録を置く（手前の手順はプロファイルで異なるので、記録から導かせる）
-    let directive = JSON.parse(succeeds(directory, "step", "next", "build-01", "001", "--json")).directive as { kind: string; step?: string };
+    let directive = JSON.parse(succeeds(directory, "step", "next", "through", "001", "--json")).directive as { kind: string; step?: string };
     for (let guard = 0; directive.step !== "agreement-review" && guard < 20; guard += 1) {
       const step = directive.step as string;
       assert.notEqual(step, "review", `${profile}: agreement-review より先に review が来た`);
-      if (step === "plan") write(directory, `${BUILD}/plan.md`);
+      if (step === "through") write(directory, `${BUILD}/through.md`);
       if (step === "test-spec") write(directory, `${BUILD}/test-spec.md`);
       const result = directive.kind === "gate" ? "approved" : "done";
-      const extra = step === "plan" ? ["--peak", "350k"] : findingCounts(step);
-      directive = JSON.parse(succeeds(directory, "step", "report", "build-01", step, "001", "--result", result, ...extra, "--json")).directive;
+      const extra = step === "through" ? ["--peak", "350k"] : findingCounts(step);
+      directive = JSON.parse(succeeds(directory, "step", "report", "through", step, "001", "--result", result, ...extra, "--json")).directive;
     }
     assert.equal(directive.step, "agreement-review", profile);
-    const refused = cli(directory, "step", "report", "build-01", "agreement-review", "001", "--result", "done");
+    const refused = cli(directory, "step", "report", "through", "agreement-review", "001", "--result", "done");
     assert.notEqual(refused.status, 0, `${profile}: agreement.md が無いのに完了した`);
     assert.match(refused.stderr, /agreement\.md/);
     write(directory, `${BUILD}/agreement.md`);
-    const after = JSON.parse(succeeds(directory, "step", "report", "build-01", "agreement-review", "001", "--result", "done", "--json")).directive;
+    const after = JSON.parse(succeeds(directory, "step", "report", "through", "agreement-review", "001", "--result", "done", "--json")).directive;
     assert.equal(after.step, "review", profile);
   }
 });

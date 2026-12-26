@@ -15,7 +15,6 @@ import { addGitExclude, readProgress } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
 import { resolvableRef, scopeFor, verifyBranch } from "../lib/stack.mts";
 import { currentEvents } from "../lib/steps/engine.mts";
-import { buildDirName } from "../lib/tasklist.mts";
 import { PATCH_STEPS } from "../lib/steps/patch.mts";
 import { DRAFT_EXCLUDE_LINE } from "./pr-body.mts";
 import { branchLine, settleBranch } from "./start.mts";
@@ -38,7 +37,7 @@ async function resolvePatch(args: ParsedArgs, slug: string | undefined) {
     phase = patchPhase({ month: currentMonth(), slug: normalizeSlug(raw) });
   }
 
-  const scope = scopeFor(args, phase, flagString(args, "cycle"));
+  const scope = scopeFor(args, phase, undefined);
   const { config, context } = scope;
   const base = config.baseBranch ?? defaultBranch(config.repoRoot);
   const start = { name: base, ref: base === undefined ? undefined : await resolvableRef(config.repoRoot, base) };
@@ -63,9 +62,6 @@ async function resolvePatch(args: ParsedArgs, slug: string | undefined) {
     else if (remote.names.includes(branch)) conflict = `同じ名前のブランチが origin にあります: ${branch}`;
   }
 
-  const pendingBuilds =
-    context === undefined ? [] : context.builds.filter((build) => build.pr.trim() === "").map((build) => buildDirName(build.id));
-
   const resolved = {
     phase,
     resume: current !== undefined,
@@ -76,7 +72,6 @@ async function resolvePatch(args: ParsedArgs, slug: string | undefined) {
     startPointRef: start.ref ?? null,
     baseBranch: base ?? null,
     unitDirectory: relative(config.repoRoot, unit),
-    pendingBuilds,
     conflict,
     remoteUnavailable,
   };
@@ -86,8 +81,7 @@ async function resolvePatch(args: ParsedArgs, slug: string | undefined) {
 register({
   name: "patch resolve",
   summary: "patch の作業単位（patch-YYYYMM-slug）・ブランチ・切る元・関連サイクルの状態を返す",
-  usage: "hikyaku patch resolve [<slug>] [--cycle <cycle>] [--root <path>] [--json]",
-  options: ["cycle"],
+  usage: "hikyaku patch resolve [<slug>] [--root <path>] [--json]",
   maxOperands: 1,
   details: [
     "patch start が行う前の判定だけを返します。書き込みはしません。",
@@ -96,34 +90,28 @@ register({
     "扱います（resume: true）。slug は無視します。そうでなければ <slug> から、今月の",
     "patch-YYYYMM-slug を作ります。ブランチ名は、ルートとサイクルの [branch] のどちらで名付けられていても読みます。",
     "",
-    "サイクルは推測しません。--cycle を渡したときだけ、そのサイクル（進行中のものだけ）に属します。",
-    "再開では記録の場所が正で、--cycle を渡さなければ記録のあるサイクルから導き、食い違えばエラーにします。",
-    "再開なのに記録がどこにも無ければ（始めた直後に中断した）recordMissing: true を返します。",
-    "サイクルに属すかは記録からは決まらないので、呼び出し元が確かめて --cycle を付け直してください。",
+    "patch はサイクルに属しません。再開なのに記録がどこにも無ければ（始めた直後に中断した）recordMissing: true を返します。",
     "",
     "  branch          期待するブランチ名（branch verify の expected と同じ）",
-    "  startPoint      ブランチを切る元（サイクルに属すならサイクルの base_branch、属さなければルートの base_branch）",
+    "  startPoint      ブランチを切る元（base_branch か、デフォルトブランチ）",
     "  startPointRef   切る元の、ローカルで解決できる ref（追跡参照しか無ければ origin/<name>）",
     "  unitDirectory   記録（progress.jsonl）を置くディレクトリ（リポジトリルートからの相対）",
-    "  pendingBuilds   サイクルに属すとき、作業ツリーで完了していないビルド",
     "  conflict        新しく始めるとき、同じ名前の記録かブランチ（ローカル・追跡参照・origin）があればその説明",
     "  remoteUnavailable  origin のブランチを確かめられなかったときの理由（重複の確認が不完全）",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const { resolved, start } = await resolvePatch(args, operands[0]);
-    const { phase, cycle, branch, unitDirectory, recordMissing, pendingBuilds, conflict, remoteUnavailable } = resolved;
+    const { phase, branch, unitDirectory, recordMissing, conflict, remoteUnavailable } = resolved;
     emit(resolved, () => {
       const lines = [
         `patch      ${phase}${resolved.resume ? "（現在のブランチから再開）" : ""}`,
-        `サイクル   ${cycle ?? "（属さない）"}`,
         `ブランチ   ${branch}`,
         `切る元     ${start.name ?? "(特定できません)"}${start.ref !== undefined && start.ref !== start.name ? `（${start.ref}）` : ""}`,
         `記録       ${unitDirectory}`,
       ];
       if (recordMissing) {
-        lines.push("", "! 記録がまだありません（始めた直後に中断した）。サイクルに属すかを確かめ、属すなら --cycle を付けてください。");
+        lines.push("", "! 記録がまだありません（始めた直後に中断した）。");
       }
-      if (pendingBuilds.length > 0) lines.push("", `完了していないビルドがあります: ${pendingBuilds.join(", ")}`);
       if (conflict !== null) lines.push("", `! ${conflict}`, "  別の slug を指定してください。");
       if (remoteUnavailable !== null) lines.push("", `! origin のブランチを確かめられませんでした: ${remoteUnavailable}`);
       return lines.join("\n");
@@ -134,8 +122,8 @@ register({
 register({
   name: "patch start",
   summary: "patch の冒頭の準備（対象・ブランチ・記録・セッション名）をまとめて行う。再開にも使う",
-  usage: "hikyaku patch start [<slug>] [--cycle <cycle>] [--keep-branch] [--build-title <依頼の要約>] [--dry-run] [--root <path>] [--json]",
-  options: ["cycle", "keep-branch", "build-title"],
+  usage: "hikyaku patch start [<slug>] [--keep-branch] [--build-title <依頼の要約>] [--dry-run] [--root <path>] [--json]",
+  options: ["keep-branch", "build-title"],
   maxOperands: 1,
   writes: true,
   details: [
@@ -148,15 +136,15 @@ register({
     "",
     "切る元でも patch のブランチでもなければ、何もせずに終了コード 2 で止まります。どのブランチで作業するかをユーザーに尋ね、",
     "いまのブランチで進めると決まったら --keep-branch を付けて、切り替えたら付けずに実行し直してください。",
-    "同じ名前の patch が既にあれば、別の slug を求めて止まります。サイクルは推測しません（--cycle）。",
+    "同じ名前の patch が既にあれば、別の slug を求めて止まります。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const { resolved, start, scope } = await resolvePatch(args, operands[0]);
     const { config, context } = scope;
     const { phase } = resolved;
     if (resolved.conflict !== null) throw new HikyakuError(resolved.conflict, "別の slug を指定してください。");
-    const check = await verifyBranch(config, phase, context?.name, context);
-    const status = settleBranch(check, flagBoolean(args, "keep-branch"), false);
+    const check = await verifyBranch(config, phase, context?.name);
+    const status = settleBranch(check, flagBoolean(args, "keep-branch"));
     const dryRun = flagBoolean(args, "dry-run");
     if (status === "ask") {
       emit({ ...resolved, branchStatus: status, actual: check.actual ?? null, next: null }, () =>
@@ -176,14 +164,11 @@ register({
     }
     const sessionTitle = renderSessionTitle(config.session.title, phase, context?.name ?? "", defaultTitleFor(phase, context?.record.summary, flagString(args, "build-title")));
     const notices = [
-      ...(resolved.recordMissing && context === undefined ? ["記録の無い patch のブランチです。サイクルに属すかは分からないので、属さない patch として始めました。属すなら、記録を消して --cycle を付けてやり直してください"] : []),
-      ...(resolved.pendingBuilds.length === 0 ? [] : [`完了していないビルドがあります（${resolved.pendingBuilds.join(", ")}）。残りのビルドで扱うべき依頼なら /hikyaku:builder を案内し、patch で進めるかをユーザーに確かめてください`]),
       ...(resolved.remoteUnavailable === null ? [] : [`origin に同じ名前のブランチが無いかを確かめられませんでした: ${resolved.remoteUnavailable}`]),
     ];
     const next = `step next ${phase}${context === undefined ? "" : ` ${context.name}`}`;
     emit({ ...resolved, branchStatus: status, notices, sessionTitle: sessionTitle ?? null, dryRun, next }, () => [
       `patch: ${phase}${resolved.resume ? "（再開）" : ""}`,
-      `サイクル: ${context?.name ?? "属さない"}`,
       branchLine(check, status, dryRun),
       ...notices.map((notice) => `注意: ${notice}`),
       sessionTitle === undefined ? "セッション名: 変更しない（[session] title が空）" : `セッション名: ${sessionTitle}`,

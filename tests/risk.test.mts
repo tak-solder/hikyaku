@@ -233,8 +233,8 @@ test("effectiveDeclaration: 作業ブランチで宣言を緩めても、基準�
 test("effectiveDeclaration: スタックした前フェーズのブランチで緩めても緩まない", (t) => {
   const directory = repoWith(t, appConfig("public", "none", "low"));
   withOrigin(t, directory);
-  loosen(directory, "hikyaku/001-x/architect", appConfig("personal", "none", "low"));
-  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/build-01");
+  loosen(directory, "hikyaku/001-x/through", appConfig("personal", "none", "low"));
+  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/through");
   const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low")));
   assert.equal(effective.declaration?.axes.exposure, "public");
 });
@@ -242,8 +242,8 @@ test("effectiveDeclaration: スタックした前フェーズのブランチで�
 test("effectiveDeclaration: 企画のブランチで緩めても緩まない", (t) => {
   const directory = repoWith(t, appConfig("personal", "personal-or-secret", "low"));
   withOrigin(t, directory);
-  loosen(directory, "hikyaku/001-x/plan", appConfig("personal", "none", "low"));
-  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/build-02");
+  loosen(directory, "hikyaku/001-x/through", appConfig("personal", "none", "low"));
+  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/through");
   const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low")));
   assert.equal(effective.declaration?.axes.data, "personal-or-secret");
 });
@@ -251,7 +251,7 @@ test("effectiveDeclaration: 企画のブランチで緩めても緩まない", (
 test("effectiveDeclaration: base_branch を自分のブランチに書き換えても、デフォルトブランチ側で緩まない", (t) => {
   const directory = repoWith(t, appConfig("personal", "none", "high"));
   withOrigin(t, directory);
-  const branch = "hikyaku/001-x/build-01";
+  const branch = "hikyaku/001-x/through";
   const source = loosen(directory, branch, appConfig("personal", "none", "low", `base_branch = "${branch}"\n`));
   const effective = effectiveDeclaration(configOf(directory, source, branch));
   assert.equal(effective.declaration?.axes.impact, "high");
@@ -261,14 +261,14 @@ test("effectiveDeclaration: base_branch を自分のブランチに書き換え�
 
 test("effectiveDeclaration: origin/HEAD が Hikyaku のブランチを指すと、その基準は読めない扱い", (t) => {
   const directory = repoWith(t, appConfig("public", "none", "low"));
-  const other = "hikyaku/001-x/architect";
+  const other = "hikyaku/001-x/through";
   git(directory, "checkout", "-q", "-b", other);
   put(directory, ".hikyaku.config", appConfig("personal", "none", "low"));
   commit(directory, "other");
   git(directory, "checkout", "-q", "main");
   withOrigin(t, directory, other);
   git(directory, "remote", "set-head", "origin", other);
-  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/build-01", other);
+  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/through", other);
   const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low"), "main"));
   assert.equal(effective.declaration?.axes.exposure, "public");
   const fallback = effective.baselines.find((baseline) => baseline.branch === other);
@@ -399,9 +399,9 @@ test("effectiveDeclaration: 基準の TOML が壊れている・値が不正な�
 test("effectiveDeclaration: 既定の命名規則の Hikyaku のブランチは、サイクルの規則が違っても基準にしない", (t) => {
   const directory = repoWith(t, appConfig("public", "none", "low"));
   withOrigin(t, directory);
-  const other = "hikyaku/002-y/architect";
+  const other = "hikyaku/002-y/through";
   loosen(directory, other, appConfig("personal", "none", "low"));
-  git(directory, "checkout", "-q", "-b", "feat/001-x/build-01");
+  git(directory, "checkout", "-q", "-b", "feat/001-x/through");
   const config = { ...configOf(directory, appConfig("personal", "none", "low"), other), branch: { prefix: "feat", separator: "/" } } as ResolvedConfig;
   const effective = effectiveDeclaration(config);
   assert.equal(effective.declaration?.axes.exposure, "public");

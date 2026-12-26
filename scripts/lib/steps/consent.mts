@@ -1,5 +1,5 @@
 /**
- * 事後同意の同意ゲート（build-06・ADR 20261116-deferred-consent）。
+ * マージの前の同意ゲート。
  *
  * architect・builder は pr の直前、patch は publish の直前に置く。対象は type が risk か objection で、
  * who=user・when=merge@<その作業単位> の事項（記録した作業単位は問わない）。一覧の全項目にユーザーの決定が
@@ -228,44 +228,13 @@ function gateApproved(skill: string, ctx: StepContext): boolean {
   return currentEvents({ skill }, ctx.events).some((event) => event.skill === skill && event.step === CONSENT_STEP && event.result === "approved");
 }
 
-/**
- * 同意の対象があるか（同意ゲートが手順に入るかの後半）。
- *
- *   - 事後同意を選んだサイクル（requested）でなければ、その作業単位の decisions.jsonl 1つだけを読む（build-06）
- *   - requested なら、ほかの作業単位で記録した when=merge@<この単位> の事項（ledger object --defer・G3/G4 の積み上げ）も
- *     ゲートで示すため、サイクル全体の記録を読む。読めなければ手順に入れる
- *   - requested で手順の位置だけを読む経路（Stop フック・step where）は、記録を読まずに手順に入れる
- *     （安全側。位置だけの経路は壊れた記録で止めない）
- */
+/** 同意の対象があるか（同意ゲートが手順に入るかの後半）。その作業単位の decisions.jsonl 1つだけを読む */
 function hasConsentItems(ctx: StepContext): boolean {
-  if (ctx.cycle === undefined) return false;
-  // config が無い単体テストの ctx でも読めるよう、?. で読む
-  if (ctx.config.consent?.deferred !== true) return unitHasConsentItems(ctx.unitDirectory, ctx.unit);
-  if (ctx.positionOnly === true) return true;
-  try {
-    return consentItemsOf(readLedger(ctx.cycle.directory), ctx.unit).length > 0;
-  } catch {
-    return true;
-  }
+  return ctx.cycle !== undefined && unitHasConsentItems(ctx.unitDirectory, ctx.unit);
 }
 
-/** 置き場（slot）を持つ同意ゲートの定義。ledger object --defer が、今の回に置き場があるかを確かめるのに使う */
 interface ConsentStepDefinition extends StepDefinition {
   slot: (ctx: StepContext) => boolean;
-}
-
-/**
- * その作業単位の今の回に、同意ゲートの置き場があるか。無ければ理由を返す（ledger object --defer が使う）。
- * 同意ゲートを持たないスキル（planner・close-cycle・create-cycle）、architect の差し戻しの回、
- * この回で PR を作るステップを done にした後は、置き場が無い（積んでもこの回のゲートに載らない）
- */
-export function consentGateSlot(skill: SkillSteps, ctx: StepContext): string | undefined {
-  const definition = skill.steps.find((step) => step.id === "consent") as ConsentStepDefinition | undefined;
-  if (definition === undefined) return `${ctx.unit} の手順には同意ゲートがありません（同意ゲートは architect・ビルド・サイクルに属す patch の PR の前に置かれます）`;
-  if (!definition.slot(ctx)) {
-    return `${ctx.unit} の今の回には同意ゲートが現れません（差し戻しからの再設計の回か、この回で PR を作るステップをもう終えた）`;
-  }
-  return undefined;
 }
 
 /** 同意ゲート。when はスキルごとの構造の条件（architect の差し戻しの回を外す、など） */

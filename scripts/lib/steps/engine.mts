@@ -27,7 +27,6 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Phase } from "../branch.mts";
 import type { ResolvedConfig } from "../config.mts";
-import type { CheckpointKey } from "./checkpoints.mts";
 import { RESTART, type ProgressEvent, type StepResult } from "../progress.mts";
 import type { CycleContext } from "../workspace.mts";
 
@@ -144,8 +143,6 @@ export interface StepDefinition {
    * 行き詰まりの報告の形式（escalation.mts）を満たさなければ受け付けない。gate は持てない
    */
   escalates?: boolean;
-  /** このステップに入るときに、完了までの見込みを [context] limit と比べる区切り（#68・forecast.mts） */
-  checkpoint?: CheckpointKey;
   /**
    * このステップに入る前に、セッションを切り替えられるか（handover を報告できる）。切り替えたら完了にせず、
    * 新しいセッションが同じステップから続ける。run だけが持てる
