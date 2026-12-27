@@ -51,7 +51,7 @@ hikyaku validate
 
 ### v2 以前の設定（〜）が残っています
 
-v2 以前の版の設定か置き場が残っています。v4 は v2 以前からの直接の更新を扱わないので、キーごとの直し方は示しません。プラグインを先に v3 に更新して [v2 → v3 移行ガイド](../migration/v2-to-v3.md)（v1 からなら [v1 → v2 移行ガイド](../migration/v1-to-v2.md) も）の移行を終えてから、[v3 → v4 移行ガイド](../migration/v3-to-v4.md) に沿って v4 に更新してください。
+v2 以前の版の設定か置き場が残っています。v4 は v2 以前からの直接の更新を扱わないので、キーごとの直し方は示しません。プラグインを先に v3 に更新して [v2 → v3 移行ガイド](../migration/v2-to-v3.md)（v1 からなら [v1 → v2 移行ガイド](https://github.com/tak-solder/hikyaku/blob/v3.3.4/docs/migration/v1-to-v2.md) も）の移行を終えてから、[v3 → v4 移行ガイド](../migration/v3-to-v4.md) に沿って v4 に更新してください。
 
 対象は、`.hikyaku.config` の `doc_root`・`issue_backend`・`bp_max`・`[bp_actual]`、`[context]` の `merge_below`・`split_above`・`approval`・`implement`・`review`、`[external]` の `target = "asana"`・`asana_project_gid` と、ワークスペース直下の `{HIKYAKU_ROOT}/.hikyaku.config`（v2.0 の初期の中間層の設定）・`{HIKYAKU_ROOT}/bp-guide/` です。
 
