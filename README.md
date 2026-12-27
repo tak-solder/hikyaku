@@ -52,12 +52,13 @@ PR をマージする            → サイクルも閉じる
 ## ドキュメント
 
 - [Getting Started](docs/getting-started.md) — インストールから最初の1サイクル完走まで
-- [概念と設計思想](docs/concepts.md) — 用語集と、この形になっている理由
+- [はじめに](docs/introduction.md) — 置いている前提と、責任の分け方
 - [ワークフロー](docs/workflow/README.md) — サイクルと patch で何が起き、どこで承認を求められるか
+- [概念と設計思想](docs/concepts.md) — 用語集と、個々の仕組みがこの形になっている理由
 - [設定](docs/configuration/config-file.md) — `.hikyaku.config` / [ドキュメントガイド](docs/configuration/documents.md) / [知見の置き場](docs/configuration/persistence.md) / [外部連携](docs/configuration/external.md)
 - [運用](docs/operations/multi-cycle.md) — 並行運用 / [トラブルシューティング](docs/operations/troubleshooting.md) / [CI](docs/operations/ci.md)
-- [リファレンス](docs/reference/cli.md) — CLI / [ディレクトリ構造](docs/reference/directory-layout.md) / [エージェント](docs/reference/agents-and-skills.md)
-- [v3 → v4 移行ガイド](docs/migration/v3-to-v4.md) / [v2 → v3 移行ガイド](docs/migration/v2-to-v3.md) / [v1 → v2 移行ガイド](docs/migration/v1-to-v2.md)
+- [リファレンス](docs/reference/cli.md) — CLI / [ディレクトリ構造](docs/reference/directory-layout.md) / [スキルとエージェント](docs/reference/agents-and-skills.md)
+- [v3 → v4 移行ガイド](docs/migration/v3-to-v4.md) / [v2 → v3 移行ガイド](docs/migration/v2-to-v3.md)
 
 ## 開発
 

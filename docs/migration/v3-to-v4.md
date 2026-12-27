@@ -12,7 +12,8 @@ v4 は、v3 の経路で設計かビルドを始めたサイクルを進めら�
 
 | サイクルの状態 | すること |
 |---|---|
-| 企画の途中、または企画（G1）まで終えた | そのまま更新してよい。更新したあと `/hikyaku:cycle <cycle>` で続ける。G1 まで終えていれば、設計から始まる |
+| 企画（G1）まで終えた | そのまま更新してよい。更新したあと `/hikyaku:cycle <cycle>` で、設計から始まる |
+| 企画の途中 | v3 のまま G1 まで終えるのを勧める。更新してから続けると、v3 が `planning/` に置いた記録（`planning/progress.jsonl` など）を、PR の前に消すよう求められる |
 | 設計を始めた、ビルドの途中、CLOSE の前 | v3 のまま、CLOSE の PR のマージまで終える |
 | conductor で進めている | conductor ブランチの PR をベースブランチへマージし、残りのビルドと CLOSE を v3 のまま終える |
 
@@ -20,28 +21,21 @@ v4 が「v3 の経路で始めた」とみなすのは、サイクルのディ�
 
 進行中の patch は、更新する前に PR を公開するところまで終えてください。手順が変わったので、途中から続けると対応方針の合意からやり直しになります。進行中のサイクルに属す patch（`--cycle`）は、そのサイクルと一緒に v3 で終えます。
 
+企画（G1）まで終えたサイクルを v4 で続けるときは、次の2つも確かめてください。
+
+- 受け入れ基準の番号をバッククォートや角括弧で囲んでいる、または番号付きリストで書いていると、企画の完了が拒まれます。`- [ ] US-1.2: …` の形に直してください。
+- `cycles.md` の外部列に GitHub の issue 以外の値を手で入れていると、`external sync` が issue を作りません。issue を作るなら、列を空にしてください。
+
 ## 更新したあとに設定を直す
 
 まず `hikyaku config validate` を実行してください。直すところがまとめて示されます。
 
-次の設定は廃止しました。残っていても止まらず、効かないことを知らせる警告だけが出ます。ルートの設定からは、次のコマンドで消せます。
+廃止した設定（[一覧](../configuration/config-file.md#廃止した設定)）は、残っていても止まらず、効かないことを知らせる警告だけが出ます。ルートの設定からは、次のコマンドで消せます。
 
 ```bash
 hikyaku config migrate --dry-run   # 何を消すかだけ表示する
 hikyaku config migrate             # 消す
 ```
-
-| 廃止した設定 | 理由 |
-|---|---|
-| `profile` と `--profile` | 止まるのは問いと同意だけになり、選ぶものが無くなった |
-| `*_gate`、`*_review`（`security_review` を除く）、`retrospective`、`validate` | 確認のゲート・中間レビュー・振り返りが無くなった |
-| `[review]` の `provider`・`max_rounds`・`auto_fix`・`timeout`・モデルの指定 | レビューはサブエージェントが行う。`[review.security] triggers` だけ残る |
-| `[data_integrity]` | PR が1本になり、途中のビルドだけがマージされることが無くなった |
-| `[consent]`、`[app] merge_gate` | 同意は、その場で取る（`merge_gate` は事後同意の条件だった） |
-| `[context] estimate_ratio`・`merge_ratio` | 上限は `limit` の1つになった |
-| `[agents] cycle_scanner`、`[metrics]`、`[rules]`、`[areas]` | 使う仕組みが無くなった（`[[app.areas]]` は重い領域の宣言で、そのまま使える） |
-| `[conductor]` | conductor が無くなった |
-| `[pr] reviewers_skip` の `create`・`plan`・`architect`・`build`・`close`・`token-guide`・`conductor` | サイクルは `through` の1つになった |
 
 対象はリポジトリルートの `.hikyaku.config` です。サイクルの `.hikyaku.config` に残っているものは手で消してください。環境変数 `HIKYAKU_REVIEW_PROVIDER`・`HIKYAKU_CONDUCTOR_MAX_PARALLEL` と、`.claude/settings.json` に足した `Bash(claude -p:*)` の許可も、ほかで使っていなければ消せます。
 
@@ -72,14 +66,15 @@ Workflow を使えない環境（`disableWorkflows` を設定しているなど�
 | v3 でしていたこと | v4 では |
 |---|---|
 | `/hikyaku:planner`・`/hikyaku:create-cycle` で始める | `/hikyaku:cycle <チケット>` |
-| `/hikyaku:navigator` で続きを探す | `/hikyaku:cycle <cycle>` で続きから再開する。一覧は `hikyaku cycle list --active` |
+| `/hikyaku:navigator` で続きを探す | サイクルのブランチに切り替えて `/hikyaku:cycle <cycle>` で続きから再開する。進行中のサイクルは、マージされるまでデフォルトブランチの `cycle list` には出ない（[複数サイクルの並行運用](../operations/multi-cycle.md)） |
 | `/hikyaku:architect`・`/hikyaku:builder`・`/hikyaku:close-cycle` をフェーズごとに開く | 同じセッションが続けて進める |
 | プロファイルで承認とレビューの量を選ぶ | 選ばない。止まるのは問いと同意だけ |
 | ビルドごとに PR を作り、別々にマージする | PR は1本。大きな変更は設計のときにビルドに分け、サブエージェントが受け持つ |
 | ビルドを別々のセッションで並行に進める | 触るファイルが重ならないビルドを、Workflow が並行に進める |
 | スパイクのサイクルを分ける | 設計の段の中で、サブエージェントが一時コピーの中で実験する（[実測が要る設計](../workflow/cycle.md#実測が要る設計)） |
 | 事後同意で、上限を超えるリスクをマージの前にまとめて同意する | その場で同意する |
-| 進行中のサイクルの QA を `/hikyaku:patch --cycle` で受ける | サイクルの PR への指摘として、そのサイクルのセッションで直す |
+| 進行中のサイクルの QA を `/hikyaku:patch --cycle` で受ける | サイクルの PR への指摘として、PR を作ったセッションで直す（[PR への指摘](../workflow/cycle.md#pr-への指摘)） |
+| CLOSE のセッションで永続ドキュメントを書き、別の PR にする | コードと同じ PR に書く。`decisions`・`constraints` は G10 で同意してから。サイクルもその PR の中で `closed` になり、マージで閉じる |
 | 振り返りと `/hikyaku:token-guide` で見積もりを校正する | 無くなった。ビルドの大きさの見込みは AI が設計のときに出す |
 | コードとセキュリティのレビューを Codex に任せる | 無くなった。レビューはサブエージェントが行う |
 | conductor に ARCHITECT から最後のビルドまでを任せる | `/hikyaku:cycle` が PR まで進める |

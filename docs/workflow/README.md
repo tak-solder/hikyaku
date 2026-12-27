@@ -28,7 +28,7 @@ PR をマージする（サイクルも閉じる）
 
 ## どこから始めるか
 
-入口は `/hikyaku:cycle` です。未初期化なら init を代行します。`/hikyaku:init` は、初期化だけを先に済ませたいときに使います。
+入口は `/hikyaku:cycle` です。未初期化なら init を代行します。ただし init は自分のブランチで PR を作るので、そのあとサイクルをどのブランチで進めるかを尋ねられます。init の PR を先にマージしてから始めるほうが簡単です（[Getting Started](../getting-started.md)）。`/hikyaku:init` は、初期化だけを先に済ませたいときに使います。
 
 ```
 /hikyaku:cycle 請求書を PDF で出せるようにしたい    ← チケットを渡して始める
@@ -47,11 +47,12 @@ HIKYAKU_ROOT は渡しません。`.hikyaku.config` から解決されます。
 ブランチの命名は次の構造で固定です。現在地の導出にブランチ名を解析するため、変えられるのは `prefix` と `separator` だけです。
 
 ```
-{prefix}{separator}{cycle}{separator}through      例: hikyaku/002-billing/through
-{prefix}{separator}patch{separator}{YYYYMM}{separator}{slug}
+{prefix}{separator}{cycle}{separator}through                    例: hikyaku/002-billing/through
+{prefix}{separator}patch{separator}{YYYYMM}{separator}{slug}     例: hikyaku/patch/202611/list-sort
+{prefix}{separator}init                                        例: hikyaku/init
 ```
 
-始めるときに、いまのブランチが期待する名前と違っていたら、扱いをあなたに尋ねます。デフォルトブランチに居るなら、期待する名前でブランチを作ります。別の作業ブランチに居る場合は、実行環境がブランチ名を決めているのか（クラウド版の Claude Code など）、別の作業のブランチに紛れ込んでいるのかをセッションの中から区別できないためです。
+始めるときに、切る元のブランチ（`base_branch`。無ければデフォルトブランチ）に居れば、期待する名前でブランチを作って切り替えます。別の作業ブランチに居るときだけ、規則どおりのブランチを作るか、いまのブランチで進めるか、別のブランチへ切り替えるかを尋ねます。実行環境がブランチ名を決めているのか（クラウド版の Claude Code など）、別の作業のブランチに紛れ込んでいるのかをセッションの中から区別できないためです。
 
 PR を作ったスキルは、設定があれば `[pr] reviewers` のレビュアーをアサインします。アサインしたくない作業の種類は `[pr] reviewers_skip` でオフにできます（[.hikyaku.config](../configuration/config-file.md#pr)）。
 
