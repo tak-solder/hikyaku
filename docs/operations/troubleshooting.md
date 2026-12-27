@@ -23,19 +23,9 @@ hikyaku validate
 
 初期化されていません。`/hikyaku:init` を実行してください。`hikyaku_root` はこのファイルでのみ宣言できます。
 
-### {HIKYAKU_ROOT}/.hikyaku.config は読み込まれません
-
-設定を置ける場所はリポジトリルートとサイクルディレクトリの2箇所だけです。中間層は v2.0 の初期実装が生成していたもので、現在は読み込みません。内容をリポジトリルートの `.hikyaku.config` へ移してから削除してください。
-
-黙って無視せずエラーにしているのは、「設定したつもりの値が効かない」状態が最も気づきにくい壊れ方だからです。
-
 ### 〜 は廃止したので効きません（警告）
 
 4.0.0 で廃止した設定（プロファイル、確認のゲートと中間レビューのキー、`[review]`、`[data_integrity]`、`[consent]`、`[conductor]` など）が残っています。残っていても動作は変わりません。ルートの設定は `hikyaku config migrate` で消せます。サイクルの設定は手で消してください（[廃止した設定](../configuration/config-file.md#廃止した設定)）。
-
-### issue_backend は v2.0.0 で廃止されました
-
-`[external] target` へ移行してください。完了判定が GitHub のライブ照会から `tasklist.md` の `PR` 列に変わるため、挙動が変わります。だから黙って読み替えることはしません。詳細は [v1 → v2 移行ガイド](../migration/v1-to-v2.md)。
 
 ### サイクル設定では上書きできないキーがあります
 
@@ -59,15 +49,13 @@ hikyaku validate
 
 ## 以前の版の設定
 
-### bp_max は v3 で廃止しました / [bp_actual] は [diff] に改名しました
+### v2 以前の設定（〜）が残っています
 
-`.hikyaku.config` に v2 の設定が残っています。ビルドの大きさは、ビルド1つを受け持つサブエージェントの文脈の見込みで判定し、上限は `[context]` の `limit` です。`bp_max` を削除し、`[bp_actual]` はテーブル名を `[diff]` に変えてください（[設定](../configuration/config-file.md#context)）。
+v2 以前の版の設定か置き場が残っています。v4 は v2 以前からの直接の更新を扱わないので、キーごとの直し方は示しません。プラグインを先に v3 に更新して [v2 → v3 移行ガイド](../migration/v2-to-v3.md)（v1 からなら [v1 → v2 移行ガイド](../migration/v1-to-v2.md) も）の移行を終えてから、[v3 → v4 移行ガイド](../migration/v3-to-v4.md) に沿って v4 に更新してください。
 
-リポジトリルートの設定に残っていると、すべてのコマンドが止まります。サイクルの設定に残っている場合は、そのサイクルを進めようとしたときだけ止まります。閉じたサイクルの設定は履歴として読み飛ばすので、`cycle list` や `validate` は止まりません。
+対象は、`.hikyaku.config` の `doc_root`・`issue_backend`・`bp_max`・`[bp_actual]`、`[context]` の `merge_below`・`split_above`・`approval`・`implement`・`review`、`[external]` の `target = "asana"`・`asana_project_gid` と、ワークスペース直下の `{HIKYAKU_ROOT}/.hikyaku.config`（v2.0 の初期の中間層の設定）・`{HIKYAKU_ROOT}/bp-guide/` です。
 
-### bp-guide/ が残っています（doctor）
-
-v2 の BP 基準表です。いまの版は読まないので、`bp-guide/` を削除してください。
+リポジトリルートの設定か、中間層の設定が残っていると、すべてのコマンドが止まります。黙って無視しないのは、「設定したつもりの値が効かない」状態が最も気づきにくい壊れ方だからです。サイクルの設定に残っている場合は、そのサイクルを進めようとしたときだけ止まります。閉じたサイクルの設定は履歴として読み飛ばすので、`cycle list` や `validate` は止まりません。`bp-guide/` は読まれないだけなので、`doctor` が警告として知らせます。
 
 ## ドキュメントガイド
 

@@ -285,19 +285,20 @@ test("CLI: 閉じたサイクルの設定に残った bp_max は履歴として�
   succeeds(directory, "cycle", "status", "001");
   succeeds(directory, "cycle", "status", "002");
   const closedConfig = JSON.parse(succeeds(directory, "config", "001", "--json"));
-  assert.equal(closedConfig.retired.length, 2);
+  assert.equal(closedConfig.retired.length, 1, "案内は1つにまとめる");
+  assert.match(closedConfig.retired[0], /v2 以前の設定（bp_max、\[bp_actual\]）が残っています/);
   assert.equal(closedConfig.context.limit, 600_000);
 
   // validate は進行中のサイクルの分だけを知らせる
   const validate = cli(directory, "validate", "--json");
   assert.equal(validate.status, 2);
-  assert.match(validate.stderr, /002-next\/\.hikyaku\.config: .*bp_max は v3 で廃止/);
+  assert.match(validate.stderr, /002-next\/\.hikyaku\.config: .*v2 以前の設定（bp_max）が残っています/);
   assert.doesNotMatch(validate.stderr, /001-test\/\.hikyaku\.config/);
 
   // 作業は止める
   const directive = JSON.parse(succeeds(directory, "step", "next", "through", "002", "--json")).directive;
   assert.equal(directive.kind, "stop");
-  assert.match(directive.message, /bp_max は v3 で廃止/);
+  assert.match(directive.message, /v2 以前の設定（bp_max）が残っています/);
   const reported = cli(directory, "step", "report", "through", "fit", "002", "--result", "done");
   assert.equal(reported.status, 1);
   assert.match(reported.stderr, /bp_max/);
@@ -314,11 +315,12 @@ test("CLI: 閉じたサイクルの設定に残った bp_max は履歴として�
 test("CLI: doctor は v2 の bp-guide/ が残っていることを知らせる", (t) => {
   const directory = workspace(t);
   const before = JSON.parse(cli(directory, "doctor", "--json").stdout);
-  assert.ok(!before.checks.some((c: { name: string }) => c.name === "bp-guide/"));
+  assert.ok(!before.checks.some((c: { name: string }) => c.name === "v2 以前の置き場"));
   write(directory, "docs/hikyaku/bp-guide/rules.toml", "levels = [1]\n");
   const after = JSON.parse(cli(directory, "doctor", "--json").stdout);
-  const check = after.checks.find((c: { name: string }) => c.name === "bp-guide/");
+  const check = after.checks.find((c: { name: string }) => c.name === "v2 以前の置き場");
   assert.equal(check?.status, "warn");
+  assert.match(check.detail, /v2 以前の設定（bp-guide）が残っています[\s\S]*先に v3 に更新して/);
 });
 
 test("CLI: context は instructions.md があればそのパスを示す", (t) => {
@@ -412,18 +414,20 @@ test("CLI: external はサイクルの issue だけを扱い、サイクルの P
   assert.equal(cli(directory, "external", "sync", "asana", "001").status, 1);
 });
 
-test("CLI: Asana の設定は移行先を示して止まる", (t) => {
+test("CLI: Asana の設定は、先に v3 に更新するよう案内して止まる", (t) => {
   const directory = workspace(t, true);
   const root = readFileSync(join(directory, ".hikyaku.config"), "utf8");
   addTables(directory, '[external]\ntarget = "asana"\n');
   const result = cli(directory, "config", "001");
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /Asana への投影は v3 で廃止/);
+  assert.match(result.stderr, /v2 以前の設定（\[external\] target = "asana"）が残っています/);
+  assert.match(result.stderr, /先に v3 に更新して/);
 
+  // --external の値としての asana は、使えない値として止まる
   write(directory, ".hikyaku.config", root);
   const created = cli(directory, "cycle", "new", "other", "--external", "asana", "--dry-run");
   assert.equal(created.status, 1);
-  assert.match(created.stderr, /Asana への投影は v3 で廃止/);
+  assert.match(created.stderr, /--external の値が不正です: asana/);
 });
 
 test("github: リモートの URL から owner/repo を取り出し、GitHub 以外は undefined", () => {
@@ -436,7 +440,7 @@ test("github: リモートの URL から owner/repo を取り出し、GitHub 以
   assert.equal(githubRepositoryOf(undefined), undefined);
 });
 
-test("CLI: 進行中のサイクルの設定に残った廃止キーは、external と手順でも止まる", (t) => {
+test("CLI: 進行中のサイクルの設定に残った v2 以前の設定は、external と手順でも止まる", (t) => {
   const directory = workspace(t, true);
   addTables(directory, '[external]\ntarget = "github"\n');
   const cycleConfig = "docs/hikyaku/cycles/001-test/.hikyaku.config";
@@ -446,17 +450,17 @@ test("CLI: 進行中のサイクルの設定に残った廃止キーは、extern
   for (const args of [["external", "sync", "001", "--dry-run"]]) {
     const result = cli(directory, ...args);
     assert.equal(result.status, 1, args.join(" "));
-    assert.match(result.stderr, /Asana への投影は v3 で廃止/, args.join(" "));
+    assert.match(result.stderr, /v2 以前の設定（\[external\] target = "asana"）が残っています/, args.join(" "));
   }
 
-  // v3 で廃止したキーは、読み飛ばさずに移行先を示して止める
+  // v2 以前の設定は、読み飛ばさずに、先に v3 に更新するよう案内して止める
   write(directory, cycleConfig, "bp_max = 8\n");
   const synced = cli(directory, "external", "sync", "001", "--dry-run");
   assert.equal(synced.status, 1);
-  assert.match(synced.stderr, /bp_max は v3 で廃止/);
+  assert.match(synced.stderr, /v2 以前の設定（bp_max）が残っています/);
   const directive = JSON.parse(succeeds(directory, "step", "next", "through", "001", "--json")).directive;
   assert.equal(directive.kind, "stop");
-  assert.match(directive.message, /bp_max は v3 で廃止/);
+  assert.match(directive.message, /v2 以前の設定（bp_max）が残っています/);
   // 読むだけの操作は止めない
   assert.equal(cli(directory, "cycle", "status", "001").status, 0);
 });

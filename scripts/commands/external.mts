@@ -2,7 +2,7 @@
 
 import { writeFileSync } from "node:fs";
 import { flagBoolean } from "../lib/args.mts";
-import { assertCurrentConfig, checkExternalTarget, EXTERNAL_TARGETS, type ExternalTarget, type ResolvedConfig } from "../lib/config.mts";
+import { assertCurrentConfig, EXTERNAL_TARGETS, type ExternalTarget, type ResolvedConfig } from "../lib/config.mts";
 import { cyclesPath, loadCycles, renderCyclesFile } from "../lib/cycles.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { emit, warn } from "../lib/output.mts";
@@ -106,12 +106,11 @@ register({
   ].join("\n"),
   run: async ({ args, operands }) => {
     const explicit = operands[0];
-    if (explicit === "asana") checkExternalTarget(explicit, "target");
     const isTarget = explicit !== undefined && (EXTERNAL_TARGETS as readonly string[]).includes(explicit);
     const cycleKey = isTarget ? operands[1] : explicit;
 
     const { config, context: ctx } = openCycle(args, cycleKey);
-    // サイクル設定に廃止したキー（target = "asana" など）が残っていれば、ルートの設定に戻って起票しない
+    // サイクル設定に v2 以前の設定（target = "asana" など）が残っていれば、ルートの設定に戻って起票しない
     assertCurrentConfig(config);
     const target = (isTarget ? explicit : config.external.target) as ExternalTarget;
 

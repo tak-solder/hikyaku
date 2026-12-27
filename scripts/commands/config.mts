@@ -182,12 +182,12 @@ register({
     "示す問題:",
     "  - 存在しないキー（綴りの近いキーがあれば「もしかして」で候補を添える）",
     "  - 型の誤り・値の範囲外（使用できる値を添える）",
-    "  - 廃止したキー（移行先を案内する）。v4 で廃止した設定（プロファイル・[review]・[conductor] など）は読み飛ばすので、警告だけを出す",
+    "  - v2 以前の設定（先に v3 に更新するよう案内する）。v4 で廃止した設定（プロファイル・[review]・[conductor] など）は読み飛ばすので、警告だけを出す",
     "  - その設定ファイルには書けないキー（サイクル設定の ask・[app] など）",
     "  - キー同士の関係（[app] の3軸がそろっているか など）。ほかの問題が無いときだけ、",
     "    実際に読み込んで確かめる。サイクルの設定はルートの設定に重ねた結果で確かめる",
     "",
-    "問題があれば終了コード 2 で終了します。閉じたサイクル（closed / abandoned）の設定の知らないキーと v3 で廃止したキーは、",
+    "問題があれば終了コード 2 で終了します。閉じたサイクル（closed / abandoned）の設定の知らないキーと v2 以前の設定は、",
     "前後の版の互換を壊さないよう警告にとどめます（終了コードは変えない）。読むだけの操作（cycle list・cycle status・",
     "validate）も、閉じたサイクルの設定のそれらのキーは読み飛ばします。型や範囲の誤り・書けない場所のキー・",
     "キー同士の関係の問題は、閉じたサイクルの設定でもそれらの操作を止めるので、エラーにします。",
@@ -207,7 +207,7 @@ register({
     if (!rootFailed()) rootFile.problems.push(...loadProblems(() => loadConfig({ root: rootFlag, allowMissingRoot: true })));
 
     // HIKYAKU_ROOT はルートの設定に問題があっても引けるかぎり引き、サイクルの設定も検査する
-    const declared = rootInspection.table?.["hikyaku_root"] ?? rootInspection.table?.["doc_root"];
+    const declared = rootInspection.table?.["hikyaku_root"];
     const configured = rootFlag ?? (typeof declared === "string" ? declared : undefined);
     const hikyakuRoot = configured === undefined ? undefined : resolve(repoRoot(), configured);
     const records = hikyakuRoot !== undefined && existsSync(cyclesPath(hikyakuRoot)) ? loadCycles(hikyakuRoot) : [];
@@ -223,7 +223,7 @@ register({
         status: record.status,
         problems: inspectConfigFile(path, "cycle").problems.map((problem) => ({
           ...problem,
-          // 閉じたサイクルの読み込みが読み飛ばすもの（知らないキーと v3 で廃止したキー）だけを警告にする
+          // 閉じたサイクルの読み込みが読み飛ばすもの（知らないキーと v2 以前の設定）だけを警告にする
           severity: problem.kind === "ignored" || (closed && (problem.kind === "unknown" || problem.kind === "retired")) ? "warning" : "error",
         })),
       };
