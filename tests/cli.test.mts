@@ -139,26 +139,26 @@ test("CLI: cycle depends の dry-run と循環の検証失敗はいずれも既�
 
 test("CLI: オプションを宣言したコマンドは不明なオプションと余分な引数を拒否し、書き込まない", (t) => {
   const directory = workspace(t, true);
-  const open = ["ledger", "open", "through", "001", "--type", "question", "--when", "merge", "--who", "user", "--summary", "s"];
+  const open = ["ledger", "open", "through", "001", "--summary", "s"];
   const before = snapshot(directory);
-  // zsh で ${3:+--ask $3} を展開したときのように、オプションと値が1つの引数で渡る
-  const joined = cli(directory, ...open, "--ask G1");
+  // zsh で ${3:+--when $3} を展開したときのように、オプションと値が1つの引数で渡る
+  const joined = cli(directory, ...open, "--when merge");
   assert.equal(joined.status, 1);
-  assert.match(joined.stderr, /不明なオプションです: --ask G1/);
-  assert.match(joined.stderr, /--ask=G1/);
-  const typo = cli(directory, ...open, "--asx", "G1");
+  assert.match(joined.stderr, /不明なオプションです: --when merge/);
+  assert.match(joined.stderr, /--when=merge/);
+  const typo = cli(directory, ...open, "--whn", "merge");
   assert.equal(typo.status, 1);
-  assert.match(typo.stderr, /不明なオプションです: --asx/);
-  assert.match(typo.stderr, /使用できるオプション: .*--ask/);
+  assert.match(typo.stderr, /不明なオプションです: --whn/);
+  assert.match(typo.stderr, /使用できるオプション: .*--when/);
   // 空白区切りの値は、2つ目以降が余分な位置引数になる
-  const extra = cli(directory, ...open, "--premises", "app.data", "app.impact");
+  const extra = cli(directory, ...open, "--when", "merge", "close");
   assert.equal(extra.status, 1);
-  assert.match(extra.stderr, /余分な引数があります: "app\.impact"/);
+  assert.match(extra.stderr, /余分な引数があります: "close"/);
   assert.deepEqual(snapshot(directory), before);
 
-  assert.match(succeeds(directory, ...open, "--ask=G1", "--dry-run"), /--dry-run のため書き込みません/);
+  assert.match(succeeds(directory, ...open, "--when=merge", "--dry-run"), /--dry-run のため書き込みません/);
   assert.deepEqual(snapshot(directory), before);
-  assert.match(succeeds(directory, ...open, "--ask=G1"), /記録しました: through\.1-[0-9a-f]{4}/);
+  assert.match(succeeds(directory, ...open, "--when=merge"), /記録しました: through\.1-[0-9a-f]{4}/);
   assert.ok(existsSync(join(directory, "docs/hikyaku/cycles/001-test/decisions.jsonl")));
 });
 

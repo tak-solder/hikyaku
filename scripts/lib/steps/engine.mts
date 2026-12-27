@@ -32,8 +32,8 @@ import type { CycleContext } from "../workspace.mts";
 
 type StepKind = "run" | "gate";
 
-/** その回の同意の判定。同意はその場（now）で取り、手順から外さない。false は確認（enabled が false なら手順に入らない） */
-type ConsentJudgement = { timing: "now"; reason: string } | false;
+/** その回の同意の判定。同意はその場で取り、手順から外さない（理由を返す）。false は確認（enabled が false なら手順に入らない） */
+type ConsentJudgement = { reason: string } | false;
 
 /** 定義の条件・成果物を評価するときに渡すもの */
 export interface StepContext {
@@ -85,12 +85,6 @@ export interface StepDefinition {
    * 条件に使う）。満たさないなら理由を返す
    */
   accepts?: (ctx: StepContext) => string | undefined;
-  /**
-   * ゲートで記録した事項を同意ゲートで退けたときの戻り先（そのゲートが承認した成果物を作る run ステップ）。
-   * ゲートは done で報告し直せないため。省略したゲートは、それより前で最も近い run へ戻す（steps/consent.mts）。
-   * gate だけが持てる
-   */
-  reworks?: string;
   /**
    * このステップで使うコマンドの形。手順書だけでは値が決まらず、--help や config を引くことになるものに限る
    * （手順書にあるコマンドを写さない）。HK はスキルが決めた CLI の略記
@@ -226,17 +220,9 @@ export function lintApproval(skill: Pick<SkillSteps, "skill" | "steps">): string
       if (definition.declaresRisk !== undefined) {
         problems.push(`${skill.skill}: ゲート ${definition.id} は declaresRisk を持てません（done を報告しないため）`);
       }
-      // 戻り先は、そのゲートより前の run（名前を変えたときに黙って古くならないように）
-      if (definition.reworks !== undefined) {
-        const index = skill.steps.indexOf(definition);
-        const target = skill.steps.findIndex((step) => step.id === definition.reworks);
-        if (target === -1 || target >= index || skill.steps[target]?.kind !== "run") {
-          problems.push(`${skill.skill}: ゲート ${definition.id} の reworks（${definition.reworks}）が、それより前の run ステップではありません`);
-        }
-      }
       continue;
     }
-    for (const key of ["consent", "enabled", "reworks"] as const) {
+    for (const key of ["consent", "enabled"] as const) {
       if (definition[key] !== undefined) {
         problems.push(`${skill.skill}: ${definition.id} は gate でないのに ${key} を持っています（条件は when に書きます）`);
       }

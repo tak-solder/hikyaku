@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { appendJsonl, parseJsonl, readJsonl } from "../scripts/lib/jsonl.mts";
 import {
-  assertDecider,
+  assertDecidable,
   decideItem,
   formatWhen,
   nextItemId,
@@ -13,7 +13,6 @@ import {
   parsePremise,
   parsePremises,
   parseWhen,
-  parseWho,
   readLedger,
   summarize,
   timingOf,
@@ -22,7 +21,6 @@ import {
   type DecideRecord,
   type LedgerItem,
   type OpenRecord,
-  type RefContext,
 } from "../scripts/lib/ledger.mts";
 import type { ProgressEvent } from "../scripts/lib/progress.mts";
 import { cli, cliInput, snapshot, succeeds, temporaryDirectory, workspace, write } from "./helpers.mts";
@@ -52,43 +50,29 @@ test("readJsonl / appendJsonl: 無ければ空、追記でディレクトリを�
 
 const PATCH = "patch-202611-fix-typo";
 
-const refs = (): RefContext => ({ opening: "through" });
-
-test("parseWhen: 語彙の5種を受け付け、@unit を補って保存する", () => {
-  const ctx = refs();
-  assert.deepEqual(parseWhen("now", ctx), { kind: "now" });
-  assert.deepEqual(parseWhen("phase:through", ctx), { kind: "phase", phase: "through" });
-  assert.deepEqual(parseWhen("gate:G4", ctx), { kind: "gate", gate: "G4", unit: "through" });
-  assert.deepEqual(parseWhen("merge", ctx), { kind: "merge", unit: "through" });
-  assert.deepEqual(parseWhen("close", ctx), { kind: "close" });
-  assert.equal(formatWhen(parseWhen("gate:G1", ctx)), "gate:G1@through");
-  assert.equal(formatWhen(parseWhen("gate:G10", ctx)), "gate:G10@through");
-  assert.equal(formatWhen(parseWhen("merge@through", ctx)), "merge@through");
+test("parseWhen: now・gate・merge・close を受け付け、@through を補って保存する", () => {
+  assert.deepEqual(parseWhen("now"), { kind: "now" });
+  assert.deepEqual(parseWhen("gate:G4"), { kind: "gate", gate: "G4", unit: "through" });
+  assert.deepEqual(parseWhen("merge"), { kind: "merge", unit: "through" });
+  assert.deepEqual(parseWhen("close"), { kind: "close" });
+  assert.equal(formatWhen(parseWhen("gate:G1")), "gate:G1@through");
+  assert.equal(formatWhen(parseWhen("gate:G10")), "gate:G10@through");
+  assert.equal(formatWhen(parseWhen("merge")), "merge@through");
 });
 
-test("parseWhen: 語彙外・存在しないゲート・サイクルに無い参照先・担わない単位を拒否する", () => {
-  const ctx = refs();
-  for (const raw of ["2026-12-01", "来週", "after:through", "", "gate:G9", "gate:", "gate:G3", "gate:G8", "gate:G6", "phase:plan", "phase:architect",
-    "phase:build-01", "phase:close", "merge@build-01", "merge@close", "merge@patch-202611-other", "gate:G4@patch-202611-fix-typo", "gate:P1",
-    "gate:P1@through", "gate:G1@architect", "phase:create", "phase:init", "merge@init",
-    // patch はサイクルに属さないので、参照先にできない
+test("parseWhen: 語彙外・サイクルの手順に無いゲート・フェーズ・ほかの単位への参照を拒否する", () => {
+  for (const raw of ["2026-12-01", "来週", "after:through", "", "gate:G9", "gate:", "gate:G3", "gate:G8", "gate:G6", "gate:P1",
+    // 以前の版が書けた形（読むだけ）
+    "phase:through", "phase:plan", "phase:close", "merge@through", "merge@build-01", "gate:G4@through", "gate:G1@architect",
     `merge@${PATCH}`, `phase:${PATCH}`, `gate:P1@${PATCH}`]) {
-    assert.throws(() => parseWhen(raw, ctx), Error, raw);
+    assert.throws(() => parseWhen(raw), Error, raw);
   }
-  assert.equal(formatWhen(parseWhen("gate:G4@through", ctx)), "gate:G4@through");
 });
 
-test("parseWho / whoLabel: user と ai:<フェーズ> を受け付け、語彙外とフェーズでない ai を拒否する", () => {
-  assert.equal(parseWho("user"), "user");
-  assert.equal(whoLabel(parseWho("ai:through")), "AI（through）");
-  assert.equal(parseWho(` ai:${PATCH} `), `ai:${PATCH}`);
-  assert.throws(() => parseWho("supervisor"), Error, "廃止した監督は、読むだけで書けない");
-  assert.equal(whoLabel("supervisor"), "監督（廃止）");
+test("whoLabel: user と、以前の記録の ai:<フェーズ>・supervisor を読める", () => {
   assert.equal(whoLabel("user"), "ユーザー");
-  assert.equal(whoLabel("ai:build-03"), "AI（build-03）", "以前の記録の who も読める");
-  for (const raw of ["human", "ai", "ai:", "ai:reviewer", "conductor", "ai:plan", "ai:architect", "ai:build-03", "ai:close"]) {
-    assert.throws(() => parseWho(raw), Error, raw);
-  }
+  assert.equal(whoLabel("ai:build-03"), "AI（build-03）");
+  assert.equal(whoLabel("supervisor"), "監督（廃止）");
 });
 
 test("parsePremise / parsePremises: 書式の8種だけを受け付ける", () => {
@@ -102,17 +86,16 @@ test("parsePremise / parsePremises: 書式の8種だけを受け付ける", () =
   assert.throws(() => parsePremises("assumption:社内向け,外部は無い"));
 });
 
-test("assertDecider: who=user はユーザーだけ（答えが必須）、ほかは同じ種類かユーザー", () => {
-  const user = { id: "x.1", who: "user" as const };
-  assert.throws(() => assertDecider(user, "ai:through", "OK"), (error: Error & { hint?: string }) =>
-    /AI（through） は決められません/.test(error.message) && /付け替える手順はありません/.test(error.hint ?? ""));
-  assert.throws(() => assertDecider(user, "ai:through", undefined));
-  assert.throws(() => assertDecider(user, "user", undefined), /--input/);
-  assert.doesNotThrow(() => assertDecider(user, "user", "その方針で進めて"));
-  const ai = { id: "x.2", who: `ai:${PATCH}` as const };
-  assert.doesNotThrow(() => assertDecider(ai, `ai:${PATCH}`, undefined));
-  assert.doesNotThrow(() => assertDecider(ai, "user", "OK"));
-  assert.throws(() => assertDecider(ai, "ai:through", undefined), /AI（through） は決められません/);
+test("assertDecidable: 事項があり、ユーザーの答えがあるときだけ決められる（以前の記録の AI の事項も、ユーザーが決められる）", (t) => {
+  const dir = temporaryDirectory(t);
+  appendJsonl(join(dir, "decisions.jsonl"), opened("through.1", "through"));
+  appendJsonl(join(dir, "design", "decisions.jsonl"), opened("architect.1", "architect", { who: "ai:architect", type: "provisional" }));
+  const ledger = readLedger(dir);
+  assert.throws(() => assertDecidable(ledger, { id: "through.1" }), /--input/);
+  assert.throws(() => assertDecidable(ledger, { id: "through.1", input: "  " }), /--input/);
+  assert.throws(() => assertDecidable(ledger, { id: "through.9", input: "OK" }), /ありません/);
+  assert.doesNotThrow(() => assertDecidable(ledger, { id: "through.1", input: "その方針で進めて" }));
+  assert.doesNotThrow(() => assertDecidable(ledger, { id: "architect.1", input: "OK" }));
 });
 
 // ---------------------------------------------------------------------------
@@ -128,28 +111,25 @@ function decided(id: string, unit: string, at: string, decision: DecideRecord["d
 
 const PATCH_LEDGER = join("patches", "202611", "fix-typo", "decisions.jsonl");
 
-test("openItem / decideItem: 決定は決めた単位に書き、事項のファイルは変えない。同じ ID の2回目の open は拒否", (t) => {
+test("openItem / decideItem: サイクルの直下に書き、以前の単位のファイルは変えない。同じ ID の2回目の open は拒否", (t) => {
   const dir = temporaryDirectory(t);
-  openItem(dir, opened(`${PATCH}.1`, PATCH), readLedger(dir));
+  appendJsonl(join(dir, PATCH_LEDGER), opened(`${PATCH}.1`, PATCH));
   const before = readFileSync(join(dir, PATCH_LEDGER), "utf8");
+  openItem(dir, opened("through.1", "through"), readLedger(dir));
   decideItem(dir, decided(`${PATCH}.1`, "through", "2026-11-16T11:00:00Z", "decided"), readLedger(dir));
   assert.equal(readFileSync(join(dir, PATCH_LEDGER), "utf8"), before);
-  assert.equal(readFileSync(join(dir, "decisions.jsonl"), "utf8").trim().split("\n").length, 1, "through の記録はサイクルの直下");
-  assert.throws(() => openItem(dir, opened(`${PATCH}.1`, PATCH, { who: `ai:${PATCH}` }), readLedger(dir)), /すでに記録/);
-  assert.equal(readFileSync(join(dir, PATCH_LEDGER), "utf8"), before);
-  assert.throws(() => decideItem(dir, { ...decided(`${PATCH}.1`, "through", "2026-11-16T12:00:00Z", "decided"), by: "ai:through" }, readLedger(dir)));
-  // 以前の作業単位（plan・build-NN など）には書けない
-  assert.throws(() => openItem(dir, opened("build-02.1", "build-02"), readLedger(dir)), /作業単位のディレクトリが分かりません/);
+  assert.equal(readFileSync(join(dir, "decisions.jsonl"), "utf8").trim().split("\n").length, 2, "記録はサイクルの直下");
+  assert.throws(() => openItem(dir, opened(`${PATCH}.1`, "through"), readLedger(dir)), /すでに記録/);
+  assert.throws(() => decideItem(dir, { record: "decide", at: "2026-11-16T12:00:00Z", id: "through.1", unit: "through", decision: "decided", by: "user" }, readLedger(dir)), /--input/);
 });
 
 test("nextItemId: 連番に乱数を添え、同じツリーから2つのブランチが採番しても重ならない", (t) => {
   const dir = temporaryDirectory(t);
   appendJsonl(join(dir, "decisions.jsonl"), opened("through.3-0a0b", "through"));
   const ledger = readLedger(dir);
-  const ids = new Set(Array.from({ length: 20 }, () => nextItemId(ledger, "through")));
+  const ids = new Set(Array.from({ length: 20 }, () => nextItemId(ledger)));
   for (const id of ids) assert.match(id, /^through\.4-[0-9a-f]{4}$/);
   assert.ok(ids.size > 1);
-  assert.match(nextItemId(ledger, PATCH), /^patch-202611-fix-typo\.1-[0-9a-f]{4}$/, "連番は作業単位ごと");
 });
 
 test("readLedger: 全単位（以前の planning・design・build-NN も）を読み ID で結び、最新は at 順（同時刻は読み順で後のもの）", (t) => {
@@ -222,7 +202,7 @@ test("timingOf: now は来たまま過ぎない", () => {
   assert.equal(timing("now", timeline({}, { active: false })), "due");
 });
 
-test("timingOf: phase の来た・過ぎた", () => {
+test("timingOf: 以前の記録の phase の来た・過ぎた", () => {
   // patch で記録した phase:through
   assert.equal(timing("phase:through", timeline({ through: [ev("10:10", "through", "stories")] }), PATCH), "due");
   assert.equal(timing("phase:through", timeline({ through: [ev("09:50", "through", "stories")] }), PATCH), "pending", "事項より前の記録では来ない");
@@ -324,54 +304,55 @@ function openId(directory: string, ...args: string[]): string {
   return id;
 }
 
-test("ledger open: 記録して欄が show で読め、--dry-run は書き込まない", (t) => {
+/** decisions.jsonl の記録（ID の一致するもの） */
+function recordsOf<T>(directory: string, id: string, record: "open" | "decide"): T[] {
+  return readFileSync(join(directory, LEDGER), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { id: string; record: string })
+    .filter((entry) => entry.id === id && entry.record === record) as T[];
+}
+
+test("ledger open: ユーザーが決める事項を記録し、--type・--who は省ける。--dry-run は書き込まない", (t) => {
   const directory = workspace(t, true);
   const before = snapshot(directory);
-  succeeds(directory, "ledger", "open", "through", "001", "--type", "risk", "--when", "merge", "--who", "user", "--summary", "外部APIの退避", "--dry-run");
+  succeeds(directory, "ledger", "open", "through", "001", "--when", "merge", "--summary", "外部APIの退避", "--dry-run");
   assert.deepEqual(snapshot(directory), before);
 
-  const id = openId(directory, "through", "001", "--type", "risk", "--when", "merge", "--who", "user", "--summary", "外部APIの退避",
-    "--premises", "app.exposure,assumption:社内向け", "--loses", "安全側の再試行", "--harm", "高", "--ask", "G4");
+  const id = openId(directory, "through", "001", "--type", "question", "--when", "merge", "--who", "user", "--summary", "外部APIの退避");
   assert.match(id, /^through\.1-/);
-  assert.equal(existsSync(join(directory, LEDGER)), true, "through の記録はサイクルの直下");
-  const shown = json<{ open: OpenRecord }>(directory, "ledger", "show", id, "001");
-  assert.deepEqual(shown.open.premises, ["app.exposure", "assumption:社内向け"]);
-  assert.equal(shown.open.loses, "安全側の再試行");
-  assert.equal(shown.open.harm, "高");
-  assert.equal(shown.open.ask, "G4");
-  assert.equal(shown.open.when, "merge@through");
-  assert.equal(shown.open.step, "stories");
-  assert.equal(typeof shown.open.hikyaku, "string");
+  const [open] = recordsOf<OpenRecord>(directory, id, "open");
+  assert.deepEqual([open?.type, open?.who, open?.when, open?.step, open?.unit], ["question", "user", "merge@through", "stories", "through"]);
+  assert.equal(typeof open?.hikyaku, "string");
+  const short = openId(directory, "through", "001", "--when", "close", "--summary", "締めで決める");
+  const [defaulted] = recordsOf<OpenRecord>(directory, short, "open");
+  assert.deepEqual([defaulted?.type, defaulted?.who, defaulted?.when], ["question", "user", "close"]);
 });
 
-test("ledger open: 語彙外・存在しない参照先・書式外を拒否し、--ask はゲートの ID だけを受け付ける", (t) => {
+test("ledger open: 語彙外・以前の版の値・使わない欄を拒否し、リスクと異議には書く場所を案内する", (t) => {
   const directory = workspace(t, true);
-  const base = ["ledger", "open", "through", "001", "--type", "question", "--summary", "s"];
+  const base = ["ledger", "open", "through", "001", "--summary", "s"];
   for (const extra of [
-    ["--when", "gate:G9", "--who", "user"],
-    ["--when", "gate:G8", "--who", "user"],
-    ["--when", "gate:P1", "--who", "user"],
-    ["--when", "after-review", "--who", "user"],
+    ["--when", "gate:G9"],
+    ["--when", "gate:G8"],
+    ["--when", "gate:P1"],
+    ["--when", "after-review"],
     ["--when", "now", "--who", "human"],
-    ["--when", "now", "--who", "ai:architect"],
-    ["--when", "now", "--who", "user", "--premises", "app.owner"],
-    ["--when", "now", "--who", "user", "--harm", "低"],
-    ["--when", "now", "--who", "user", "--ask", "nonexistent"],
-    ["--when", "now", "--who", "user", "--ask", "G8"],
-    // v3 の builder の割り込みゲートの印は、もう受け付けない
-    ["--when", "now", "--who", "user", "--ask", "design-conflict"],
-    ["--when", "phase:build-01", "--who", "user"],
-    ["--when", "merge@create", "--who", "user"],
+    ["--when", "now", "--who", "ai:through"],
+    ["--when", "now", "--type", "provisional"],
+    ["--when", "now", "--premises", "app.data"],
+    ["--when", "now", "--harm", "中"],
+    ["--when", "now", "--loses", "x"],
+    ["--when", "now", "--ask", "G4"],
+    ["--when", "phase:through"],
+    ["--when", "merge@through"],
+    ["--when", "gate:G4@through"],
   ]) {
     assert.notEqual(cli(directory, ...base, ...extra).status, 0, extra.join(" "));
   }
-  // 受け入れたリスクはユーザーが持つ。異議はその場で決めるので merge へ回せない
-  assert.match(cli(directory, ...base.slice(0, 4), "--type", "risk", "--summary", "s", "--when", "merge", "--who", "ai:through").stderr, /risk の事項の決める人は user だけ/);
-  assert.match(cli(directory, ...base.slice(0, 4), "--type", "objection", "--summary", "s", "--when", "merge", "--who", "user").stderr, /異議の「いつ」に merge は指定できません/);
+  // リスクの受け入れは後へ回せない（その場で同意を取る）。異議は決定と対で記録する
+  for (const when of ["merge", "now"]) {
+    assert.match(cli(directory, ...base, "--type", "risk", "--when", when).stderr, /questions\.md の問いに「失うもの」/);
+    assert.match(cli(directory, ...base, "--type", "objection", "--when", when).stderr, /ledger object/);
+  }
   assert.equal(existsSync(join(directory, LEDGER)), false);
-  const gate = openId(directory, ...base.slice(2), "--when", "now", "--who", "user", "--ask", "G4");
-  assert.match(gate, /^through\.1-/);
-  assert.equal(json<{ open: OpenRecord }>(directory, "ledger", "show", gate, "001").open.ask, "G4");
 });
 
 test("ledger open: サイクルに属さない patch は拒否する", (t) => {
@@ -383,45 +364,65 @@ test("ledger open: サイクルに属さない patch は拒否する", (t) => {
 
 test("ledger open: 外れたゲートを指すと記録して知らせる", (t) => {
   const directory = workspace(t, true);
-  const out = succeeds(directory, "ledger", "open", "through", "001", "--type", "question", "--when", "gate:G4", "--who", "user", "--summary", "s");
+  const out = succeeds(directory, "ledger", "open", "through", "001", "--when", "gate:G4", "--summary", "s");
   assert.match(out, /G4 は今の設定では現れないので、後ろのステップに進むと期限を過ぎた事項になります/);
   assert.equal(existsSync(join(directory, LEDGER)), true);
   // 手順に入るゲートには知らせない
   assert.doesNotMatch(succeeds(directory, "ledger", "open", "through", "001", "--type", "question", "--when", "gate:G1", "--who", "user", "--summary", "s"), /現れない/);
 });
 
-test("ledger decide: 追記だけで事項の行は変えず、付け替えと答えの無い user と --dry-run は書き込まない", (t) => {
+test("ledger decide: 追記だけで事項の行は変えず、ユーザーのほかの決め手と答えの無い決定と --dry-run は書き込まない", (t) => {
   const directory = workspace(t, true);
-  const provisional = openId(directory, "through", "001", "--type", "provisional", "--when", "gate:G4", "--who", "ai:through", "--summary", "暫定");
-  const question = openId(directory, "through", "001", "--type", "question", "--when", "now", "--who", "user", "--summary", "ユーザーの問い");
+  const first = openId(directory, "through", "001", "--when", "gate:G4", "--summary", "あとで決める");
+  const question = openId(directory, "through", "001", "--when", "now", "--summary", "ユーザーの問い");
   const opens = readFileSync(join(directory, LEDGER), "utf8");
 
   const before = snapshot(directory);
   succeeds(directory, "ledger", "decide", "through", question, "001", "--decision", "decided", "--by", "user", "--input", "OK", "--dry-run");
-  assert.notEqual(cli(directory, "ledger", "decide", "through", question, "001", "--decision", "decided", "--by", "ai:through", "--input", "x").status, 0);
-  assert.notEqual(cli(directory, "ledger", "decide", "through", question, "001", "--decision", "decided", "--by", "ai:through").status, 0);
+  assert.match(cli(directory, "ledger", "decide", "through", question, "001", "--decision", "decided", "--by", "ai:through", "--input", "x").stderr, /--by に書けるのは user だけ/);
   assert.notEqual(cli(directory, "ledger", "decide", "through", question, "001", "--decision", "decided", "--by", "user").status, 0);
+  assert.notEqual(cli(directory, "ledger", "decide", "through", question, "001", "--decision", "decided", "--reason", "調べて決めた").status, 0);
   assert.notEqual(cli(directory, "ledger", "decide", "through", question, "001", "--decision", "postponed", "--by", "user", "--input", "x").status, 0);
-  // AI は、決めた作業単位と同じフェーズとしてしか決められない
-  assert.match(cli(directory, "ledger", "decide", "through", provisional, "001", "--decision", "decided", "--by", "ai:patch-202611-fix-typo").stderr, /through の記録には書けません/);
   // まとめて決めるときは、1件でも決められなければどれも書かない
-  assert.notEqual(cli(directory, "ledger", "decide", "through", `${provisional},${question}`, "001", "--decision", "decided", "--by", "ai:through").status, 0);
-  assert.notEqual(cli(directory, "ledger", "decide", "through", `${provisional},through.9-ffff`, "001", "--decision", "decided", "--by", "user", "--input", "x").status, 0);
+  assert.notEqual(cli(directory, "ledger", "decide", "through", `${first},through.9-ffff`, "001", "--decision", "decided", "--by", "user", "--input", "x").status, 0);
   assert.deepEqual(snapshot(directory), before);
 
-  succeeds(directory, "ledger", "decide", "through", provisional, "001", "--decision", "consented", "--by", "user", "--input", "それでよい",
+  succeeds(directory, "ledger", "decide", "through", `${first},${question}`, "001", "--decision", "consented", "--input", "それでよい",
     "--accepts", "再試行が無いことを受け入れる");
   const after = readFileSync(join(directory, LEDGER), "utf8");
   assert.equal(after.startsWith(opens), true, "事項の行は変えない");
-  assert.equal(after.slice(opens.length).trim().split("\n").length, 1);
-  const shown = json<{ latest: DecideRecord }>(directory, "ledger", "show", provisional, "001");
-  assert.equal(shown.latest.unit, "through");
-  assert.equal(shown.latest.input, "それでよい");
-  assert.equal(shown.latest.accepts, "再試行が無いことを受け入れる");
-  // AI が決める事項は、同じ決め手が決められる
-  const own = openId(directory, "through", "001", "--type", "provisional", "--when", "now", "--who", "ai:through", "--summary", "暫定2");
-  succeeds(directory, "ledger", "decide", "through", own, "001", "--decision", "decided", "--by", "ai:through", "--reason", "調べて決めた");
-  assert.equal(json<{ latest: DecideRecord }>(directory, "ledger", "show", own, "001").latest.by, "ai:through");
+  assert.equal(after.slice(opens.length).trim().split("\n").length, 2);
+  const [decision] = recordsOf<DecideRecord>(directory, first, "decide");
+  assert.deepEqual([decision?.unit, decision?.by, decision?.input, decision?.accepts], ["through", "user", "それでよい", "再試行が無いことを受け入れる"]);
+});
+
+test("以前の版の記録: provisional・ai:*・supervisor・phase:・@unit を含む記録を読め、期限を導け、ユーザーが決められる", (t) => {
+  const directory = workspace(t, true);
+  const at = "2026-01-01T00:00:00.000Z";
+  const legacy = [
+    { record: "open", at, id: "plan.1-aaaa", unit: "plan", type: "provisional", summary: "暫定の文言", when: "phase:architect", who: "ai:architect" },
+    { record: "open", at, id: "architect.1-bbbb", unit: "architect", type: "question", summary: "監督の問い", when: "gate:G8@build-01", who: "supervisor", ask: "G8" },
+    { record: "open", at, id: "build-01.1-cccc", unit: "build-01", type: "risk", summary: "受け入れたリスク", when: "merge@build-01", who: "user", premises: ["app.merge_gate"], loses: "x" },
+    { record: "open", at, id: "architect.2-dddd", unit: "architect", type: "question", summary: "決まった問い", when: "phase:close", who: "user" },
+    { record: "decide", at, id: "architect.2-dddd", unit: "architect", decision: "decided", by: "supervisor", ask: "G4", reason: "任された" },
+    { record: "decide", at, id: "missing.1", unit: "build-01", decision: "decided", by: "ai:build-01", reason: "x" },
+  ];
+  write(directory, `${CYCLE}/design/decisions.jsonl`, legacy.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  type List = { open: { id: string; timing: string; who: string }[]; decided: { id: string }[]; orphans: unknown[] };
+  const list = json<List>(directory, "ledger", "list", "001", "--all");
+  assert.deepEqual(list.open.map((item) => [item.id, item.timing]).sort(), [["architect.1-bbbb", "pending"], ["build-01.1-cccc", "pending"], ["plan.1-aaaa", "pending"]]);
+  assert.deepEqual(list.decided.map((item) => item.id), ["architect.2-dddd"]);
+  assert.equal(list.orphans.length, 1);
+  const text = succeeds(directory, "ledger", "list", "001", "--all");
+  assert.match(text, /AI（architect）/);
+  assert.match(text, /監督（廃止）/);
+  assert.match(text, /決まった問い: 任された/, "以前の AI・監督の決定の理由も読める");
+  // 手順（step next・cycle status）も止まらない
+  assert.equal(cli(directory, "step", "next", "through", "001").status, 0);
+  assert.equal(cli(directory, "cycle", "status", "001").status, 0);
+  // AI が決めることになっていた事項も、ユーザーが決められる（記録はサイクルの直下に足す）
+  succeeds(directory, "ledger", "decide", "through", "plan.1-aaaa", "001", "--decision", "decided", "--input", "その文言で");
+  assert.deepEqual(json<List>(directory, "ledger", "list", "001").open.map((item) => item.id).sort(), ["architect.1-bbbb", "build-01.1-cccc"]);
 });
 
 test("ledger list / step next / cycle status: 期限を過ぎた事項を示し続け、Stop フックの経路では読まない", (t) => {

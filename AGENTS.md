@@ -63,7 +63,7 @@
 - スクリプトのテストは `tests/` の `.test.mts` に置き、Node 標準の `node:test` と `node:assert/strict` を使います。`npm test` で実行し、テスト用の依存も増やしません。CLI の結合テストは一時 Git リポジトリで実行し、作業中のワークスペースや外部サービスに依存させないでください
 - スクリプトを変更したら `npm test` も通してください。CI の `check-scripts` はテスト本体・補助ファイルを型チェックし、単体・CLI 結合テストをファイル単位で分けて並列に実行します。CLI はテストから `tests/helpers.mts` の `cli` 系で起動してください（型剥がしの結果を使い回すローダーを通すため）
 - 書き込みを伴うコマンドには必ず `--dry-run` を用意してください。承認はスキル側が取ります
-- 以前の版のファイルを読むための処理は、廃止した機能ごとに1か所に絞ります。廃止した設定（プロファイル・`[review]`・`[conductor]` など）は `config-migrate.mts` の `withoutRetired` が読み飛ばし、v3 の経路で設計かビルドを始めたサイクルは `phase.mts` の `isLegacyCycle` が見分け、以前の記録の `supervisor` は `ledger.mts` の `SUPERVISOR` で読むだけにします（新しくは書けない）
+- 以前の版のファイルを読むための処理は、廃止した機能ごとに1か所に絞ります。廃止した設定（プロファイル・`[review]`・`[conductor]` など）は `config-migrate.mts` の `withoutRetired` が読み飛ばし、v3 の経路で設計かビルドを始めたサイクルは `phase.mts` の `isLegacyCycle` が見分け、以前の版の決定の記録（作業単位ごとのファイル、`provisional`、`ai:<フェーズ>`・`supervisor`、`phase:…`）は `ledger.mts` の「以前の版の記録を読む」の節で読むだけにします（新しくは書けない）
 - フェーズ（`scripts/lib/branch.mts` の `Phase`）は、作業の単位を表す `init`・`through`（サイクル）・`patch-YYYYMM-slug` だけです。足すときは、ブランチ名の解析が閉じた集合を前提にしていることを確かめてください
 - patch のブランチ名（`{prefix}{sep}patch{sep}{YYYYMM}{sep}{slug}`）と作業単位（`patches/{YYYYMM}/{slug}/`）の対応は `scripts/lib/branch.mts` と `scripts/lib/patch.mts` が正です。Stop フックに限らず、ユーザーが手で呼ぶコマンドも含めて、patch の記録を全件走査する処理を足さないでください。`{HIKYAKU_ROOT}/patches/` を読む処理は、現在のブランチの patch に絞ります（patch の記録はマージのたびに増えます）
 - サイクルの手順書は `skills/cycle/references/` にあり、段階（plan / design / build / close）ごとに1ファイルです。止まる点・問いの形・共通の進め方は `cycle/SKILL.md` に置き、**同意が要る行為の一覧はその先頭の1か所だけ**にします（文脈の圧縮のあとに付け直されるのは、起動したスキルの先頭だけで、読んだ参照ファイルは付け直されません。前提は `.hikyaku/constraints.md`）。**1ファイル 8,000 バイト以内、`cycle/SKILL.md` と合わせて 32,000 バイト以内**にしてください（`step lint` と `tests/through.test.mts` が確かめます）。詰め方は `.claude/rules/skill-writing.md` にあります。ほかのスキルの手順書を読ませず、サブエージェントにも Hikyaku の手順書を渡しません。足す前に、スクリプトの出力や検査で済まないかを確かめてください。字数だけを理由に、理由の1文・出力の雛形・CLI の契約を削らないでください。レビューには全件を重要度と確信度つきで返させ、絞り込みはメインが行います
@@ -75,13 +75,13 @@
 - 知見の重要度と置き場の基準は `skills/init/references/persistence.md` が唯一の正です。init の移行の回（既存文書の振り分け）はこのファイルを読みます。サイクルと patch の永続化の段は、文脈を小さく保つためにこのファイルを読まず、要点だけを手順書（`cycle/references/close.md`・`patch/references/close.md`）に持ちます。基準の考え方を変えるときは、この3つを同じ PR で直してください。rule の書き方は同じディレクトリの `rule-writing.md` に分けています。利用者向けの説明は `docs/configuration/persistence.md` に置きます
 - ゲートの条件や、directive の args の値の意味を変えたら、`scripts/commands/config.mts` のゲートの説明行と、`skills/`・`docs/` 全体でその値名・ゲート ID を検索し、前提にしている説明を同じ PR で直してください（直し漏れはテストも lint も通ったまま、誤った説明として残ります）
 - 次のものは唯一の正が決まっています。片方だけを変えると、記録や候補が黙って読めなくなるので、組になっているものは同じ PR で直してください
-  - ユーザーの決定の一覧の正は `decisions.jsonl` で、書くのは CLI だけです（`hikyaku ledger` と、サイクルでは `question-answers.mts`）。サイクルの問いの答えは `questions.md` に、同意は `step report` の `--input` に1回だけ書かせ、CLI が写します。同じ決定を2か所に書かせる手順を足さないでください。`questions.md` の形（`### Q3:`・`**回答**`・`**失うもの**`）は `cycle/SKILL.md` と `parseQuestions` が組です。期限の判定は `scripts/lib/ledger.mts` の `timingOf` だけに置きます
+  - ユーザーの決定の一覧の正は `decisions.jsonl` で、書くのは CLI だけです（`hikyaku ledger` と、サイクルでは `question-answers.mts`）。`ledger open` が書けるのは、ユーザーが決める未決の事項（question）だけで、決定を書けるのもユーザーの答えだけです（リスクの受け入れを後へ回す値や、AI が決める値を足さない。原則11）。サイクルの問いの答えは `questions.md` に、同意は `step report` の `--input` に1回だけ書かせ、CLI が写します。同じ決定を2か所に書かせる手順を足さないでください。`questions.md` の形（`### Q3:`・`**回答**`・`**失うもの**`）は `cycle/SKILL.md` と `parseQuestions` が組です。期限の判定は `scripts/lib/ledger.mts` の `timingOf` だけに置きます
   - ADR・constraints の「受け入れたこと」の行の書式（1件1行、行末の `（拠り所: \`<参照>\`）`）は、テンプレートと `premises.mts` の `parseAcceptedSection` が組です
   - 行き詰まりの報告の3つの節（試したこと / 問題を変える選択肢と `失うもの:` / 推奨）は、`scripts/lib/escalation.mts` と、サイクルと patch の build のステップの「使うコマンド」（`steps/through.mts`・`steps/patch.mts`）が組です
   - 受け入れ基準の行末の `（出所: …）`（`推測: …` の部分を含む）は `cycle/references/plan.md` の雛形と `traceability.mts` の `sourcedStories`、design-delta.md の「運用する人の行動を変えること」と「受け入れる危険」（と「残る危険」と書いた行）・「決めたこと」の行頭に `ADR:` と付けた行は `cycle/references/design.md` の雛形と `gate-brief.mts` の `operationChanges`・`unaskedRisks`・`unaskedDecisions`、「ビルド」の節の行（`- B1: …（基準: … / 依存: … / 触る: …）`）は同じ雛形と `through-build.mts`、再評価条件の `（期日: …）` は ADR・constraints の雛形（`cycle/references/close.md`）と `revisits.mts` が組です
   - 既存の ADR・constraints の見直しの手がかりは `scripts/lib/doc-review.mts` だけに置きます。拾い漏れを直すときは手がかり（前提の種類の語を含む）を足し、文面が古いかの判定はスクリプトに持たせません。「そのまま」に付けさせる照合の場所も、実在するかだけを確かめます
   - `decisions`・`constraints` の差分を同意が要る変更として拾う処理は `promotions.mts`（`docChanges`・`consentChanges`）だけに置き、サイクルの G10 と pr の検査、patch の P2 が使います
-  - PR 本文の事実の節（`diff facts --format pr`・`ledger pr-section` など）は CLI の出力を貼り、スキルの指示文で書き写させません。PR の手順は `pr body`（`scripts/commands/pr-body.mts`）を通して貼るので、節を足すときは `pr body` に足してください
+  - PR 本文の事実の節（差分の事実・宣言の変更・未決事項など）は `pr body`（`scripts/commands/pr-body.mts`）の出力を貼り、スキルの指示文で書き写させません。節を足すときは `pr body` に足してください（節ごとのコマンドは足しません）
 - PR を作るスキルを足したら、PR を作った直後に `hikyaku pr request-reviewers <phase> [<cycle>] --pr <PR>` を呼ぶ手順を入れ、その作業の種類を `scripts/lib/config.mts` の `REVIEWER_SKIP_TARGETS` にも足してください（`[pr] reviewers_skip` でオフにできるようにするため）
 
 ## ドキュメント

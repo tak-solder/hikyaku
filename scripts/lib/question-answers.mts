@@ -102,7 +102,7 @@ export function syncAnswers(cycleDirectory: string, meta: RecordMeta): string[] 
     const known = itemOf(ledger.items, question.id);
     if (known !== undefined && (!known.linked || known.item.latest?.input === question.answer)) continue;
     const at = new Date().toISOString();
-    const id = known?.item.open.id ?? nextItemId(ledger, "through");
+    const id = known?.item.open.id ?? nextItemId(ledger);
     if (known === undefined) {
       openItem(cycleDirectory, {
         record: "open", at, id, unit: "through", step: meta.step, type: question.loses === undefined ? "question" : "risk",
@@ -123,7 +123,7 @@ export function syncAnswers(cycleDirectory: string, meta: RecordMeta): string[] 
 export function recordGateConsent(cycleDirectory: string, gate: { id: string; title: string; reason: string; input: string }, meta: RecordMeta): string {
   const ledger = readLedger(cycleDirectory);
   const at = new Date().toISOString();
-  const id = nextItemId(ledger, "through");
+  const id = nextItemId(ledger);
   openItem(cycleDirectory, {
     record: "open", at, id, unit: "through", step: gate.id, type: "consent", summary: `${gate.title}（${gate.reason}）`, when: "now", who: "user", ask: gate.id, source: "step-report", ...base(meta),
   }, ledger);

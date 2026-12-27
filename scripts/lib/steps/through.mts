@@ -20,7 +20,6 @@ import { docChanges } from "../promotions.mts";
 import { acceptanceProblem, designFit, extraDocumentsProblem, plannedBefore, storiesProblem, type DesignFit } from "../through.mts";
 import { docReviewProblem } from "../doc-review.mts";
 import { designConsent, type DesignContext } from "./design-consent.mts";
-import { consentProblem } from "./consent.mts";
 import { currentEvents, type SkillSteps, type StepContext } from "./engine.mts";
 import { publicationStep } from "./publication.mts";
 
@@ -90,8 +89,6 @@ function pendingConsent(ctx: StepContext): Pending {
   return result;
 }
 
-const merged = consentProblem("through");
-
 /** 段階ごとの手順書（skills/ からのパス） */
 function manualOf(stage: string, steps: string[]): Record<string, string> {
   return Object.fromEntries(steps.map((step) => [step, `cycle/references/${stage}.md`]));
@@ -119,7 +116,7 @@ export const THROUGH_STEPS: SkillSteps = {
       produces: ["planning/user-stories.md"],
       accepts: (ctx) => (ctx.cycle === undefined ? undefined : storiesProblem(ctx.cycle)),
       commands: (ctx) => [
-        `HK ledger open through ${cycleOf(ctx)} … --when gate:G4 | gate:G10 | merge | close   いま決まらない事項だけ。決める時が来たら示される`,
+        `HK ledger open through ${cycleOf(ctx)} --summary "<何を決めるか>" --when gate:G4|gate:G10|merge|close   いま決まらない事項だけ。決める時が来たら示される`,
       ],
     },
     {
@@ -127,8 +124,7 @@ export const THROUGH_STEPS: SkillSteps = {
       kind: "gate",
       title: "要件の合意",
       when: plansHere,
-      consent: () => ({ timing: "now", reason: "要件の合意（意図を決める判断）" }),
-      reworks: "stories",
+      consent: () => ({ reason: "要件の合意（意図を決める判断）" }),
       ask: "G1",
     },
     {
@@ -167,11 +163,10 @@ export const THROUGH_STEPS: SkillSteps = {
       consent: (ctx) => {
         if (own(ctx, "design").every((event) => event.result !== "done") || own(ctx, "build").some((event) => event.result === "done")) return false;
         const reason = designConsent(designContext(ctx));
-        return reason === undefined ? false : { timing: "now", reason };
+        return reason === undefined ? false : { reason };
       },
       // 確認だけの回では止まらない
       enabled: () => false,
-      reworks: "design",
       ask: "G4",
     },
     {
@@ -196,8 +191,7 @@ export const THROUGH_STEPS: SkillSteps = {
         const pending = pendingConsent(ctx);
         return pending.changes.length > 0 || pending.items.length > 0 || pending.problem !== undefined;
       },
-      consent: () => ({ timing: "now", reason: "decisions・constraints の変更か、ユーザーが決める未決の事項がある" }),
-      reworks: "candidates",
+      consent: () => ({ reason: "decisions・constraints の変更か、ユーザーが決める未決の事項がある" }),
       ask: "G10",
       args: (ctx) => {
         if (ctx.positionOnly === true) return {};
@@ -214,7 +208,7 @@ export const THROUGH_STEPS: SkillSteps = {
       accepts: (ctx) => {
         if (ctx.cycle === undefined) return undefined;
         if (ctx.cycle.record.status !== "closed") return "サイクルを閉じていません（cycle close）";
-        return merged(ctx) ?? extraDocumentsProblem(ctx.cycle) ?? docReviewProblem(ctx.config, ctx.cycle.name, `docs review through ${ctx.cycle.name}`, true) ?? acceptanceProblem(ctx.config, ctx.cycle);
+        return extraDocumentsProblem(ctx.cycle) ?? docReviewProblem(ctx.config, ctx.cycle.name, `docs review through ${ctx.cycle.name}`, true) ?? acceptanceProblem(ctx.config, ctx.cycle);
       },
       args: declarationArgs,
       commands: (ctx) => [

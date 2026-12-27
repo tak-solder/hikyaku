@@ -1,4 +1,4 @@
-/** pr body — PR 本文に貼る事実の節をまとめて出す。同意の決定が足りなければ止める */
+/** pr body — PR 本文に貼る事実の節をまとめて出す */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,18 +8,16 @@ import { criteriaTable, isOpen, readCriteria } from "../lib/criteria-record.mts"
 import { docReviewSection } from "../lib/doc-review.mts";
 import { collectDiffFacts, factsUnit, renderFactsPr } from "../lib/diff-facts.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
-import { cycleTimeline, readLedger } from "../lib/ledger.mts";
+import { cycleTimeline, prSection, readLedger } from "../lib/ledger.mts";
 import { emit } from "../lib/output.mts";
 import { declarationArgs, premisesPrSection, premisesReview } from "../lib/premises.mts";
 import { cycleRefLine } from "../lib/refs.mts";
 import { register } from "../lib/registry.mts";
-import { consentProblem } from "../lib/steps/consent.mts";
 import { open } from "../lib/steps/directive.mts";
 import type { StepContext } from "../lib/steps/engine.mts";
 import { criteriaUnit, plannedCriteria } from "../lib/through-build.mts";
 import { draftPath } from "../lib/patch-agreement.mts";
 import { resolvePrBase, scopeFor } from "../lib/stack.mts";
-import { prSection } from "./ledger.mts";
 import { addGitExclude } from "../lib/progress.mts";
 
 /** PR の本文の下書き（pr create が作成後に消す）を git の除外に足す行 */
@@ -45,14 +43,10 @@ register({
     "",
     "  基準ごとの確認   build criteria の記録から作る表（サイクルと patch）",
     "  差分の事実       diff facts --format pr（サイクルと patch）",
-    "  宣言の変更       ledger premises --format pr（[app]・[[app.areas]] が変わったときだけ）",
-    "  未決事項         ledger pr-section <phase>（サイクルに属す作業単位だけ）",
+    "  宣言の変更       [app]・[[app.areas]] の変更と、それを拠り所にした受け入れ（変わったときだけ）",
+    "  未決事項         未解決の退け・マージの前に決める事項・期限を過ぎた事項（サイクルに属す作業単位だけ）",
     "  見直した決まり   docs review で決めたこと（サイクルと patch）",
     "  issue への参照   external ref <phase>（本文の末尾。patch には付けない）",
-    "",
-    "**マージの前にユーザーが同意する項目に決定が足りなければ、本文を出さずに終了コード 2 で止まります。**",
-    "判定は完了を記録するステップ（pr。patch は publish）が done を受け付けるかと同じで、直し方も同じ文面で返します。",
-    "PR を作ってから決定の不足に気づかないよう、本文を作る前に確かめるためです。",
     "",
     `出力は目印（${FACTS_BEGIN} と ${FACTS_END}）で囲みます。PR を作ったあとにレビューの指摘で直したら、`,
     "pr update-body <phase> [<cycle>] --pr <PR> --facts が、本文のうちこの目印の間だけを今の差分で作り直します。",
@@ -73,7 +67,7 @@ register({
     const composed = await composePrBody(args, operands[0], operands[1]);
     if (!composed.ok) {
       emit({ phase: composed.phase, ok: false, problem: composed.problem }, () => composed.problem);
-      throw new ValidationError(["マージの前にユーザーが同意する項目の決定が足りないので、本文を出しません"]);
+      throw new ValidationError(["PR を作る条件を満たしていないので、本文を出しません"]);
     }
     const body = [composed.criteria, composed.body].filter((part) => part !== undefined).join("\n\n");
     if (flagBoolean(args, "draft")) {
@@ -88,15 +82,15 @@ type ComposedBody =
   | { phase: string; ok: true; sections: { name: string; markdown: string }[]; body: string; criteria?: string }
   | { phase: string; ok: false; problem: string };
 
-/** 本文に貼る事実の節を、目印で囲んで組み立てる。同意の決定が足りなければ ok: false */
+/** 本文に貼る事実の節を、目印で囲んで組み立てる。PR を作る条件を満たさなければ ok: false */
 export async function composePrBody(args: ParsedArgs, phaseOperand: string | undefined, cycleOperand: string | undefined): Promise<ComposedBody> {
   const { phase, skill, ctx } = open(args, phaseOperand, cycleOperand);
   const gate = skill.steps.find((step) => (step.id === "pr" || step.id === "publish") && step.accepts !== undefined);
   if (gate === undefined) throw new HikyakuError(`${phase} には PR を作る手順がありません`);
 
-  // 通し実行の pr と patch の publish は、下書きの表とサイクルの終了も確かめる。本文を組み立てる時点ではどちらもまだなので、同意だけを見る
+  // 通し実行の pr と patch の publish の accepts は、下書きの表とサイクルの終了を確かめる。本文を組み立てる時点ではどちらもまだなので、確かめない
   const assembled = phase === "through" || isPatchPhase(phase);
-  const problem = assembled ? consentProblem(skill.skill)(ctx) : gate.accepts?.(ctx);
+  const problem = assembled ? undefined : gate.accepts?.(ctx);
   if (problem !== undefined) return { phase, ok: false, problem };
 
   const sections: { name: string; markdown: string }[] = [];
