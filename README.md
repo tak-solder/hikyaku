@@ -56,7 +56,7 @@ PR をマージする            → サイクルも閉じる
 - [ワークフロー](docs/workflow/README.md) — サイクルと patch で何が起き、どこで承認を求められるか
 - [設定](docs/configuration/config-file.md) — `.hikyaku.config` / [ドキュメントガイド](docs/configuration/documents.md) / [知見の置き場](docs/configuration/persistence.md) / [外部連携](docs/configuration/external.md)
 - [運用](docs/operations/multi-cycle.md) — 並行運用 / [トラブルシューティング](docs/operations/troubleshooting.md) / [CI](docs/operations/ci.md)
-- [リファレンス](docs/reference/cli.md) — CLI / [ディレクトリ構造](docs/reference/directory-layout.md) / [エージェント](docs/reference/agents-and-skills.md)
+- [リファレンス](docs/reference/cli.md) — CLI / [ディレクトリ構造](docs/reference/directory-layout.md) / [スキルとエージェント](docs/reference/agents-and-skills.md)
 - [v3 → v4 移行ガイド](docs/migration/v3-to-v4.md) / [v2 → v3 移行ガイド](docs/migration/v2-to-v3.md) / [v1 → v2 移行ガイド](docs/migration/v1-to-v2.md)
 
 ## 開発

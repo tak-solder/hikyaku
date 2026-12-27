@@ -39,7 +39,7 @@
 | ファイル | 役割 | 書き換えるのは |
 |---|---|---|
 | `document-guide.md` | 永続ドキュメントの所在と管理主体。無ければ Hikyaku は動かない | init と、文書を足したサイクル・patch |
-| `cycles.md` | サイクル索引。並行サイクル検出の起点 | `cycle new` / `cycle close` / `cycle depends` / `cycle link` / `external sync` |
+| `cycles.md` | サイクル索引。採番と、依存・重なりの判定はここから行う | `cycle new` / `cycle close` / `cycle depends` / `cycle link` / `external sync` |
 | `instructions.md` | このリポジトリで Hikyaku を回すときの手順・前提（任意） | サイクルと patch の永続化 |
 | `.hikyaku.local` | このチェックアウトで最後に作業したサイクル | `cycle use` |
 | `feedback/{YYYYMMDD}.md` | Hikyaku へのフィードバックの書き出し。中身を含まない記録の集計と起票の下書き。送るかはユーザーが決める | `feedback export` |
@@ -71,7 +71,7 @@ cycles/{NNN}-{slug}/
 
 `progress.jsonl` は、手順がどこまで進んだかの記録です。書くのは `hikyaku step`（report・restart・feedback）と、patch の記録を作る `patch start` だけで、スキルは書き換えません。PR を作ったあとの公開（publish）の記録だけは、コミットしない `progress.local.jsonl` に入ります。
 
-`decisions.jsonl` は、ユーザーが決めたことと、決めずに先へ進めたことを、いつ・誰が決めるかとともに残す記録です。書くのは CLI だけで、問いへの答えは `questions.md` から、同意はゲートの承認から写されます。
+`decisions.jsonl` は、ユーザーが決めたこと（問いへの答え・同意・異議への決定）と、あとの段でユーザーが決める事項（いつ決めるかつき）の記録です。書くのは CLI だけで、問いへの答えは `questions.md` から、同意はゲートの承認から写されます。
 
 v3 までのサイクルのディレクトリには、`tasklist.md`・`build-{NN}/`・`planning/progress.jsonl`・`design/progress.jsonl`・`patches/` などが残っています。閉じたサイクルの記録として残し、消す必要はありません。進行中のまま v4 に更新したサイクルの扱いは [v3 → v4 移行ガイド](../migration/v3-to-v4.md) にあります。
 

@@ -35,7 +35,7 @@ Hikyaku がなぜこの形をしているのか（永続ドキュメントとサ
 
 - [CLI リファレンス](reference/cli.md)
 - [ディレクトリとファイル](reference/directory-layout.md)
-- [エージェント](reference/agents-and-skills.md)
+- [スキルとエージェント](reference/agents-and-skills.md)
 
 ## 以前の版から移行する
 
