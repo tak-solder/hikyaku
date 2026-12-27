@@ -3,7 +3,7 @@
 import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
 import { isPatchPhase, type Phase } from "../lib/branch.mts";
 import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseRecordLines, readCriteria, readNotes, recordCriteria, unreported } from "../lib/criteria-record.mts";
-import { BUILD_RUN_EXCLUDE_LINE, compactAnswers, findRunId, parseAnswers, readBuildRun, writeBuildRun, type BuildRun } from "../lib/build-run.mts";
+import { BUILD_RUN_EXCLUDE_LINE, buildRunFile, compactAnswers, findRunId, parseAnswers, readBuildRun, writeBuildRun, type BuildRun } from "../lib/build-run.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { gitSync } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
@@ -22,7 +22,7 @@ import type { CycleContext } from "../lib/workspace.mts";
 /** 対象の作業単位。通し実行か patch */
 function target(args: ParsedArgs, operands: string[]): { phase: Phase; scope: Scope } {
   const phase = requirePhase(operands[0]);
-  if (phase !== "through" && !isPatchPhase(phase)) throw new HikyakuError(`through か patch-YYYYMM-slug を指定してください: ${phase}`, "フェーズごとの経路のビルドは builder が進めます。");
+  if (phase !== "through" && !isPatchPhase(phase)) throw new HikyakuError(`through か patch-YYYYMM-slug を指定してください: ${phase}`, "ビルドがあるのは、サイクル（through）と patch だけです。");
   const scope = scopeFor(args, phase, operands[1]);
   if (phase === "through" && scope.context === undefined) throw new HikyakuError("対象のサイクルを決められません");
   return { phase, scope };
@@ -54,7 +54,8 @@ register({
     "  --answer      止まった理由への答えを控えに足し、再開で渡す answers（動きと番号だけ。本文は控えを作業役が読む）と Run ID を出す（\"B1:レビュー=fix:Q13 の答えに沿う\"）",
     "  --resume      起動したときの args と、ここまでの答えと、Run ID を出す（文脈の圧縮や中断のあとに、同じ入力で再開するため）",
     "",
-    "起動の入力は .tmp/ に控えます。始めた実行が見つかるときに同じ形で作り直そうとすると、最初からやり直しになるので止めます。",
+    "起動の入力は .tmp/ に控えます。始めたビルドの控えがあるとき（実行が見つかる・基準のコミットから進んでいる・答えがある）に作り直そうとすると、",
+    "最初からやり直しになるので止めます。--resume で再開するか、--continuing で作業ツリーの続きから始めます。",
     "",
     "エージェントの数の見込みは、ユーザーに示すだけで止まりません。多いほうの見込みが [agents] build_limit を超えるときだけ、",
     "confirm: true を返し、始める前に尋ねます（既定では上限なし）。",
@@ -95,6 +96,18 @@ register({
     if (running !== undefined) throw new HikyakuError(`このビルドは始めています（${running}）`, "続けるなら --resume の args と Run ID で再開してください。ビルドの分け方を変えて作業ツリーの続きから始めるなら --continuing を付けます。");
     // 始めの基準は今のコミット（企画と設計の文書を、レビューする差分に入れない）。続きからなら、前の実行のコミットも見る
     const head = gitSync(scope.config.repoRoot, ["rev-parse", "HEAD"])?.trim();
+    // 実行の記録を読めなくても（別のセッション・記録の形が変わった）、控えの基準からコミットが進んでいるか、答えがあれば、始めたビルドがある。
+    // 作り直すと、答えが消えて基準のコミットが変わり、再開できなくなる
+    const begun = saved === undefined || continuing ? [] : [
+      ...(saved.args.base === head ? [] : [`基準のコミット ${saved.args.base.slice(0, 7)} から進んでいる`]),
+      ...(Object.keys(saved.answers).length === 0 ? [] : ["答えがある"]),
+    ];
+    if (begun.length > 0) {
+      throw new HikyakuError(
+        `始めたビルドの入力の控えがあります（${begun.join("、")}）: ${buildRunFile(unit)}`,
+        "同じセッションで続けるなら、--resume の args と、起動の結果か完了の通知にある Run ID で再開してください。別のセッションで再開できないときと、ビルドの分け方を変えるときは、--continuing を付けて作業ツリーの続きから始めます（控えの答えは消えます）。",
+      );
+    }
     const prBase = continuing ? (await resolvePrBase(scope)).ref : undefined;
     const base = prBase === undefined ? head : gitSync(scope.config.repoRoot, ["merge-base", "HEAD", prBase])?.trim();
     if (base === undefined || base === "") throw new HikyakuError("差分の基準のコミットを決められません", "企画と設計をコミットしてから実行してください。");
