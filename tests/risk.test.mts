@@ -140,6 +140,17 @@ test("touchedPaths: バッククォートで囲んだパスと glob を拾う", 
   assert.deepEqual(touchedPaths(markdown), ["scripts/lib/risk.mts", "src/auth/**", "package.json", "*.sql", "docs/a.md"]);
 });
 
+test("touchedPaths: 行番号を外して読み、パスの区切りの頭の括弧はパスの一部として読む", () => {
+  const markdown = "`src/api/routes.ts:40` と `src/a.ts:12-30`、`src/b.ts:7:3`、`package.json:5`。`src/(group)/page.tsx` と `app/(shop)/(cart)/**`、`(marketing)/about.tsx`";
+  assert.deepEqual(touchedPaths(markdown), ["src/api/routes.ts", "src/a.ts", "src/b.ts", "package.json", "src/(group)/page.tsx", "app/(shop)/(cart)/**", "(marketing)/about.tsx"]);
+  assert.equal(overlaps("src/(group)/**", "src/(group)/page.tsx", []), true);
+});
+
+test("touchedPaths: 行番号や括弧を許しても、呼び出し・時刻・ポート・キーは拾わない", () => {
+  const markdown = "`fn(a/b)` `Math.floor(x/2)` `render()` `list.map(f)` `foo(*args)` `10:30` `localhost:3000` `127.0.0.1:8080` `area:auth` `node:test` `key:40` `src/(a/b)/c.ts`";
+  assert.deepEqual(touchedPaths(markdown), []);
+});
+
 test("touchedPaths: 空白・URL・オプション・プレースホルダを含む語は、パスの形でも拾わない", () => {
   const markdown = "`cat src/a.ts` `https://example.com/a/b.md` `--paths=src/a/**` `area:<name>` `merge_gate` `[app]` `3.0.0` `v1.2`";
   assert.deepEqual(touchedPaths(markdown), []);

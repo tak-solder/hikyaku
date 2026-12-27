@@ -221,15 +221,20 @@ export function heavyAreasHit(declaration: AppDeclaration, patterns: string[], f
 
 /**
  * 文書がバッククォートで囲んだパスと glob。`/` か `*` を含むか、拡張子で終わるものを拾う。
+ * 末尾の行番号（`src/a.ts:40`・`:40-52`・`:40:7`）は外して読む。括弧は、パスの区切りの頭にあるもの（`src/(group)/page.tsx`）だけを
+ * パスの一部とし、呼び出しの形（`fn(a/b)`）は拾わない。
  * 空白を含むもの（コマンド）、オプション（`-` で始まる）、URL、変数・プレースホルダは拾わない
  */
 export function touchedPaths(markdown: string): string[] {
   const found: string[] = [];
   for (const match of markdown.matchAll(/`([^`\n]+)`/g)) {
-    const token = (match[1] ?? "").trim();
-    if (token === "" || /\s/.test(token)) continue;
-    if (token.startsWith("-") || token.includes("://")) continue;
-    if (/[$<>()|=:"']/.test(token)) continue;
+    const quoted = (match[1] ?? "").trim();
+    if (quoted === "" || /\s/.test(quoted)) continue;
+    if (quoted.startsWith("-") || quoted.includes("://")) continue;
+    const token = quoted.replace(/(?::\d+(?:-\d+)?){1,2}$/, "");
+    if (/[$<>|=:"']/.test(token)) continue;
+    // 区切りの頭の括弧（中に `/` を含まない）を除いても括弧が残るなら、パスではない
+    if (/[()]/.test(token.replace(/(?<=^|[/)])\([^()/]*\)/g, ""))) continue;
     // 版の番号（3.0.0・v1.2）は拡張子で終わる形でもパスではない
     if (/^v?\d+(\.\d+)+$/.test(token)) continue;
     if (!(token.includes("/") || token.includes("*") || /\.[A-Za-z0-9]+$/.test(token))) continue;
