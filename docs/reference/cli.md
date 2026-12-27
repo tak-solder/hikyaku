@@ -79,7 +79,6 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `config validate` | `.hikyaku.config` に書いた内容を確かめたいとき。ルートと各サイクルの設定の、存在しないキー（近いキーの候補つき）・型や範囲の誤り・廃止キー・書けない場所のキーをまとめて示す |
 | `docs validate` | ドキュメントガイドのパス（アンカー付きなら、その節）だけを確認したいとき |
 | `rules check` | パス指定の rule（`.claude/rules/`）を足したり直したりしたあと。glob が広すぎて本文が長い rule と、どのファイルにも一致しなくなった rule を見つける |
-| `areas dormant --paths <glob,...>` | 長く触られていなかった領域に変更を入れる前。変えるパスのうち休眠している領域と、結び付いた rule・ADR・constraints の項目を示す |
 
 ## ドキュメント
 

@@ -29,7 +29,6 @@ import "./commands/cycle.mts";
 import "./commands/context.mts";
 import "./commands/feedback.mts";
 import "./commands/rules.mts";
-import "./commands/areas.mts";
 import "./commands/validate.mts";
 import "./commands/external.mts";
 import "./commands/naming.mts";

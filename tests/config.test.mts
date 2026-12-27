@@ -231,27 +231,6 @@ test("設定: 不正な型・範囲外の値を既定値に落とさずエラー
   }
 });
 
-test("設定: [areas] dormant_days は既定 180、サイクル設定で上書きでき、正の整数でなければエラー", (t) => {
-  const directory = workspace(t, true);
-  const defaults = JSON.parse(succeeds(directory, "config", "--json"));
-  assert.deepEqual(defaults.areas, { dormantDays: 180 });
-
-  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[areas]\ndormant_days = 90\n');
-  assert.equal(JSON.parse(succeeds(directory, "config", "--json")).areas.dormantDays, 90);
-  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", "[areas]\ndormant_days = 30\n");
-  const cycle = JSON.parse(succeeds(directory, "config", "001", "--json"));
-  assert.equal(cycle.areas.dormantDays, 30);
-  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", "");
-
-  const invalid: [string, string, string][] = [["areas", "dormant_days", "0"], ["areas", "dormant_days", '"180"'], ["areas", "dormant_days", "-1"], ["areas", "dormant_days", "1.5"]];
-  for (const [table, key, value] of invalid) {
-    write(directory, ".hikyaku.config", `hikyaku_root = "docs/hikyaku"\n[${table}]\n${key} = ${value}\n`);
-    const result = cli(directory, "config", "--json");
-    assert.notEqual(result.status, 0, `${key} = ${value}`);
-    assert.match(result.stderr, new RegExp(key));
-  }
-});
-
 test("設定: [context] の limit は整数か、k / m の単位を付けた文字列で書ける", (t) => {
   const directory = workspace(t, true);
   for (const [value, tokens] of [['"0.4m"', 400_000], ['"250k"', 250_000], ["300000", 300_000]] as const) {

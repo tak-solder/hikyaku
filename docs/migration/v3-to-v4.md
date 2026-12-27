@@ -37,7 +37,7 @@ hikyaku config migrate             # 消す
 | `[data_integrity]` | PR が1本になり、途中のビルドだけがマージされることが無くなった |
 | `[consent]`、`[app] merge_gate` | 同意は、その場で取る（`merge_gate` は事後同意の条件だった） |
 | `[context] estimate_ratio`・`merge_ratio` | 上限は `limit` の1つになった |
-| `[agents] cycle_scanner`、`[metrics]`、`[rules]` | 使う仕組みが無くなった |
+| `[agents] cycle_scanner`、`[metrics]`、`[rules]`、`[areas]` | 使う仕組みが無くなった（`[[app.areas]]` は重い領域の宣言で、そのまま使える） |
 | `[conductor]` | conductor が無くなった |
 | `[pr] reviewers_skip` の `create`・`plan`・`architect`・`build`・`close`・`token-guide`・`conductor` | サイクルは `through` の1つになった |
 
@@ -90,7 +90,7 @@ Workflow を使えない環境（`disableWorkflows` を設定しているなど�
 
 CLI を自分のスクリプトから呼んでいる場合は、次のものが無くなったことに注意してください。
 
-- `next`、`tasklist`、`review`、`spike record`、`promotions`、`tokens`、`rules candidates`、`conductor`
+- `next`、`tasklist`、`review`、`spike record`、`promotions`、`tokens`、`rules candidates`、`areas dormant`、`conductor`
 - `ledger conductor-answer`・`ledger answers`・`ledger return-draft`、`ledger object --defer`、`ledger pr-section` の `--all`
 - `gate brief G8`、`step report` の `--loses`・`--findings`・`--adopted`、`step next` などの `--skill`
 - `start plan|architect|build-NN|close`（`start through` だけになった）、`cycle new` の `--profile`・`--spike`、`patch start` の `--cycle`

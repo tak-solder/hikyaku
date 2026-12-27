@@ -6,6 +6,7 @@
  *   - profile と、確認のゲート・中間レビュー・振り返り・validate のキー（承認は同意だけになった）
  *   - [review] のプロバイダ・回数・モデル（残るのは [review.security] triggers だけ）
  *   - [data_integrity]・[consent]・[metrics]・[rules]、[context] の割合、[agents] cycle_scanner
+ *   - [areas]（areas dormant と一緒に廃止。[[app.areas]] は別物で、現役）
  *   - [pr] reviewers_skip の、無くなった作業の種類
  *
  * ユーザーの設定ファイルなので、書き換えは最小にする。TOML を組み直さず、該当するテーブルと行だけを消し、
@@ -28,7 +29,7 @@ interface MigrationResult {
 const HEADER = /^\s*\[\[?\s*([A-Za-z0-9_.\- ]+?)\s*\]\]?\s*(#.*)?$/;
 
 /** テーブルごと廃止したもの */
-const RETIRED_TABLES = ["conductor", "data_integrity", "consent", "metrics", "rules"];
+const RETIRED_TABLES = ["conductor", "data_integrity", "consent", "metrics", "rules", "areas"];
 /** トップレベルの廃止したキー */
 const RETIRED_KEYS = [
   "profile", "codebase_survey_gate", "design_choice_gate", "architecture_gate", "plan_gate", "promotion_gate",

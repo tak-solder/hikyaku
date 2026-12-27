@@ -125,8 +125,6 @@ export interface ResolvedConfig {
   diff: DiffPatterns;
   /** [context] — ビルド1つを受け持つサブエージェントの文脈の上限 */
   context: ContextLimits;
-  /** [areas] — 領域が休眠しているとみなす期間 */
-  areas: AreasConfig;
   agents: AgentsConfig;
   user: UserConfig;
   /**
@@ -155,13 +153,6 @@ interface ContextLimits {
 }
 
 const DEFAULT_CONTEXT_LIMITS: ContextLimits = { limit: 600_000 };
-
-interface AreasConfig {
-  /** 最終変更からこの日数を超えた領域を休眠とみなす */
-  dormantDays: number;
-}
-
-const DEFAULT_AREAS: AreasConfig = { dormantDays: 180 };
 
 /** アプリケーションの状況の3軸（ADR risk-ceiling-table）。並びは軽い段から重い段 */
 export const EXPOSURES = ["personal", "internal", "public"] as const;
@@ -354,7 +345,6 @@ const REVIEWERS = stringList((value) =>
     : undefined,
 );
 
-const POSITIVE_INTEGER = integerAtLeast(1, "は正の整数で指定してください");
 
 const TOKEN_COUNT = valueSpec((value) =>
   parseTokenCount(value) === undefined
@@ -434,7 +424,6 @@ function buildConfigSchema(): TableSpec {
       assertion_markers: PATTERNS,
     }),
     context: tableSpec({ limit: TOKEN_COUNT }),
-    areas: tableSpec({ dormant_days: POSITIVE_INTEGER }),
     user: tableSpec({ engineer: BOOLEAN }),
     agents: tableSpec({
       build_limit: integerAtLeast(1, "は 1 以上で指定してください。上限を設けないなら、キーごと消してください"),
@@ -664,10 +653,6 @@ function parseTokenCount(value: unknown): number | undefined {
 
 function readContextLimits(table: TomlTable | undefined): ContextLimits {
   return { limit: parseTokenCount(table?.["limit"]) ?? DEFAULT_CONTEXT_LIMITS.limit };
-}
-
-function readAreasConfig(table: TomlTable | undefined): AreasConfig {
-  return { dormantDays: get<number>(table, "dormant_days") ?? DEFAULT_AREAS.dormantDays };
 }
 
 /** v3 以降で廃止したキー */
@@ -1061,7 +1046,6 @@ function finalize(
     boundaries: readBoundaries(readTable(merged, "boundaries")),
     diff: readDiffPatterns(readTable(merged, "diff")),
     context: contextLimits,
-    areas: readAreasConfig(readTable(merged, "areas")),
     user: { engineer },
     agents: { buildLimit: get<number>(readTable(merged, "agents"), "build_limit") },
     askAtCreate,
