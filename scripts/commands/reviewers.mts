@@ -13,6 +13,8 @@ register({
   name: "pr request-reviewers",
   summary: "設定（[pr] reviewers）に従って、作成した PR にレビュアーをアサインする",
   usage: "hikyaku pr request-reviewers <phase> [<cycle>] --pr <number|url> [--dry-run] [--root <path>] [--json]",
+  options: ["pr"],
+  maxOperands: 2,
   details: [
     "PR を作成した直後に、各スキルが呼びます。設定が空、またはこのフェーズのアサインが",
     "オフ（[pr] reviewers_skip）なら、gh を呼ばずに何もしません。",

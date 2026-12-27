@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { fenceMask, isNone } from "./markdown.mts";
 import { decideItem, nextItemId, openItem, readLedger, type DecideRecord, type LedgerItem, type OpenRecord } from "./ledger.mts";
 
-export interface AnsweredQuestion {
+interface AnsweredQuestion {
   /** Q3 */
   id: string;
   title: string;

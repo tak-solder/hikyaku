@@ -450,11 +450,11 @@ test("ledger list / step next / cycle status: 期限を過ぎた事項を示し�
   assert.equal(next.directive.notices.length, 1);
   assert.match(next.directive.notices[0] ?? "", new RegExp(`期限を過ぎた未決事項 ${gate.replace(".", "\\.")}`));
 
-  const status = json<{ ledger: { due: { id: string }[]; open: { id: string }[]; rejected: { id: string }[] } }>(directory, "cycle", "status", "001", "--no-fetch");
+  const status = json<{ ledger: { due: { id: string }[]; open: { id: string }[]; rejected: { id: string }[] } }>(directory, "cycle", "status", "001");
   assert.deepEqual(status.ledger.due.map((item) => item.id), [gate]);
   assert.deepEqual(status.ledger.open.map((item) => item.id).sort(), [close, gate].sort());
   assert.deepEqual(status.ledger.rejected.map((item) => item.id), [rejected]);
-  assert.match(succeeds(directory, "cycle", "status", "001", "--no-fetch"), /未決事項/);
+  assert.match(succeeds(directory, "cycle", "status", "001"), /未決事項/);
 
   // 決定を足すと due・open から消える
   succeeds(directory, "ledger", "decide", "through", gate, "001", "--decision", "decided", "--by", "user", "--input", "社内の利用者");
@@ -470,7 +470,7 @@ test("ledger list / step next / cycle status: 期限を過ぎた事項を示し�
   const broken = json<{ directive: { notices: string[] } }>(directory, "step", "next", "through", "001");
   assert.match(broken.directive.notices.join("\n"), /未決事項の記録を読めません/);
   assert.notEqual(cli(directory, "ledger", "list", "001").status, 0);
-  assert.match(json<{ ledger: { error?: string } }>(directory, "cycle", "status", "001", "--no-fetch").ledger.error ?? "", /JSON として読めません/);
+  assert.match(json<{ ledger: { error?: string } }>(directory, "cycle", "status", "001").ledger.error ?? "", /JSON として読めません/);
   const where = cli(directory, "step", "where", "001");
   assert.equal(where.status, 0);
   assert.doesNotMatch(where.stdout, /未決事項/);
@@ -481,7 +481,7 @@ test("ledger list / step next / cycle status: 期限を過ぎた事項を示し�
 
 test("cycle status: 記録が無ければ未決事項の節を出さない", (t) => {
   const directory = workspace(t, true);
-  assert.doesNotMatch(succeeds(directory, "cycle", "status", "001", "--no-fetch"), /未決事項/);
-  assert.deepEqual(json<{ ledger: { due: unknown[]; open: unknown[]; rejected: unknown[] } }>(directory, "cycle", "status", "001", "--no-fetch").ledger,
+  assert.doesNotMatch(succeeds(directory, "cycle", "status", "001"), /未決事項/);
+  assert.deepEqual(json<{ ledger: { due: unknown[]; open: unknown[]; rejected: unknown[] } }>(directory, "cycle", "status", "001").ledger,
     { due: [], open: [], rejected: [] });
 });

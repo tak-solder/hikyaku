@@ -15,6 +15,7 @@ register({
   name: "version",
   summary: "スクリプトのバージョンを表示する",
   usage: "hikyaku version",
+  options: [],
   details: "plugin.json の version を返します。--version でも同じ結果です。",
   run: () => {
     const version = pluginVersion();
@@ -26,9 +27,11 @@ register({
   name: "help",
   summary: "コマンドの一覧と使い方を表示する",
   usage: "hikyaku help [<command>]",
+  options: [],
+  maxOperands: 2,
   details: [
     "引数なしで全コマンドの一覧を表示します。",
-    "名前空間（cycle / tasklist など）を渡すとその配下の一覧を、",
+    "名前空間（cycle / step など）を渡すとその配下の一覧を、",
     "コマンド名を渡すと詳細を表示します。",
     "",
     "例:",

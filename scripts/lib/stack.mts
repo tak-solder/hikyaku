@@ -86,7 +86,7 @@ export function defaultBaseOf(config: ResolvedConfig): string | undefined {
   return config.baseBranch ?? defaultBranch(config.repoRoot);
 }
 
-export interface PrBase {
+interface PrBase {
   /** PR の base に渡すブランチ名 */
   base: string;
   /** ローカルで解決できる ref（git merge-base / git diff に渡す） */

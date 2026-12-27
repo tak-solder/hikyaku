@@ -11,6 +11,7 @@ register({
   name: "rules check",
   summary: "パス指定の rule（.claude/rules/）の広さと大きさを測り、効かなくなった rule を見つける",
   usage: "hikyaku rules check [--root <path>] [--json]",
+  options: [],
   details: [
     "rule ごとに、paths の glob に一致する追跡ファイルの数・一致率・本文の文字数と、",
     "掛け合わせた読み込み量（一致率 × 文字数）を返します。",

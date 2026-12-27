@@ -14,8 +14,8 @@ type Format = (typeof FORMATS)[number];
 register({
   name: "diff facts",
   summary: "サイクルか patch の差分から、テストの削除・スキップ・アサーション・設定の宣言の変更を事実として並べる",
-  usage: "hikyaku diff facts <through|patch-YYYYMM-slug> [<cycle>] [--format text|json|pr|security] [--since <コミット>] [--no-fetch] [--root <path>] [--json]",
-  options: ["format", "since", "no-fetch"],
+  usage: "hikyaku diff facts <through|patch-YYYYMM-slug> [<cycle>] [--format text|json|pr|security] [--since <コミット>] [--root <path>] [--json]",
+  options: ["format", "since"],
   maxOperands: 2,
   details: [
     "PR のマージ先（hikyaku pr base と同じ）と HEAD の merge-base から、作業ツリーまでを比べます。",

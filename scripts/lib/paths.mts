@@ -9,7 +9,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HikyakuError } from "./errors.mts";
 
 /** プラグインのルート（scripts/lib/ から2階層上） */
 export function pluginRoot(): string {
@@ -70,19 +69,3 @@ export function findHikyakuRoot(from: string = process.cwd()): string | undefine
   );
 }
 
-/** HIKYAKU_ROOT が実在し、マーカーを持つか検証する */
-export function assertHikyakuRoot(root: string): void {
-  if (!existsSync(root)) {
-    throw new HikyakuError(
-      `HIKYAKU_ROOT が存在しません: ${root}`,
-      "パスを確認するか、/hikyaku:init で初期化してください。",
-    );
-  }
-  const hasMarker = ROOT_MARKERS.some((marker) => existsSync(join(root, marker)));
-  if (!hasMarker) {
-    throw new HikyakuError(
-      `${root} は Hikyaku ワークスペースとして初期化されていません`,
-      "/hikyaku:init を実行してください。",
-    );
-  }
-}

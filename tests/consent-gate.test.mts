@@ -178,7 +178,7 @@ function started(t: TestContext): string {
   write(directory, "src/a.ts", "export const a = 1;\n");
   git(directory, "add", "-A");
   git(directory, "commit", "-qm", "x");
-  succeeds(directory, "start", "through", "001", "--no-fetch");
+  succeeds(directory, "start", "through", "001");
   return directory;
 }
 

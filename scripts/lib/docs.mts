@@ -12,21 +12,21 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { HikyakuError } from "./errors.mts";
-import { fenceMask, findTableByHeaders } from "./markdown.mts";
+import { fenceMask, findTableByHeaders, renderTable } from "./markdown.mts";
 
 /** Hikyaku が管理を担えるかどうか */
-export type DocOwnership = "hikyaku" | "repo" | "未作成" | "対象外";
+type DocOwnership = "hikyaku" | "repo" | "未作成" | "対象外";
 
-export const OWNERSHIP_VALUES: DocOwnership[] = ["hikyaku", "repo", "未作成", "対象外"];
+const OWNERSHIP_VALUES: DocOwnership[] = ["hikyaku", "repo", "未作成", "対象外"];
 
 /**
  * 採用レベル。
  *   required — 同等のリポジトリ固有ドキュメントがあれば代替可。なければ Hikyaku が作る
  *   optional — あれば利用するが、なくても Hikyaku は作らない
  */
-export type DocLevel = "required" | "optional";
+type DocLevel = "required" | "optional";
 
-export interface DocDefinition {
+interface DocDefinition {
   name: string;
   level: DocLevel;
   purpose: string;
@@ -42,7 +42,7 @@ export interface DocDefinition {
  * 機械で防げるものはコード（lint・テスト・ヘルパー・その場のコメント）に置く。
  * 判定の基準は skills/init/references/persistence.md が正。
  */
-export const DOC_DEFINITIONS: DocDefinition[] = [
+const DOC_DEFINITIONS: DocDefinition[] = [
   {
     name: "overview",
     level: "required",
@@ -92,7 +92,7 @@ export const RETIRED_DOCS: Record<string, string> = {
 };
 
 /** 廃止した論理名が残っているときの案内 */
-export const RETIRED_HINT =
+const RETIRED_HINT =
   "行を消すだけにせず、/hikyaku:init を実行して中身を振り分けてください（再発しても気づけない知見が混ざっていることがあります）";
 
 export interface DocEntry {
@@ -115,7 +115,7 @@ export const INDEX_MARKER = "hikyaku:docs";
 /** HIKYAKU_ROOT 直下で改名したファイル。[旧名, 新名]。validate と init の step が残存を検出する */
 export const RENAMED_FILES: [string, string][] = [["instruction.md", "instructions.md"]];
 
-export const GUIDE_HEADERS = ["論理名", "管理", "パス", "概要"];
+const GUIDE_HEADERS = ["論理名", "管理", "パス", "概要"];
 
 export function guidePath(hikyakuRoot: string): string {
   return join(hikyakuRoot, "document-guide.md");
@@ -263,7 +263,7 @@ export function loadGuide(hikyakuRoot: string): DocEntry[] {
   return parseGuide(readFileSync(path, "utf8"));
 }
 
-export interface GuideProblem {
+interface GuideProblem {
   entry: string;
   message: string;
 }
@@ -354,4 +354,31 @@ export function renderIndexBlock(entries: DocEntry[]): string {
     "編集は document-guide.md 側で行ってください。",
   );
   return lines.join("\n");
+}
+
+/** document-guide.md の雛形。既知の論理名をすべて「未作成」で並べる（当てはめるのは init スキル） */
+export function renderGuideScaffold(): string {
+  const rows = DOC_DEFINITIONS.map((d) => [
+    d.name,
+    "未作成",
+    "—",
+    d.level === "required" ? d.purpose : `（任意）${d.purpose}`,
+  ]);
+
+  return [
+    "# ドキュメントガイド",
+    "",
+    "このリポジトリの永続ドキュメントが、どこに、誰の管理で存在するかを宣言します。",
+    "Hikyaku はこのファイルを唯一の手がかりとして永続ドキュメントを読み書きします。",
+    "",
+    "| 管理 | 意味 |",
+    "| --- | --- |",
+    "| `hikyaku` | Hikyaku のテンプレートに従う。形式まで Hikyaku が決める |",
+    "| `repo` | 既存形式が正。Hikyaku は追記のみで、形式には手を出さない |",
+    "| `未作成` | まだ無い。次に必要になったとき Hikyaku が作成する |",
+    "| `対象外` | 意図的に持たない。理由を概要欄に書く |",
+    "",
+    renderTable(["論理名", "管理", "パス", "概要"], rows),
+    "",
+  ].join("\n");
 }

@@ -30,13 +30,10 @@ import type { ResolvedConfig } from "../config.mts";
 import { RESTART, type ProgressEvent, type StepResult } from "../progress.mts";
 import type { CycleContext } from "../workspace.mts";
 
-export type StepKind = "run" | "gate";
+type StepKind = "run" | "gate";
 
-/** 同意の時機。now はその場で取る同意で、手順から外さない */
-export type ConsentTiming = "now";
-
-/** その回の同意の判定。false は確認（enabled が false なら手順に入らない） */
-export type ConsentJudgement = { timing: ConsentTiming; reason: string } | false;
+/** その回の同意の判定。同意はその場（now）で取り、手順から外さない。false は確認（enabled が false なら手順に入らない） */
+type ConsentJudgement = { timing: "now"; reason: string } | false;
 
 /** 定義の条件・成果物を評価するときに渡すもの */
 export interface StepContext {
@@ -76,25 +73,18 @@ export interface StepDefinition {
   enabled?: (ctx: StepContext) => boolean;
   /** 完了に要る成果物（作業単位のディレクトリからの相対パス） */
   produces?: string[];
-  /** 成果物で判定できない完了の条件。成果物と同じ扱い */
-  evidence?: (ctx: StepContext) => boolean;
   /**
    * 完了に要る条件のうち、記録の欠けの判定には使わないもの。前から存在しうるファイルの
-   * 検査（document-guide.md が検証を通るか、など）に使う。produces / evidence は、後ろの
+   * 検査（document-guide.md が検証を通るか、など）に使う。produces は、後ろの
    * ステップにあれば記録の欠けとみなすので、前からあるファイルには使えない。
    * 満たさないなら、何が足りないかを返す
    */
   requires?: (ctx: StepContext) => string | undefined;
   /**
    * done（gate は approved）を報告するときだけ確かめる条件。完了したあとは見直さない（後の作業で崩れてよい
-   * 条件に使う。承認のあとに見直す条件は reopens に書く）。満たさないなら理由を返す
+   * 条件に使う）。満たさないなら理由を返す
    */
   accepts?: (ctx: StepContext) => string | undefined;
-  /**
-   * 承認の記録があっても、その承認では足りないときに理由を返す（gate だけ）。理由を返せば、承認は
-   * 無かったものとして現在地に戻る。G10 は、確認として受けた承認のあとに同意が要る変更が出たときに使う
-   */
-  reopens?: (ctx: StepContext, approval: ProgressEvent) => string | undefined;
   /**
    * ゲートで記録した事項を同意ゲートで退けたときの戻り先（そのゲートが承認した成果物を作る run ステップ）。
    * ゲートは done で報告し直せないため。省略したゲートは、それより前で最も近い run へ戻す（steps/consent.mts）。
@@ -141,10 +131,6 @@ export interface StepDefinition {
   declaresRisk?: boolean;
   /** 設定から解決して指示に添える値 */
   args?: (ctx: StepContext) => Record<string, unknown>;
-  /**
-   * directive の notices に足す行。手順の位置だけを読む経路では呼ばない
-   */
-  notices?: (ctx: StepContext) => string[];
 }
 
 export interface SkillSteps {
@@ -171,7 +157,7 @@ export interface SkillSteps {
   steps: StepDefinition[];
 }
 
-export type StepStatus = "complete" | "skipped" | "pending" | "off";
+type StepStatus = "complete" | "skipped" | "pending" | "off";
 
 export interface EvaluatedStep {
   definition: StepDefinition;
@@ -250,7 +236,7 @@ export function lintApproval(skill: Pick<SkillSteps, "skill" | "steps">): string
       }
       continue;
     }
-    for (const key of ["consent", "enabled", "reopens", "reworks"] as const) {
+    for (const key of ["consent", "enabled", "reworks"] as const) {
       if (definition[key] !== undefined) {
         problems.push(`${skill.skill}: ${definition.id} は gate でないのに ${key} を持っています（条件は when に書きます）`);
       }
@@ -259,11 +245,45 @@ export function lintApproval(skill: Pick<SkillSteps, "skill" | "steps">): string
   return problems;
 }
 
+/** 段階ごとの手順書1ファイルと、スキルの SKILL.md の上限（バイト）。圧縮のあとに付け直されるのは、スキルの先頭の約 5,000 トークンだけ */
+export const MANUAL_LIMIT = 8_000;
+/** SKILL.md と、段階ごとの手順書を合わせた上限（バイト）。通し実行でメインが読む量 */
+export const MANUAL_TOTAL_LIMIT = 32_000;
+
+/**
+ * 段階ごとに手順書をまとめたスキルの検査（step lint）。ステップごとの節があるか、1ファイルの大きさ、SKILL.md と合わせた大きさ。
+ * 大きさはファイルごとに1回だけ報告する。read は skills/ からのパスを受け、無ければ undefined を返す
+ */
+export function lintManual(skill: Pick<SkillSteps, "manual" | "steps">, read: (path: string) => string | undefined): string[] {
+  const manual = skill.manual;
+  if (manual === undefined) return [];
+  const problems: string[] = [];
+  const texts = new Map<string, string>();
+  for (const { id } of skill.steps) {
+    const file = manual[id];
+    if (file !== undefined && !texts.has(file)) texts.set(file, read(file) ?? "");
+    const text = file === undefined ? "" : (texts.get(file) as string);
+    if (!text.split("\n").some((line) => line.trim() === `## ${id}`)) problems.push(`skills/${file ?? "?"} に ${id} の節（## ${id}）がありません`);
+  }
+  // SKILL.md は、最初のステップの手順書と同じスキルのもの（patch はビルドの手順書をサイクルと共用する）
+  const first = manual[skill.steps[0]?.id ?? ""];
+  const main = first === undefined ? undefined : `${first.split("/")[0]}/SKILL.md`;
+  const sizes = new Map([...texts].map(([file, text]) => [file, Buffer.byteLength(text, "utf8")]));
+  if (main !== undefined) sizes.set(main, Buffer.byteLength(read(main) ?? "", "utf8"));
+  for (const [file, size] of sizes) {
+    if (size > MANUAL_LIMIT) problems.push(`skills/${file} が ${size} バイトです（1ファイルの上限は ${MANUAL_LIMIT}）`);
+  }
+  const total = [...sizes.values()].reduce((sum, size) => sum + size, 0);
+  if (total > MANUAL_TOTAL_LIMIT) {
+    problems.push(`skills/${main ?? "?"} と段階ごとの手順書の合計が ${total} バイトです（上限は ${MANUAL_TOTAL_LIMIT}）`);
+  }
+  return problems;
+}
+
 export function hasEvidence(definition: StepDefinition, ctx: StepContext): boolean {
   if (definition.produces !== undefined) {
     if (!definition.produces.every((path) => existsSync(join(ctx.unitDirectory, path)))) return false;
   }
-  if (definition.evidence !== undefined && !definition.evidence(ctx)) return false;
   return missingRequirement(definition, ctx) === undefined;
 }
 
@@ -273,8 +293,7 @@ export function missingRequirement(definition: StepDefinition, ctx: StepContext)
 }
 
 function hasAnyArtifact(definition: StepDefinition, ctx: StepContext): boolean {
-  const produced = (definition.produces ?? []).some((path) => existsSync(join(ctx.unitDirectory, path)));
-  return produced || (definition.evidence !== undefined && definition.evidence(ctx));
+  return (definition.produces ?? []).some((path) => existsSync(join(ctx.unitDirectory, path)));
 }
 
 export function evaluate(skill: SkillSteps, ctx: StepContext): Evaluation {
@@ -312,13 +331,8 @@ export function evaluate(skill: SkillSteps, ctx: StepContext): Evaluation {
           note: "差し戻されています。答えに沿って直してから、提示し直してください", revise: latest.event.input ?? "",
         };
       } else if (latest.event.result === "approved") {
-        const reopened = definition.reopens?.(ctx, latest.event);
-        if (reopened !== undefined) {
-          evaluated = { definition, status: "pending", event: latest.event, note: reopened, revise: undefined };
-        } else {
-          evaluated = { definition, status: "complete", event: latest.event, note: undefined, revise: undefined };
-          floor = latest.index;
-        }
+        evaluated = { definition, status: "complete", event: latest.event, note: undefined, revise: undefined };
+        floor = latest.index;
       } else {
         evaluated = { definition, status: "pending", event: latest.event, note: undefined, revise: undefined };
       }
@@ -367,7 +381,7 @@ export function evaluate(skill: SkillSteps, ctx: StepContext): Evaluation {
  * そのスキルの今回の手順が始まる位置（この位置より後の記録が有効）。
  * step restart の区切りがあればそこから
  */
-export function startOf(skill: Pick<SkillSteps, "skill">, events: ProgressEvent[]): number {
+function startOf(skill: Pick<SkillSteps, "skill">, events: ProgressEvent[]): number {
   return lastIndexOf(events, (event) => event.skill === skill.skill && event.result === RESTART);
 }
 

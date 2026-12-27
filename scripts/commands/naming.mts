@@ -16,6 +16,8 @@ register({
   name: "branch verify",
   summary: "今いるブランチを命名規則と突き合わせ、期待するブランチ名を返す",
   usage: "hikyaku branch verify <phase> [<cycle>] [--root <path>] [--json]",
+  options: [],
+  maxOperands: 2,
   details: [
     "  {prefix}{separator}{cycle}{separator}{phase}",
     "",
@@ -147,6 +149,8 @@ register({
   name: "pr title",
   summary: "テンプレートから PR タイトルを生成する",
   usage: "hikyaku pr title <phase> [<cycle>] [--build-title <text>] [--root <path>]",
+  options: ["build-title"],
+  maxOperands: 2,
   details: [
     "テンプレートは [pr] title で設定します。使える変数:",
     "",
@@ -180,6 +184,8 @@ register({
   name: "pr base",
   summary: "PR のマージ先ブランチを返す",
   usage: "hikyaku pr base <phase> [<cycle>] [--ref] [--root <path>] [--json]",
+  options: ["ref"],
+  maxOperands: 2,
   details: [
     "base_branch か、デフォルトブランチを返します。サイクルも patch も PR は1本で、ほかのブランチには積みません。",
     "",
@@ -213,6 +219,8 @@ register({
   name: "session title",
   summary: "テンプレートからセッション名を生成する",
   usage: "hikyaku session title <phase> [<cycle>] [--build-title <text>] [--root <path>]",
+  options: ["build-title"],
+  maxOperands: 2,
   details: [
     "テンプレートは [session] title で設定します。変数は pr title と共通です:",
     "",

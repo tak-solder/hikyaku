@@ -7,7 +7,7 @@
 node "${CLAUDE_PLUGIN_ROOT}/scripts/hikyaku.mts" init --root {HIKYAKU_ROOT} --dry-run
 ```
 
-- [ ] v1 の除外設定（`retrospective.md` など）が `{HIKYAKU_ROOT}/.gitignore` に残っていると警告されたら、
+- [ ] サイクルの文書と記録を git の管理から外す除外設定があると警告されたら（どの `.gitignore` の何行目かが示される）、
   ユーザーに削除を提案する
   - `.gitignore` が除外するのは `.hikyaku.local`（最後に作業したサイクルを記録するローカル専用ファイル）と
     `feedback/`（`feedback export` の書き出し）だけ。

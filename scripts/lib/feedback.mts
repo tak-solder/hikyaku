@@ -16,6 +16,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ResolvedConfig } from "./config.mts";
+import { localDate } from "./dates.mts";
 import { gitSync } from "./git.mts";
 import { readProgress, PROGRESS_FILE, RESTART, type ProgressEvent } from "./progress.mts";
 import { PATCHES_DIR } from "./patch.mts";
@@ -25,13 +26,13 @@ export const FEEDBACK_DIR = "feedback";
 /** 書き出しが読む欄。ここに無い欄（input / reason / pr / session など）は集計に渡さない */
 export type FeedbackEvent = Pick<ProgressEvent, "at" | "skill" | "step" | "result" | "hikyaku">;
 
-export interface StepCount {
+interface StepCount {
   skill: string;
   step: string;
   count: number;
 }
 
-export interface GateWait {
+interface GateWait {
   skill: string;
   step: string;
   count: number;
@@ -138,8 +139,7 @@ export function collectFeedback(config: Pick<ResolvedConfig, "hikyakuRoot">): Fe
 
 /** YYYYMMDD（ローカル時刻） */
 export function feedbackDate(now: Date = new Date()): string {
-  const pad = (value: number): string => String(value).padStart(2, "0");
-  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+  return localDate(now).replaceAll("-", "");
 }
 
 export function feedbackPath(hikyakuRoot: string, date: string): string {

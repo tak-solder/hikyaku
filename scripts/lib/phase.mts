@@ -8,10 +8,11 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { CycleRecord } from "./cycles.mts";
+import { readProgress } from "./progress.mts";
 
-export type DerivedPhase = "planning" | "designing" | "building" | "legacy" | "closed" | "abandoned";
+type DerivedPhase = "planning" | "designing" | "building" | "legacy" | "closed" | "abandoned";
 
-export interface CycleState {
+interface CycleState {
   phase: DerivedPhase;
   /** 次に作る文書。undefined なら、その段階の文書は揃っている */
   resumeAt: string | undefined;
@@ -25,9 +26,20 @@ const DESIGN_DELTA_PATH = "design/design-delta.md";
  * （tasklist.md・build-NN/・差し戻しの記録を読む処理は、ここ1か所だけに置く）
  */
 export function isLegacyCycle(cycleDirectory: string): boolean {
+  // v4 の手順の記録があれば、v4 で進めているサイクル。残さない文書（build-01/ など）が紛れても v3 の経路とは読まない
+  // （pr の報告が、残さない文書として挙げる）
+  if (startedThrough(cycleDirectory)) return false;
   if (existsSync(join(cycleDirectory, "tasklist.md")) || existsSync(join(cycleDirectory, "return.md"))) return true;
   if (existsSync(join(cycleDirectory, "design", "progress.jsonl"))) return true;
   return existsSync(cycleDirectory) && readdirSync(cycleDirectory).some((name) => /^build-\d{2,}$/.test(name));
+}
+
+function startedThrough(cycleDirectory: string): boolean {
+  try {
+    return readProgress(cycleDirectory).some((event) => event.skill === "through");
+  } catch {
+    return false;
+  }
 }
 
 /** closed / abandoned は保存された status をそのまま返す（導出できないため） */
@@ -40,6 +52,25 @@ export function deriveState(cycleDirectory: string, record: CycleRecord): CycleS
 }
 
 export const LEGACY_NOTICE = "v3 までの経路で設計かビルドを始めたサイクルです。v4 では進められないので、v3 で終えてください";
+
+/**
+ * v4 の手順で進められないサイクルなら、その案内。作成時の版のメジャーが 2 以下（版の記録が無いものを含む）か、
+ * v3 の経路で設計かビルドを始めたサイクルが当たる。start・step next・step report・step where は、この1つの判定を使う
+ */
+export function legacyCycleMessage(cycle: { name: string; directory: string; record: Pick<CycleRecord, "hikyaku"> } | undefined): string | undefined {
+  if (cycle === undefined) return undefined;
+  const version = cycle.record.hikyaku;
+  const major = Number.parseInt(version.split(".")[0] ?? "", 10);
+  if (!Number.isInteger(major) || major < 3) {
+    const label = version === "" ? "作成時の版が記録されていない版" : `v${version}`;
+    return [
+      `サイクル ${cycle.name} は ${label} で作成されています。v4 の手順では扱いません。`,
+      "v2 で始めたサイクルは v2 のまま終えてください（docs/migration/v2-to-v3.md）。",
+    ].join("\n");
+  }
+  if (isLegacyCycle(cycle.directory)) return `サイクル ${cycle.name} は、${LEGACY_NOTICE}（docs/migration/v3-to-v4.md）。`;
+  return undefined;
+}
 
 /** 状態に対応する次の実行コマンドの案内。スキルは HIKYAKU_ROOT を引数に取らないので、渡すのはサイクルだけ */
 export function suggestFor(state: CycleState, cycle: string): string {

@@ -55,14 +55,14 @@ test("docEntries: コードブロックの中の ## は項目にせず、同じ�
 
 test("docs review: 変えたファイルを指すものと、再評価条件に当たりうるものだけを並べる", (t) => {
   const directory = changed(t);
-  const review = JSON.parse(succeeds(directory, "docs", "review", "through", "001", "--no-fetch", "--json")) as { candidates: { key: string; hits: string[]; conditionHit: boolean }[] };
+  const review = JSON.parse(succeeds(directory, "docs", "review", "through", "001", "--json")) as { candidates: { key: string; hits: string[]; conditionHit: boolean }[] };
   assert.deepEqual(review.candidates.map((candidate) => [candidate.key, candidate.conditionHit]), [
     ["docs/constraints.md#保存", false],
     ["docs/adr/20260101-serialize.md", false],
     ["docs/adr/20260102-count.md", true],
   ], "無関係なもの・前から superseded のもの・今回足したものは並べない");
   assert.match(review.candidates[2]?.hits.join() ?? "", /再評価条件の語.*保存、仕組/);
-  const text = succeeds(directory, "docs", "review", "through", "001", "--no-fetch");
+  const text = succeeds(directory, "docs", "review", "through", "001");
   assert.match(text, /2\. 更新は1件ずつ行う[\s\S]*文1: 次の状態を別に作り[\s\S]*外の前提: 履歴は 10 万件[\s\S]*再評価条件: 毎秒/);
 });
 
@@ -74,10 +74,10 @@ test("docs review: 全件を決め、直すと決めた文書が変わるまで�
   succeeds(directory, "cycle", "close", "001");
   write(directory, ".tmp/hikyaku-pr-through.md", "| 基準 | 確認 |\n|---|---|\n| US-1.1 | t |\n\nビルドの実行: Workflow（エージェント 3 体）\n");
   const report = () => cli(directory, "step", "report", "through", "pr", "001", "--result", "done").stderr;
-  const record = (text: string) => cliInput(directory, text, {}, "docs", "review", "through", "001", "--record", "--no-fetch");
+  const record = (text: string) => cliInput(directory, text, {}, "docs", "review", "through", "001", "--record");
   assert.match(report(), /見直していません.*docs review through 001-test/);
   assert.match(record("1: そのまま — x").stderr, /先に --record を付けずに/);
-  succeeds(directory, "docs", "review", "through", "001", "--no-fetch");
+  succeeds(directory, "docs", "review", "through", "001");
   assert.match(record("3: そのまま — 再評価条件: 当たっていない").stderr, /1 件のうち、いまのコードと照らした場所が 0 件[\s\S]*文1: 毎回数える/, "読まずに残させない");
   assert.match(record("3: そのまま — 再評価条件: 当たっていない。照合: src/count.ts:99").stderr, /無い場所です: src\/count\.ts:99/);
   assert.match(record("3: そのまま — 再評価条件: 当たっていない。照合: ../x.ts:1").stderr, /無い場所です/);
@@ -96,13 +96,13 @@ test("docs review: 全件を決め、直すと決めた文書が変わるまで�
   edit("docs/constraints.md", "  - 10 万件", "  - 100 万件");
   edit("docs/adr/20260101-serialize.md", "status: implemented", "status: superseded");
   assert.equal(report(), "");
-  assert.match(succeeds(directory, "docs", "review", "through", "001", "--no-fetch"), /3\. 数は保存しない.*→ そのまま/, "並べ直しても、決めたことは残る");
-  assert.match(succeeds(directory, "pr", "body", "through", "001", "--no-fetch"), /## 見直した既存の決まり[\s\S]*\*\*置き換える\*\* 更新は1件ずつ行う/);
+  assert.match(succeeds(directory, "docs", "review", "through", "001"), /3\. 数は保存しない.*→ そのまま/, "並べ直しても、決めたことは残る");
+  assert.match(succeeds(directory, "pr", "body", "through", "001"), /## 見直した既存の決まり[\s\S]*\*\*置き換える\*\* 更新は1件ずつ行う/);
 });
 
 test("docs review: 今回の答えで前提の種類が変わったものは、語が違い、ファイルが変わっていなくても並べる", (t) => {
   const directory = changed(t);
-  const keys = () => (JSON.parse(succeeds(directory, "docs", "review", "through", "001", "--no-fetch", "--json")) as { candidates: { key: string; hits: string[] }[] }).candidates;
+  const keys = () => (JSON.parse(succeeds(directory, "docs", "review", "through", "001", "--json")) as { candidates: { key: string; hits: string[] }[] }).candidates;
   const found = () => keys().find((candidate) => candidate.key === "docs/constraints.md#接続");
   write(directory, `${CYCLE}/planning/questions.md`, "### Q2: 別の拠点からどう使うか\n示した案: a 端末を VPN で入れる\n**回答**:\n");
   assert.equal(found(), undefined, "まだ答えの無い問いは数えない");

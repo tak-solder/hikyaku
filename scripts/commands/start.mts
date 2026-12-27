@@ -27,6 +27,8 @@ register({
   name: "start",
   summary: "サイクルを進める冒頭の準備（作業サイクルの記録・ブランチ・状態・セッション名）をまとめて行う",
   usage: "hikyaku start through [<cycle>] [--keep-branch] [--build-title <text>] [--dry-run] [--root <path>] [--json]",
+  options: ["keep-branch", "build-title"],
+  maxOperands: 2,
   writes: true,
   details: [
     "/hikyaku:cycle の冒頭で、次を順に行います。",
@@ -127,7 +129,6 @@ register({
       },
       () => {
         const lines = [...header(), `状態: ${phaseLabel(state)}`];
-        for (const notice of fit.notices) lines.push(`注意: ${notice}`);
         if (revisits.length > 0) lines.push("期日の過ぎた・近い再評価条件（このサイクルで扱うかをユーザーに尋ねる）:", ...revisits.map((revisit) => `  - ${revisitLine(revisit)}`));
         if (revisitProblem !== undefined) lines.push(`! 再評価条件の期日を読めませんでした: ${revisitProblem}`);
         lines.push(

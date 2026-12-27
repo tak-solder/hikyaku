@@ -32,7 +32,7 @@ const SECTION = "受け入れたこと";
 // ---------------------------------------------------------------------------
 // 「受け入れたこと」の節
 
-export interface AcceptedLine {
+interface AcceptedLine {
   /** リポジトリルートからの相対パス */
   source: string;
   /** 項目の1行目（1始まり） */
@@ -43,7 +43,7 @@ export interface AcceptedLine {
   premises: string[];
 }
 
-export interface AcceptedProblem {
+interface AcceptedProblem {
   source: string;
   line: number;
   message: string;
@@ -241,7 +241,7 @@ export function persistentAcceptances(config: ResolvedConfig): { lines: Accepted
 // ---------------------------------------------------------------------------
 // 記録の受け入れ
 
-export interface LedgerAcceptance {
+interface LedgerAcceptance {
   cycle: string;
   id: string;
   unit: string;
@@ -257,7 +257,7 @@ export interface LedgerAcceptance {
  * （未決も含む: 事後同意を待つ受け入れも見直しの対象）、objection はユーザーが受け入れたもの（consented）。
  * どちらも拠り所（premises）を持つものだけ。読めないサイクルの記録は problems に出して続ける
  */
-export function ledgerAcceptances(config: ResolvedConfig): { items: LedgerAcceptance[]; problems: string[] } {
+function ledgerAcceptances(config: ResolvedConfig): { items: LedgerAcceptance[]; problems: string[] } {
   const items: LedgerAcceptance[] = [];
   const problems: string[] = [];
   for (const record of loadCycles(config.hikyakuRoot)) {
@@ -290,7 +290,7 @@ export function ledgerAcceptances(config: ResolvedConfig): { items: LedgerAccept
 // ---------------------------------------------------------------------------
 // 宣言の差分
 
-export interface DeclarationChanges {
+interface DeclarationChanges {
   /** 比べた基準 */
   bases: { ref: string; commit: string }[];
   /** 変わった参照（app.<key> / area:<name>） */
@@ -424,7 +424,7 @@ export function declarationChanges(config: ResolvedConfig, from?: string): Decla
 // ---------------------------------------------------------------------------
 // 見直しの対象
 
-export interface PremisesReview {
+interface PremisesReview {
   changes: DeclarationChanges;
   /** 変わった参照を拠り所にした記録の受け入れ */
   ledger: LedgerAcceptance[];
@@ -438,7 +438,7 @@ function touches(premises: string[], changed: string[]): boolean {
   return premises.some((premise) => changed.includes(premise.trim()));
 }
 
-export function problemLine(problem: AcceptedProblem): string {
+function problemLine(problem: AcceptedProblem): string {
   return `${problem.source}:${problem.line}: ${problem.message}`;
 }
 

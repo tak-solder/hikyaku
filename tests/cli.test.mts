@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pluginVersion } from "../scripts/lib/paths.mts";
-import { addTables, cli, repository, snapshot, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
+import { addTables, cli, cliWith, repository, snapshot, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
 import { githubRepositoryOf } from "../scripts/lib/github.mts";
 
 test("CLI: version・help は成功し、引数なし・不明なコマンドは終了コード 1", (t) => {
@@ -71,6 +71,23 @@ test("CLI: init は .gitignore に無い除外の行だけを足す（先頭の 
   write(negated, "docs/hikyaku/.gitignore", ".hikyaku.local\n!feedback/\n");
   const kept = JSON.parse(succeeds(negated, "init", "--root", "docs/hikyaku", "--json"));
   assert.equal(kept.files.find((file: { path: string }) => file.path.endsWith(".gitignore")).status, "skip");
+});
+
+test("CLI: init は、サイクルの文書と記録を git の管理から外す除外設定だけを知らせる", (t) => {
+  const directory = workspace(t);
+  const issues = (): string[] => JSON.parse(succeeds(directory, "init", "--root", "docs/hikyaku", "--dry-run", "--json")).repoConfigIssues;
+  // 関係のない行（名前の一部が重なるだけ）は拾わない
+  write(directory, "docs/hikyaku/.gitignore", ".hikyaku.local\nfeedback/\nbuild-output/\nretrospective.md\n");
+  write(directory, ".gitignore", "node_modules/\nbuild-*/\n");
+  assert.deepEqual(issues(), []);
+
+  write(directory, "docs/hikyaku/.gitignore", ".hikyaku.local\nfeedback/\nbuild-output/\nquestions.md\n");
+  write(directory, ".gitignore", "*.jsonl\n");
+  const found = issues();
+  assert.equal(found.length, 2, found.join("\n"));
+  assert.ok(found.some((issue) => /docs\/hikyaku\/\.gitignore:4 の「questions\.md」が、サイクルの文書と記録（.*planning\/questions\.md など）/.test(issue)), found.join("\n"));
+  assert.ok(found.some((issue) => /^\.gitignore:1 の「\*\.jsonl」/.test(issue)), found.join("\n"));
+  assert.doesNotMatch(found.join("\n"), /build-output|close-cycle|retrospective/);
 });
 
 test("CLI: 正規化するとリポジトリルートになる init のパスを拒否する", (t) => {
@@ -145,6 +162,18 @@ test("CLI: オプションを宣言したコマンドは不明なオプション
   assert.ok(existsSync(join(directory, "docs/hikyaku/cycles/001-test/decisions.jsonl")));
 });
 
+test("CLI: cycle close は綴りを誤ったオプションを黙って無視せず、closed にしない", (t) => {
+  const directory = workspace(t, true);
+  const before = snapshot(directory);
+  const typo = cli(directory, "cycle", "close", "001", "--staus", "abandoned");
+  assert.equal(typo.status, 1);
+  assert.match(typo.stderr, /不明なオプションです: --staus/);
+  assert.match(typo.stderr, /--status closed\|abandoned/);
+  assert.deepEqual(snapshot(directory), before);
+  // 位置引数の多すぎも、黙って捨てない
+  assert.match(cli(directory, "cycle", "status", "001", "002").stderr, /余分な引数があります: "002"/);
+});
+
 test("CLI: validate は正常時 0、不整合は JSON と終了コード 2、対象の誤指定は 1", (t) => {
   const directory = workspace(t, true);
   assert.equal(JSON.parse(succeeds(directory, "validate", "--json")).ok, true);
@@ -176,6 +205,70 @@ test("CLI: validate は手編集されたサイクル間の循環依存を検出
   const result = cli(directory, "validate", "--json");
   assert.equal(result.status, 2);
   assert.match(result.stderr, /サイクル間の依存に循環/);
+});
+
+test("CLI: validate は slug やディレクトリ名で書かれた依存の循環も検出する", (t) => {
+  const directory = workspace(t, true);
+  succeeds(directory, "cycle", "new", "second", "--depends", "001");
+  const path = join(directory, "docs/hikyaku/cycles.md");
+  const lines = readFileSync(path, "utf8").split("\n");
+  const index = lines.findIndex((line) => /^\| 001\s*\|/.test(line));
+  const cells = (lines[index] as string).split("|");
+  cells[8] = " 002-second ";
+  lines[index] = cells.join("|");
+  write(directory, "docs/hikyaku/cycles.md", lines.join("\n"));
+  const result = cli(directory, "validate", "--json");
+  assert.equal(result.status, 2);
+  const loops = JSON.parse(result.stdout).problems.filter((problem: { message: string }) => /循環/.test(problem.message));
+  assert.equal(loops.length, 1);
+  assert.match(loops[0].message, /001 → 002 → 001/);
+});
+
+/** cycles.md に、同じ ID で slug の違う行を足す（並行するサイクルのマージの衝突を両方残して解いた形） */
+function duplicateCycleRow(directory: string): void {
+  const path = join(directory, "docs/hikyaku/cycles.md");
+  const lines = readFileSync(path, "utf8").split("\n");
+  const index = lines.findIndex((line) => /^\| 001\s*\|/.test(line));
+  assert.ok(index >= 0);
+  lines.splice(index + 1, 0, (lines[index] as string).replace(/\| test\s*\|/, "| other |"));
+  write(directory, "docs/hikyaku/cycles.md", lines.join("\n"));
+  write(directory, "docs/hikyaku/cycles/001-other/planning/user-stories.md");
+}
+
+test("CLI: 同じ ID の行が2つあっても、cycle close・link・depends は指したサイクルの行だけを書き換える", (t) => {
+  const directory = workspace(t, true);
+  duplicateCycleRow(directory);
+  succeeds(directory, "cycle", "new", "third");
+  const cycles = (): { slug: string; status: string; external: string; dependsOn: string[] }[] =>
+    JSON.parse(succeeds(directory, "cycle", "list", "--json")).cycles;
+
+  succeeds(directory, "cycle", "link", "001-other", "--external", "https://github.com/o/r/issues/12");
+  succeeds(directory, "cycle", "depends", "001-other", "--on", "002");
+  succeeds(directory, "cycle", "close", "001-other", "--status", "abandoned");
+  const [first, other] = cycles();
+  assert.deepEqual([first?.slug, first?.status, first?.external, first?.dependsOn], ["test", "active", "", []]);
+  assert.deepEqual([other?.slug, other?.status, other?.dependsOn], ["other", "abandoned", ["002"]]);
+  assert.match(other?.external ?? "", /#12/);
+});
+
+test("CLI: validate は同じ ID のサイクルが複数あることを報告する", (t) => {
+  const directory = workspace(t, true);
+  duplicateCycleRow(directory);
+  const result = cli(directory, "validate", "--json");
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /ID 001 のサイクルが複数あります（001-test・001-other）/);
+});
+
+test("CLI: cycle new・cycle close の日付は UTC ではなくローカルの日付", (t) => {
+  const directory = workspace(t, true);
+  // UTC+14 と UTC-12。どの時刻に実行しても、少なくとも片方は UTC の日付と違う
+  for (const zone of ["Pacific/Kiritimati", "Etc/GMT+12"]) {
+    const expected = new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(new Date());
+    const created = JSON.parse(cliWith(directory, { TZ: zone }, "cycle", "new", "zone", "--dry-run", "--json").stdout);
+    assert.equal(created.cycle.started, expected, zone);
+    const closed = JSON.parse(cliWith(directory, { TZ: zone }, "cycle", "close", "001", "--status", "abandoned", "--dry-run", "--json").stdout);
+    assert.equal(closed.cycle.finished, expected, zone);
+  }
 });
 
 test("CLI: 閉じたサイクルの設定に残った bp_max は履歴として許し、進行中のサイクルでは作業を止める", (t) => {

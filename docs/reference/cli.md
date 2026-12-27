@@ -87,7 +87,6 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 |---|---|
 | `docs list` | 登録されている永続ドキュメントの一覧と管理主体を見たいとき |
 | `docs link` | ドキュメントを追加・移動したあと、AGENTS.md の索引を再生成するとき |
-| `docs scaffold` | ガイドの雛形が欲しいとき（通常は `init` が呼ぶ） |
 | `docs review <through\|patch-…> [<cycle>]` | 永続化の段で、今回の変更で古くなりうる既存の ADR と `constraints` を並べ、1件ずつ決めたことを記録する（`--record`）とき |
 | `context <through\|patch-…> [<cycle>]` | サイクルか patch で読むべきドキュメントの候補を知りたいとき |
 
@@ -118,8 +117,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 
 | コマンド | いつ使うか |
 |---|---|
-| `patch start [<slug>]` | patch を始めるとき・再開するとき（通常は `/hikyaku:patch` が呼ぶ）。対象を決め、ブランチと記録を作る。切る元でも patch でもないブランチに居れば、作らずに終了コード 2 で止まる |
-| `patch resolve [<slug>]` | `patch start` が決める対象だけを、書き込まずに確かめたいとき |
+| `patch start [<slug>]` | patch を始めるとき・再開するとき（通常は `/hikyaku:patch` が呼ぶ）。対象を決め、ブランチと記録を作る。切る元でも patch でもないブランチに居れば、作らずに終了コード 2 で止まる。`--dry-run` で、決まる対象だけを書き込まずに確かめられる |
 | `patch prune --before <YYYYMM>` | PR を作った古い月の patch の記録をまとめて消すとき |
 
 `patch prune` が消すのは `{HIKYAKU_ROOT}/patches/` の下だけです。PR を作った記録が無いものと、いま居るブランチの patch は消さずに一覧に出します。消したあとのコミットと PR は自分で行います。

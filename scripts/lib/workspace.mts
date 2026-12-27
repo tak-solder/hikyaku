@@ -18,7 +18,7 @@ import { readLocalState } from "./local.mts";
 import { warn } from "./output.mts";
 
 /** 対象サイクルをどう決めたか。スキルが根拠を表示できるようにする */
-export type CycleSource = "explicit" | "branch" | "local" | "single-active";
+type CycleSource = "explicit" | "branch" | "local" | "single-active";
 
 export interface CycleContext {
   record: CycleRecord;
@@ -27,7 +27,7 @@ export interface CycleContext {
   source: CycleSource;
 }
 
-export interface ResolveOptions {
+interface ResolveOptions {
   /**
    * サイクルごとのブランチ命名規則。[branch] はサイクル側で上書きできるため、
    * 1つの規則ではなくレコードを受け取る関数で受け取る
@@ -53,7 +53,7 @@ export interface ResolveOptions {
  * どれでも決まらなければ候補を挙げてエラーにする。ここはユーザーに尋ねる場面であって、
  * スクリプトが推測してよい場面ではない（誤ると別サイクルへコミットする）。
  */
-export function resolveCycle(
+function resolveCycle(
   hikyakuRoot: string,
   key: string | undefined,
   options: ResolveOptions = {},
@@ -181,7 +181,7 @@ export function describeSource(source: CycleSource): string {
   return "唯一の進行中サイクル";
 }
 
-export interface OpenedCycle {
+interface OpenedCycle {
   /** サイクル固有設定を重ねた設定 */
   config: ResolvedConfig;
   context: CycleContext;

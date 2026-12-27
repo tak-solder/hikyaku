@@ -48,10 +48,10 @@ export const HARMS: Harm[] = ["高", "中"];
 export const OBJECTION_DECISIONS: Decision[] = ["consented", "decided"];
 
 /** 「誰が」: user / ai:<phase>。4.0.0 より前の記録には supervisor（廃止した監督）もあり、読むだけは読む */
-export type Who = "user" | `ai:${string}`;
+type Who = "user" | `ai:${string}`;
 
 /** 廃止した監督。以前の記録の who・by に残る */
-export const SUPERVISOR = "supervisor";
+const SUPERVISOR = "supervisor";
 
 export interface OpenRecord {
   record: "open";
@@ -113,7 +113,7 @@ export interface DecideRecord {
   hikyaku?: string;
 }
 
-export type LedgerRecord = OpenRecord | DecideRecord;
+type LedgerRecord = OpenRecord | DecideRecord;
 
 const LABELS: JsonlLabels = {
   writer: "decisions.jsonl は hikyaku ledger だけが追記します。",
@@ -194,7 +194,7 @@ export function assertDecider(item: Pick<OpenRecord, "id" | "who">, by: Who, inp
  */
 export const APP_KEYS = ["exposure", "data", "impact", "merge_gate"];
 
-export type Premise =
+type Premise =
   | { kind: "app"; key: string }
   | { kind: "area"; name: string }
   | { kind: "constraints"; anchor: string }
@@ -232,7 +232,7 @@ export function parsePremises(raw: string): string[] {
 // ---------------------------------------------------------------------------
 // いつ
 
-export type When =
+type When =
   | { kind: "now" }
   | { kind: "phase"; phase: string }
   | { kind: "gate"; gate: string; unit: string }
@@ -264,7 +264,7 @@ function requireUnit(raw: string): string {
 }
 
 /** ゲートの ID（G1〜・P1〜）を持つスキル */
-export function gateOwners(gate: string): SkillSteps[] {
+function gateOwners(gate: string): SkillSteps[] {
   return SKILL_STEPS.filter((skill) => skill.steps.some((step) => step.kind === "gate" && step.id === gate));
 }
 
@@ -320,7 +320,7 @@ export function formatWhen(when: When): string {
 }
 
 /** 保存済みの「いつ」を読む（参照先は検査しない。記録した時点で検査済み） */
-export function readWhen(stored: string): When | undefined {
+function readWhen(stored: string): When | undefined {
   if (stored === "now") return { kind: "now" };
   if (stored === "close") return { kind: "close" };
   if (stored.startsWith("phase:")) return { kind: "phase", phase: stored.slice(6) };
@@ -458,7 +458,7 @@ export function isHighObjection(item: Pick<LedgerItem, "open">): boolean {
  * consented）。拠り所の前提は、記録するとき（ledger open / object）に求める。決定では前提を足せないので、
  * ここで求めると前提の無い事項を受け入れで片づける手段が無くなる
  */
-export function objectionSettled(item: LedgerItem): boolean {
+function objectionSettled(item: LedgerItem): boolean {
   const latest = item.latest;
   if (latest === undefined || latest.by !== "user") return false;
   if (latest.decision === "decided") return true;
@@ -547,7 +547,7 @@ export function undecidedConsentItems(items: LedgerItem[]): LedgerItem[] {
 // ---------------------------------------------------------------------------
 // 期限
 
-export type Timing = "pending" | "due" | "overdue";
+type Timing = "pending" | "due" | "overdue";
 
 export interface CycleTimeline {
   /** cycles.md の status が active か */
@@ -681,7 +681,7 @@ export function timingOf(item: LedgerItem, timeline: CycleTimeline): Timing {
   return mergeTiming(when.unit, timeline);
 }
 
-export interface TimedItem extends LedgerItem {
+interface TimedItem extends LedgerItem {
   timing: Timing;
 }
 

@@ -48,31 +48,31 @@ export function checkExternalTarget(value: string, where: string): ExternalTarge
 }
 
 /** [user] 承認するユーザーについての宣言 */
-export interface UserConfig {
+interface UserConfig {
   /** コードや技術の選択を判断できるか（既定 true）。false なら、問いとゲートの提示を平易な言葉で行うよう案内する */
   engineer: boolean;
 }
 
 /** [agents] */
-export interface AgentsConfig {
+interface AgentsConfig {
   /** サイクルと patch のビルドで、使いうるエージェントがこの数を超えるなら始める前に尋ねる。undefined は上限なし */
   buildLimit: number | undefined;
 }
 
 /** セキュリティ専任のレビューを足すかを AI が見るときの、既定の判定基準。config で丸ごと置き換えられる */
-export const DEFAULT_SECURITY_TRIGGERS = `- 個人情報・秘密情報を扱う（氏名/住所/連絡先/生年月日、パスワード、トークン、APIキー）
+const DEFAULT_SECURITY_TRIGGERS = `- 個人情報・秘密情報を扱う（氏名/住所/連絡先/生年月日、パスワード、トークン、APIキー）
 - 認証・認可（ログイン、セッション、権限判定、アクセス制御）
 - 決済（支払い、カード情報、請求、返金）`;
 
-export const DEFAULT_PR_TITLE = "[hikyaku] {cycle}: {phase} {title}";
+const DEFAULT_PR_TITLE = "[hikyaku] {cycle}: {phase} {title}";
 
 /** レビュアーのアサインをオフにできる単位。PR を作るスキルに対応する（through はサイクル） */
 export const REVIEWER_SKIP_TARGETS = ["init", "through", "patch"] as const;
 export type ReviewerSkipTarget = (typeof REVIEWER_SKIP_TARGETS)[number];
 /** セッション名の既定。空文字にするとセッション名を変更しない */
-export const DEFAULT_SESSION_TITLE = "{cycle} {phase} {title}";
-export const DEFAULT_BRANCH_PREFIX = "hikyaku";
-export const DEFAULT_BRANCH_SEPARATOR = "/";
+const DEFAULT_SESSION_TITLE = "{cycle} {phase} {title}";
+const DEFAULT_BRANCH_PREFIX = "hikyaku";
+const DEFAULT_BRANCH_SEPARATOR = "/";
 
 const DEFAULT_NAMING: BranchNaming = {
   prefix: DEFAULT_BRANCH_PREFIX,
@@ -150,26 +150,26 @@ export interface ResolvedConfig {
  * [context] — ビルド1つを受け持つサブエージェントの文脈の上限。設計の報告に添える見込み（--peak）がこれを超えたら、
  * ビルドを分け直すまで先へ進めない。どこまでを1体に任せるかは品質と費用の方針なので、ユーザーが決める
  */
-export interface ContextLimits {
+interface ContextLimits {
   limit: number;
 }
 
-export const DEFAULT_CONTEXT_LIMITS: ContextLimits = { limit: 600_000 };
+const DEFAULT_CONTEXT_LIMITS: ContextLimits = { limit: 600_000 };
 
-export interface AreasConfig {
+interface AreasConfig {
   /** 最終変更からこの日数を超えた領域を休眠とみなす */
   dormantDays: number;
 }
 
-export const DEFAULT_AREAS: AreasConfig = { dormantDays: 180 };
+const DEFAULT_AREAS: AreasConfig = { dormantDays: 180 };
 
 /** アプリケーションの状況の3軸（ADR risk-ceiling-table）。並びは軽い段から重い段 */
 export const EXPOSURES = ["personal", "internal", "public"] as const;
 export const DATA_WEIGHTS = ["none", "internal", "personal-or-secret"] as const;
 export const IMPACTS = ["low", "medium", "high"] as const;
-export type Exposure = (typeof EXPOSURES)[number];
-export type DataWeight = (typeof DATA_WEIGHTS)[number];
-export type Impact = (typeof IMPACTS)[number];
+type Exposure = (typeof EXPOSURES)[number];
+type DataWeight = (typeof DATA_WEIGHTS)[number];
+type Impact = (typeof IMPACTS)[number];
 
 export interface AppAxes {
   exposure: Exposure;
@@ -202,7 +202,7 @@ export interface Boundaries {
   internal: string[];
 }
 
-export interface LoadOptions {
+interface LoadOptions {
   /** --root で明示指定された HIKYAKU_ROOT */
   root?: string | undefined;
   /** サイクル固有設定を重ねる場合、そのサイクルのディレクトリ */
@@ -443,7 +443,7 @@ function buildConfigSchema(): TableSpec {
 }
 
 /** 宣言に照らした問題1件 */
-export interface SchemaProblem {
+interface SchemaProblem {
   /** 問題のキーの位置。トップレベルからのキー名の並びで、テーブル配列の中は添字 */
   path: (string | number)[];
   /** unknown = 宣言に無いキー / invalid = 型の誤り・範囲外 */
@@ -504,7 +504,7 @@ function unknownKeyHint(key: string, spec: TableSpec): string {
 }
 
 /** 綴りの近いキー名。大文字小文字とハイフン・アンダースコアの違いは同じとみなす */
-export function nearestKey(key: string, names: string[]): string | undefined {
+function nearestKey(key: string, names: string[]): string | undefined {
   const normalize = (name: string): string => name.toLowerCase().replaceAll("-", "_");
   const limit = key.length >= 6 ? 2 : 1;
   let best: { name: string; distance: number } | undefined;
@@ -651,7 +651,7 @@ function readDiffPatterns(table: TomlTable | undefined): DiffPatterns {
  * トークン数の指定。整数（250000）か、k / m の単位を付けた文字列（"250k"・"1.2m"）で書ける。
  * 引用符の無い 250k は TOML として不正なので、単位を付けるときは文字列にする
  */
-export function parseTokenCount(value: unknown): number | undefined {
+function parseTokenCount(value: unknown): number | undefined {
   if (typeof value === "number") return Number.isInteger(value) && value > 0 ? value : undefined;
   if (typeof value !== "string") return undefined;
   const match = /^\s*(\d+(?:\.\d+)?)\s*([kKmM]?)\s*$/.exec(value);

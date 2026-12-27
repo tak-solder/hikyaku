@@ -307,7 +307,7 @@ test("directive: 節を指して登録した constraints は、アンカーを�
 
 test("directive: サイクルに属さない patch の P1 には異議の指示が載らない（解釈）", (t) => {
   const directory = workspace(t);
-  const resolved = JSON.parse(succeeds(directory, "patch", "resolve", "fix-typo", "--json")) as { phase: string; unitDirectory: string };
+  const resolved = JSON.parse(succeeds(directory, "patch", "start", "fix-typo", "--keep-branch", "--dry-run", "--json")) as { phase: string; unitDirectory: string };
   write(directory, `.tmp/hikyaku-pr-${resolved.phase}.md`, "- [ ] P-1.1: x\n");
   const step = (id: string, ...extra: string[]) => {
     const result = cli(directory, "step", "report", resolved.phase, id, "--result", "done", ...extra, "--json");

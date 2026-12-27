@@ -318,7 +318,7 @@ test("設定: ルート設定の [app]・[[app.areas]]・[boundaries] を読み�
   assert.match(text, /害「中」まで/);
   assert.match(text, /重い領域 auth\s+src\/auth\/\*\*（impact=high）/);
   assert.match(text, /external\s+api\/\*\*/);
-  assert.match(text, /この版では検査と表示だけで、ゲートの判定にはまだ使わない/);
+  assert.match(text, /設計に同意（G4）が要るかの判定に使う/);
 });
 
 test("設定: 廃止した [app] merge_gate は読み飛ばして警告し、config migrate で消せる", (t) => {

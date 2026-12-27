@@ -22,12 +22,12 @@ import { appendJsonl, readJsonl } from "./jsonl.mts";
 
 export const PROGRESS_FILE = "progress.jsonl";
 /** コミットしない記録（publish）。git の除外に入れる */
-export const LOCAL_PROGRESS_FILE = "progress.local.jsonl";
+const LOCAL_PROGRESS_FILE = "progress.local.jsonl";
 
 export type StepResult = "done" | "skipped" | "approved" | "rejected" | "failed";
 export const STEP_RESULTS: StepResult[] = ["done", "skipped", "approved", "rejected", "failed"];
 /** 以前の版の記録にある結果（セッションの切り替え）。読むだけで、報告はできない。完了にも失敗にも数えない */
-export type LegacyResult = "handover";
+type LegacyResult = "handover";
 const LEGACY_RESULTS: string[] = ["handover" satisfies LegacyResult];
 
 /**
@@ -54,8 +54,8 @@ export interface ProgressEvent {
   /** ゲートでのユーザーの答え */
   input?: string;
   /**
-   * ゲートの承認の種類（その回の consent が now なら consent）。承認したあとに同意が要る変更が出たとき、
-   * 確認として受けた承認では足りないと分かるように残す（G10）。無い記録は種類が分からない
+   * ゲートの承認の種類（その回の consent が now なら consent）。その承認が同意だったか確認だったかを残す。
+   * 無い記録は種類が分からない
    */
   approval?: "consent" | "confirm";
   /** step restart で始めた回の種類（init の migrate）。スキルが定義で読む */
@@ -75,9 +75,9 @@ export interface ProgressEvent {
   pr?: string;
   /** PR を作ったあとの修正の記録（step feedback）が拾った指摘の出どころ（レビューコメントの URL など） */
   sources?: string[];
-  /** 報告した時点のメインセッションのコンテキスト（#68）。計測できなければ記録しない */
+  /** 以前の版が書いた、報告した時点のメインセッションのコンテキスト。読めるように残すだけで、新しくは書かない */
   context?: number;
-  /** 計測できなかった理由 */
+  /** 以前の版が書いた、計測できなかった理由。新しくは書かない */
   contextUnavailable?: string;
   /** CLAUDE_CODE_SESSION_ID */
   session?: string;

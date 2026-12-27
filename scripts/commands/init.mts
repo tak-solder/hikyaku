@@ -6,12 +6,12 @@ import { flagBoolean, flagString } from "../lib/args.mts";
 import { ASK_KEYS, EXTERNAL_TARGETS } from "../lib/config.mts";
 import { LOCAL_FILE } from "../lib/local.mts";
 import { cyclesPath, renderCyclesFile } from "../lib/cycles.mts";
-import { guidePath } from "../lib/docs.mts";
+import { guidePath, renderGuideScaffold } from "../lib/docs.mts";
 import { HikyakuError } from "../lib/errors.mts";
+import { gitSync } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
 import { repoRelative, repoRoot } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
-import { renderGuideScaffold } from "./docs.mts";
 
 interface PlannedFile {
   path: string;
@@ -29,6 +29,8 @@ register({
   name: "init",
   summary: "HIKYAKU_ROOT の雛形（設定・cycles.md・document-guide.md）を生成する",
   usage: "hikyaku init --root <path> [--dry-run] [--json]",
+  options: [],
+  maxOperands: 1,
   writes: true,
   details: [
     "生成するファイル（既存のものは決して上書きしません）:",
@@ -45,9 +47,9 @@ register({
     "設定を置ける場所はリポジトリルートとサイクルディレクトリの2箇所だけです。",
     "{HIKYAKU_ROOT}/.hikyaku.config は作りません（読み込まれません）。",
     "",
-    ".gitignore が除外するのは .hikyaku.local と feedback/ の2行だけです。サイクル文書はすべて",
-    "コミット対象にします。close-cycle が別セッションで retrospective.md を素材として",
-    "読むため、まとめて除外すると読めなくなります。"
+    ".gitignore が除外するのは .hikyaku.local と feedback/ の2行だけです。サイクルの文書と記録は",
+    "すべてコミット対象にします。引き継ぎをコミットした文書と記録で行うためで、除外する設定",
+    "（リポジトリのほかの .gitignore を含む）が見つかれば、その行を示します。"
   ].join("\n"),
   run: ({ args, operands }) => {
     const root = repoRoot();
@@ -77,7 +79,7 @@ register({
     const repoConfigIssues = [
       ...inspectRepoConfig(repoConfigPath, rel),
       ...inspectStaleWorkspaceConfig(hikyakuRoot),
-      ...inspectGitignore(join(hikyakuRoot, ".gitignore")),
+      ...inspectIgnored(root, rel),
     ];
 
     const planned: PlannedFile[] = [
@@ -184,27 +186,47 @@ function planGitignore(path: string): PlannedFile {
   return { path, content: `${source}${separator}\n${renderGitignore(missing)}`, status: "append" };
 }
 
+/** サイクルと patch が残す文書と記録（HIKYAKU_ROOT からの相対パス。名前は例） */
+const KEPT_SAMPLES = [
+  "cycles.md",
+  "document-guide.md",
+  "cycles/001-example/planning/user-stories.md",
+  "cycles/001-example/planning/questions.md",
+  "cycles/001-example/design/design-delta.md",
+  "cycles/001-example/design/contracts.md",
+  "cycles/001-example/progress.jsonl",
+  "cycles/001-example/decisions.jsonl",
+  "patches/202601/example/progress.jsonl",
+  "patches/202601/example/decisions.jsonl",
+];
+
 /**
- * v1 が生成した .gitignore の除外設定を検出する。
+ * サイクルの文書と記録を git の管理から外す除外設定を見つける。
  *
- * v1 は retrospective.md / test-spec.md / design-questions.md を除外していた。
- * v2 では close-cycle が別セッションで retrospective.md を昇格素材として読むため、
- * 除外されたままだと学びが永久に昇格しない。init は既存行を消さないので、報告する。
+ * 引き継ぎはコミットした文書と記録で行うので、除外されていると、別のセッションやマシンから続きを再開できない。
+ * init は既存の行を消さないので、報告する。行の文字列では判定せず（`build-output/` のような関係のない行を拾わないように）、
+ * 残す文書の例を git check-ignore に渡して、実際に外れるものだけを挙げる
  */
-function inspectGitignore(path: string): string[] {
-  if (!existsSync(path)) return [];
-  const stale = ["retrospective.md", "test-spec.md", "design-questions.md", "build-", "questions.md"];
-  const lines = readFileSync(path, "utf8")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("#") && line !== LOCAL_FILE)
-    .filter((line) => stale.some((entry) => line.includes(entry)));
-  if (lines.length === 0) return [];
-  return [
-    `${path}: v1 の除外設定が残っています（${lines.join(", ")}）。` +
-      "v2 ではサイクル文書をすべてコミット対象にします。とくに retrospective.md を" +
-      "除外したままだと close-cycle が昇格素材として読めません。削除を検討してください",
-  ];
+function inspectIgnored(root: string, rel: string): string[] {
+  const paths = KEPT_SAMPLES.map((sample) => `${rel}/${sample}`);
+  // 1件も当たらなければ終了コード 1（gitSync は undefined を返す）
+  const output = gitSync(root, ["check-ignore", "--no-index", "-v", ...paths]);
+  if (output === undefined) return [];
+  const found = new Map<string, string>();
+  for (const line of output.split("\n")) {
+    const match = /^(.*):(\d+):([^\t]*)\t(.*)$/.exec(line);
+    if (!match) continue;
+    const [, source, number, pattern, path] = match as unknown as [string, string, string, string, string];
+    // 否定のパターン（!）に当たったものは、除外されていない
+    if (pattern.startsWith("!")) continue;
+    const key = `${source}:${number} の「${pattern}」`;
+    if (!found.has(key)) found.set(key, path);
+  }
+  return [...found].map(
+    ([where, path]) =>
+      `${where}が、サイクルの文書と記録（${path} など）を git の管理から外します。` +
+      "引き継ぎはコミットした文書と記録で行うので、除外したままだと別のセッションから続きを再開できません。この行の削除を検討してください",
+  );
 }
 
 /**
@@ -324,8 +346,8 @@ function renderRepoConfig(hikyakuRoot: string): string {
  * HIKYAKU_ROOT の .gitignore。
  *
  * 除外するのは作業の栞（.hikyaku.local）とフィードバックの書き出し（feedback/）だけ。包括パターンは書かない。
- * サイクル文書はすべてコミット対象で、とくに retrospective.md は close-cycle が
- * 別セッションから昇格素材として読むため、除外すると読めなくなる。
+ * サイクルの文書と記録はすべてコミット対象。引き継ぎをコミットした文書と記録で行うので、除外すると
+ * 別のセッションから続きを再開できなくなる。
  */
 function renderGitignore(entries: IgnoredEntry[] = IGNORED_ENTRIES): string {
   return entries.flatMap((entry) => [`# ${entry.comment}`, entry.line, ""]).join("\n");
