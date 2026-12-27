@@ -18,7 +18,7 @@ import { open } from "../lib/steps/directive.mts";
 import type { StepContext } from "../lib/steps/engine.mts";
 import { criteriaUnit, plannedCriteria } from "../lib/through-build.mts";
 import { draftPath } from "../lib/patch-agreement.mts";
-import { resolvePrBase, scopeFor } from "../lib/stack.mts";
+import { resolvePrBase, scopeFor } from "../lib/scope.mts";
 import { prSection } from "./ledger.mts";
 import { addGitExclude } from "../lib/progress.mts";
 

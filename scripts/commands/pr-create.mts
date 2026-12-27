@@ -10,7 +10,7 @@ import { ghErrorText } from "../lib/gh-failure.mts";
 import { ghRest, prRef } from "../lib/github.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
-import { requirePhase, scopeFor } from "../lib/stack.mts";
+import { requirePhase, resolvePrBase, scopeFor } from "../lib/scope.mts";
 import { composePrBody, FACTS_BEGIN, FACTS_END, replaceGenerated } from "./pr-body.mts";
 
 /**
@@ -80,13 +80,13 @@ register({
   name: "pr create",
   summary: "サイクルや patch の Draft PR を作る（同じ向きで開いている PR があれば作らずに返す）",
   usage:
-    "hikyaku pr create <phase> [<cycle>] --base <branch> --body-file <path> [--build-title <text>] [--dry-run] [--root <path>] [--json]",
+    "hikyaku pr create <phase> [<cycle>] --body-file <path> [--base <branch>] [--build-title <text>] [--dry-run] [--root <path>] [--json]",
   options: ["base", "body-file", "build-title"],
   maxOperands: 2,
   writes: true,
   details: [
     "<phase> は init / through（サイクル）/ patch-YYYYMM-slug です。head はいま居るブランチで、命名規則のブランチ（branch verify の expected）でなければ止めます。",
-    "push してから実行してください。base は pr baseの値を渡します。タイトルは pr title と同じ規則（--build-title は patch の依頼の要約）で決めます。",
+    "push してから実行してください。--base を省くと、pr base と同じマージ先（base_branch か、デフォルトブランチ）を使います。タイトルは pr title と同じ規則（--build-title は patch の依頼の要約）で決めます。",
     "",
     "GitHub の REST（gh api）で作るので、gh の GraphQL が使えない環境（Claude Code のクラウドのセッションなど）でも",
     "動きます。作る前に、同じ head と base で開いている PR を探し、あれば作らずにそれを返します（created: false）。",
@@ -106,11 +106,14 @@ register({
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
-    const { config, cycle, context } = scopeFor(args, phase, operands[1]);
-    const base = flagString(args, "base");
-    if (base === undefined || base.trim() === "") {
-      throw new HikyakuError("--base に PR のマージ先を指定してください", "hikyaku pr base <phase> <cycle> の値を渡します。");
+    const scope = scopeFor(args, phase, operands[1]);
+    const { config, cycle, context } = scope;
+    const given = flagString(args, "base");
+    // 空の値は、省略ではなく渡し損ね（$(...) の失敗など）なので、既定に倒さずに止める
+    if (given !== undefined && given.trim() === "") {
+      throw new HikyakuError("--base の値が空です", "省略すると、hikyaku pr base と同じマージ先（base_branch か、デフォルトブランチ）を使います。");
     }
+    const base = given ?? (await resolvePrBase(scope)).base;
     const dryRun = flagBoolean(args, "dry-run");
     // --dry-run は作らないので、本文のファイルが無くてもよい（作る前に、開いている PR を確かめるだけに使える）
     const bodyFile = flagString(args, "body-file");

@@ -13,7 +13,7 @@ import { register } from "../lib/registry.mts";
 import { CURRENT_SESSION_VARIABLE } from "../lib/session.mts";
 import { pluginVersion } from "../lib/paths.mts";
 import { splitList } from "../lib/rules.mts";
-import { requirePhase, resolvePrBase, scopeFor, type Scope } from "../lib/stack.mts";
+import { requirePhase, resolvePrBase, scopeFor, type Scope } from "../lib/scope.mts";
 import { readStdin } from "../lib/stdin.mts";
 import { CLI } from "../lib/steps/directive.mts";
 import { buildInput, criteriaUnit, estimateAgents, patchBuildInput, plannedCriteria } from "../lib/through-build.mts";

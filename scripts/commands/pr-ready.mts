@@ -6,7 +6,7 @@ import { ghRest, isGraphqlUnavailable, markReadyRest, parseRestPull, prRef, run 
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { shellQuote } from "../lib/shell.mts";
-import { requirePhase, scopeFor } from "../lib/stack.mts";
+import { requirePhase, scopeFor } from "../lib/scope.mts";
 
 register({
   name: "pr ready",

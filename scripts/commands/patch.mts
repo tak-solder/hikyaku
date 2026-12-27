@@ -8,12 +8,12 @@ import { loadConfig } from "../lib/config.mts";
 import { normalizeSlug } from "../lib/cycles.mts";
 import { CRITERIA_EXCLUDE_LINE } from "../lib/criteria-record.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
-import { defaultBranch, gitSync, listKnownBranches, listRemoteBranches } from "../lib/git.mts";
+import { gitSync, listKnownBranches, listRemoteBranches } from "../lib/git.mts";
 import { emit, table } from "../lib/output.mts";
 import { currentMonth, currentPatchPhase, PATCHES_DIR, patchRecordExists, patchUnitDirectory } from "../lib/patch.mts";
 import { addGitExclude, readProgress } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
-import { resolvableRef, scopeFor, verifyBranch } from "../lib/stack.mts";
+import { defaultBaseOf, resolvableRef, scopeFor, verifyBranch } from "../lib/scope.mts";
 import { currentEvents } from "../lib/steps/engine.mts";
 import { PATCH_STEPS } from "../lib/steps/patch.mts";
 import { DRAFT_EXCLUDE_LINE } from "./pr-body.mts";
@@ -39,7 +39,7 @@ async function resolvePatch(args: ParsedArgs, slug: string | undefined) {
 
   const scope = scopeFor(args, phase, undefined);
   const { config } = scope;
-  const base = config.baseBranch ?? defaultBranch(config.repoRoot);
+  const base = defaultBaseOf(config);
   const start = { name: base, ref: base === undefined ? undefined : await resolvableRef(config.repoRoot, base) };
   const branch = branchName(config.branch, phase);
   const unit = join(config.hikyakuRoot, patchUnitDirectory(phase) as string);
@@ -64,7 +64,6 @@ async function resolvePatch(args: ParsedArgs, slug: string | undefined) {
     branch,
     startPoint: start.name ?? null,
     startPointRef: start.ref ?? null,
-    baseBranch: base ?? null,
     unitDirectory: relative(config.repoRoot, unit),
     conflict,
     remoteUnavailable,

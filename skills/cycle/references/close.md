@@ -72,8 +72,7 @@ PR の本文:
 このステップの記録はコミットされないので、ここではコミットも push もしない。
 
 ```bash
-HK pr base through C
-HK pr create through C --base <上の出力> --body-file .tmp/hikyaku-pr-through.md --json
+HK pr create through C --body-file .tmp/hikyaku-pr-through.md --json
 HK pr ready through C --pr <URL> && HK pr request-reviewers through C --pr <URL>
 ```
 

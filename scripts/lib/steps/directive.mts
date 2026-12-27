@@ -15,7 +15,7 @@ import { cycleTimeline, noticeLines, readLedger, summarize } from "../ledger.mts
 import { pluginRoot } from "../paths.mts";
 import { readProgress, type StepResult } from "../progress.mts";
 import { CURRENT_SESSION_VARIABLE } from "../session.mts";
-import { requirePhase, scopeFor } from "../stack.mts";
+import { requirePhase, scopeFor } from "../scope.mts";
 import { legacyCycleMessage } from "../phase.mts";
 import type { CycleContext } from "../workspace.mts";
 import { allowedResults, consentOf, type Evaluation, type SkillSteps, type StepContext, type StepDefinition } from "./engine.mts";

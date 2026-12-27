@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { isPatchPhase, isPhase, type Phase } from "../lib/branch.mts";
 import type { ResolvedConfig } from "../lib/config.mts";
-import { scopeFor } from "../lib/stack.mts";
+import { scopeFor } from "../lib/scope.mts";
 import { docRef, loadGuide, type DocEntry } from "../lib/docs.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { emit, table } from "../lib/output.mts";

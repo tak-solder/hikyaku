@@ -9,7 +9,7 @@ import { emit } from "../lib/output.mts";
 import { deriveState, phaseLabel } from "../lib/phase.mts";
 import { register } from "../lib/registry.mts";
 import { dueRevisits, revisitLine, type Revisit } from "../lib/revisits.mts";
-import { requirePhase, verifyBranch, type BranchCheck } from "../lib/stack.mts";
+import { requirePhase, verifyBranch, type BranchCheck } from "../lib/scope.mts";
 import { cycleFit } from "../lib/through.mts";
 import { describeSource, openCycle } from "../lib/workspace.mts";
 
@@ -76,8 +76,7 @@ register({
         status: branch,
         expected: check.expected,
         actual: check.actual ?? null,
-        startPoint: check.startPoint ?? null,
-        prBase: check.prBase ?? null,
+        startPoint: check.base ?? null,
       },
     });
     const header = () => [`サイクル: ${cycle}（${describeSource(context.source)}）`, branchLine(check, branch, dryRun)];

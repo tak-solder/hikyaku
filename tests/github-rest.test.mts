@@ -140,6 +140,38 @@ test("pr create: 開いている PR が無ければ Draft で作り、あれば�
   assert.equal(JSON.parse(dry.stdout).pr, 9);
 });
 
+test("pr create: --base を省くと pr base と同じマージ先を使い、渡せばその値を使う。空の値と、決められないときは止まる", (t) => {
+  const directory = workspace(t, true);
+  onBranch(directory, "hikyaku/001-test/through");
+  write(directory, "body.md", "本文\n");
+  const gh = cloudGh(t, directory, {
+    "GET repos/{owner}/{repo}/pulls": { stdout: [] },
+    "POST repos/{owner}/{repo}/pulls": { stdout: { number: 12, html_url: "https://github.com/o/r/pull/12", title: "t", draft: true } },
+  });
+  // デフォルトブランチを決められない（origin が無い）ので、省略すると pr base と同じ理由で止まる
+  const unresolved = gh.run("pr", "create", "through", "001", "--body-file", "body.md", "--json");
+  assert.equal(unresolved.status, 1);
+  assert.match(unresolved.stderr, /PR のマージ先を決められません/);
+  assert.equal(gh.calls().some((call) => call.includes("POST")), false);
+
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbase_branch = "develop"\n');
+  const expected = gh.run("pr", "base", "through", "001").stdout.trim();
+  assert.equal(expected, "develop");
+  const omitted = gh.run("pr", "create", "through", "001", "--body-file", "body.md", "--json");
+  assert.equal(omitted.status, 0, omitted.stderr);
+  assert.equal(JSON.parse(omitted.stdout).base, expected);
+  const calls = gh.calls();
+  assert.ok(calls.find((call) => call.includes("POST"))?.includes("base=develop"));
+  assert.ok(calls.some((call) => call.some((arg) => arg.includes("pulls?state=open&base=develop"))));
+
+  const explicit = gh.run("pr", "create", "through", "001", "--base", "release", "--dry-run", "--json");
+  assert.equal(JSON.parse(explicit.stdout).base, "release");
+
+  const empty = gh.run("pr", "create", "through", "001", "--base", "", "--body-file", "body.md", "--json");
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /--base の値が空です/);
+});
+
 test("pr create: 作ったあと、手順の下書き（.tmp/hikyaku-pr-*.md）だけを消す", (t) => {
   const directory = workspace(t, true);
   onBranch(directory, "hikyaku/001-test/through");

@@ -7,7 +7,7 @@ import { fetchPrGraphql, ghRest, isGraphqlUnavailable, parsePrReviewState, parse
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { planReviewers, planWithoutPr, type ReviewerPlan } from "../lib/reviewers.mts";
-import { requirePhase, scopeFor } from "../lib/stack.mts";
+import { requirePhase, scopeFor } from "../lib/scope.mts";
 
 register({
   name: "pr request-reviewers",

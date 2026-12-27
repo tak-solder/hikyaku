@@ -175,10 +175,10 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 |---|---|
 | `branch verify <phase> [<cycle>]` | 今いるブランチが規則どおりか確認するとき。デフォルトブランチを決められなければ（`baseResolved: false`）、ブランチ名が合っていても終了コード 2 で止まる |
 | `pr title <phase> [<cycle>]` | PR タイトルを生成するとき |
-| `pr base <phase> [<cycle>]` | PR のマージ先（`base_branch` か、デフォルトブランチ）を得るとき。`--ref` でローカルに解決できる ref を返す |
+| `pr base <phase> [<cycle>]` | PR のマージ先（`base_branch` か、デフォルトブランチ）を確かめるとき。`--ref` でローカルに解決できる ref を返す |
 | `session title <phase> [<cycle>]` | セッション名を生成するとき |
 | `pr body <phase> [<cycle>]` | PR の本文に貼る節（受け入れ基準ごとの確認・差分の事実・宣言の変更・未決事項・見直した決まり・サイクルの issue への参照）をまとめて出すとき。`--draft` で、書いておいた下書きに入れる |
-| `pr create <phase> [<cycle>] --base <branch> --body-file <path>` | Draft PR を作るとき（通常は手順が呼ぶ）。同じ向きで開いている PR か、いまの HEAD を含むマージ済みの PR があれば、作らずに返す |
+| `pr create <phase> [<cycle>] --body-file <path>` | Draft PR を作るとき（通常は手順が呼ぶ）。マージ先は `pr base` と同じで、`--base` で変えられる。同じ向きで開いている PR か、いまの HEAD を含むマージ済みの PR があれば、作らずに返す |
 | `pr update-body --pr <PR> --body-file <path>` | PR の本文を丸ごと差し替えるとき |
 | `pr update-body <phase> [<cycle>] --pr <PR> --facts` | PR を出したあとに直したとき、本文のうち `pr body` が出した節だけを、いまの差分で作り直すとき。人が書いた部分は残る |
 | `pr ready` | 設定に従って Draft PR を公開するとき。`gh` が使えなくても止めず、代わりに行うことを示す（[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |

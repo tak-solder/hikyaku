@@ -138,7 +138,7 @@ v2 の BP 基準表です。いまの版は読まないので、`bp-guide/` を�
 
 `base_branch` が未設定で、デフォルトブランチを導出できない状態です。Hikyaku はローカルの `origin/HEAD` の参照を読み、それが無いクローン（新しく clone したクラウドのセッションなど）では `git ls-remote --symref origin HEAD` で origin に問い合わせます。origin が無いか、届かないときに、この状態になります。`main` と推測することはしません。
 
-サイクルの `branch verify` は、ブランチ名が合っていても `baseResolved: false` を返して終了コード 2 で止まります。PR のマージ先（`prBase`）を決められないまま先へ進まないためです。`.hikyaku.config` に `base_branch = "main"` を設定するか、`git remote set-head origin --auto` で `origin/HEAD` を設定してください。Hikyaku は `origin/HEAD` を自分では書きません。
+サイクルの `branch verify` は、ブランチ名が合っていても `baseResolved: false` を返して終了コード 2 で止まります。PR のマージ先を決められないまま先へ進まないためです。`.hikyaku.config` に `base_branch = "main"` を設定するか、`git remote set-head origin --auto` で `origin/HEAD` を設定してください。Hikyaku は `origin/HEAD` を自分では書きません。
 
 ## 進行状況
 

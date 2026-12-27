@@ -78,7 +78,7 @@
 
 ```bash
 git add -A && git commit -qm "<依頼の要約>: 合意を記録する" && git push -qu origin HEAD
-HK pr create U --base "$(HK pr base U)" --body-file <draft> --build-title "<依頼の要約>" --json
+HK pr create U --body-file <draft> --build-title "<依頼の要約>" --json
 <directive の「報告」のコマンド> done --pr <URL> && git add -A && git commit -qm "PR を記録する"
 ```
 

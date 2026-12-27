@@ -5,11 +5,11 @@ import { defaultTitleFor, isPatchPhase, phaseTitleLabel, renderPrTitle, renderSe
 import { ValidationError } from "../lib/errors.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
-import { requirePhase, resolvePrBase, scopeFor, verifyBranch } from "../lib/stack.mts";
+import { requirePhase, resolvePrBase, scopeFor, verifyBranch } from "../lib/scope.mts";
 
 /** デフォルトブランチ（PR のマージ先の基準）を決められないときの案内 */
 const BASE_UNRESOLVED =
-  "デフォルトブランチを決められないので、PR のマージ先（prBase）が分かりません。.hikyaku.config に base_branch を設定するか、" +
+  "デフォルトブランチを決められないので、PR のマージ先が分かりません。.hikyaku.config に base_branch を設定するか、" +
   "git remote set-head origin --auto で origin/HEAD を設定してください（origin に届けば自動で問い合わせます）";
 
 register({
@@ -74,7 +74,7 @@ register({
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
     const { config, cycle, context } = scopeFor(args, phase, operands[1]);
-    const { ok, expected, actual, parsed, base, start, startPoint, onBaseBranch, prBase } = await verifyBranch(config, phase, cycle);
+    const { ok, expected, actual, parsed, base, baseRef, onBaseBranch } = await verifyBranch(config, phase, cycle);
     // サイクルのフェーズで PR のマージ先を決められないなら、ブランチ名が合っていても先へ進ませない
     // （ok だけを見て進むと、マージ先の無いまま PR を作ろうとする）
     const baseResolved = context === undefined || base !== undefined;
@@ -88,10 +88,8 @@ register({
         cycle,
         parsed,
         baseBranch: base ?? null,
-        startPoint: startPoint ?? null,
-        startPointRef: start.ref ?? null,
+        startPointRef: baseRef ?? null,
         onBaseBranch,
-        prBase: prBase ?? null,
         baseResolved,
       },
       () => {
@@ -127,8 +125,8 @@ register({
         "hikyaku の規則に従ったブランチで作業してください",
         // patch は切る元が決まっている（デフォルトブランチ）。いまの HEAD から切らない。
         // 切る元は origin/<base> になりうるので、上流が切る元にならないよう --no-track を付ける
-        isPatchPhase(phase) && start.ref !== undefined
-          ? `git switch ${expected} || git switch --no-track -c ${expected} ${start.ref}`
+        isPatchPhase(phase) && baseRef !== undefined
+          ? `git switch ${expected} || git switch --no-track -c ${expected} ${baseRef}`
           : `git switch ${expected} || git switch -c ${expected}`,
       );
 
@@ -198,7 +196,7 @@ register({
     const phase = requirePhase(operands[0]);
     const scope = scopeFor(args, phase, operands[1]);
     const { cycle } = scope;
-    const { base: prBase, ref: localRef, defaultBase } = await resolvePrBase(scope);
+    const { base: prBase, ref: localRef } = await resolvePrBase(scope);
 
     const wantRef = flagBoolean(args, "ref");
 
@@ -206,7 +204,6 @@ register({
       {
         base: prBase,
         ref: localRef ?? null,
-        baseBranch: defaultBase ?? null,
         phase,
         cycle,
       },

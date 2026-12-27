@@ -11,7 +11,7 @@ import { markdownSection } from "../lib/traceability.mts";
 import { draftPath } from "../lib/patch-agreement.mts";
 import { addGitExclude } from "../lib/progress.mts";
 import { repositoryFiles } from "../lib/risk.mts";
-import { requirePhase, resolvePrBase, scopeFor } from "../lib/stack.mts";
+import { requirePhase, resolvePrBase, scopeFor } from "../lib/scope.mts";
 import { readStdin } from "../lib/stdin.mts";
 import { criteriaUnit } from "../lib/through-build.mts";
 import { loadConfig } from "../lib/config.mts";
