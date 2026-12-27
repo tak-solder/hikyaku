@@ -81,7 +81,10 @@ export async function resolvableRef(
   return remote === undefined ? undefined : tracking;
 }
 
-/** ベースブランチ（base_branch か、デフォルトブランチ）。resolvePrBase の defaultBase */
+/**
+ * ベースブランチ（base_branch か、デフォルトブランチ）。ブランチを切る元で、PR のマージ先でもある。
+ * 特定できなければ undefined
+ */
 export function defaultBaseOf(config: ResolvedConfig): string | undefined {
   return config.baseBranch ?? defaultBranch(config.repoRoot);
 }
@@ -91,8 +94,6 @@ interface PrBase {
   base: string;
   /** ローカルで解決できる ref（git merge-base / git diff に渡す） */
   ref: string | undefined;
-  /** 設定または自動検出のデフォルトブランチ */
-  defaultBase: string | undefined;
 }
 
 /**
@@ -102,8 +103,7 @@ interface PrBase {
  */
 export async function resolvePrBase(scope: Scope): Promise<PrBase> {
   const { config } = scope;
-  const defaultBase = defaultBaseOf(config);
-  const base = defaultBase;
+  const base = defaultBaseOf(config);
 
   if (base === undefined) {
     throw new HikyakuError(
@@ -112,7 +112,7 @@ export async function resolvePrBase(scope: Scope): Promise<PrBase> {
     );
   }
 
-  return { base, ref: await resolvableRef(config.repoRoot, base), defaultBase };
+  return { base, ref: await resolvableRef(config.repoRoot, base) };
 }
 
 export interface BranchCheck {
@@ -120,19 +120,17 @@ export interface BranchCheck {
   expected: string;
   actual: string | undefined;
   parsed: ParsedBranch | undefined;
-  /** デフォルトブランチ（base_branch か origin/HEAD）。特定できなければ undefined */
+  /** ベースブランチ（defaultBaseOf）。ブランチを切る元で、PR のマージ先でもある。特定できなければ undefined */
   base: string | undefined;
-  /** ブランチを切る元（base と、ローカルで解決できる ref） */
-  start: { name: string | undefined; ref: string | undefined };
-  startPoint: string | undefined;
-  /** 切る元に居るか。切る元が分からなければ null（推測しない） */
+  /** base の、ローカルで解決できる ref */
+  baseRef: string | undefined;
+  /** base に居るか。base が分からなければ null（推測しない） */
   onBaseBranch: boolean | null;
-  prBase: string | undefined;
 }
 
 /**
  * いま居るブランチを、フェーズの命名規則と突き合わせる（branch verify と start が共有する）。
- * 毎フェーズの冒頭とコミット直前に走るので fetch しない。PR の base として正なのは pr base
+ * 毎フェーズの冒頭とコミット直前に走るので fetch しない
  */
 export async function verifyBranch(
   config: ResolvedConfig,
@@ -142,12 +140,9 @@ export async function verifyBranch(
   const expected = branchName(config.branch, phase, cycle);
   const actual = currentBranch(config.repoRoot);
   const parsed = actual === undefined ? undefined : parseBranch(config.branch, actual);
-  const ok = actual === expected;
+  const base = defaultBaseOf(config);
+  const baseRef = base === undefined ? undefined : await resolvableRef(config.repoRoot, base);
+  const onBaseBranch = base === undefined || actual === undefined ? null : actual === base;
 
-  const base = config.baseBranch ?? defaultBranch(config.repoRoot);
-  const start = { name: base, ref: base === undefined ? undefined : await resolvableRef(config.repoRoot, base) };
-  const startPoint = start.name;
-  const onBaseBranch = startPoint === undefined || actual === undefined ? null : actual === startPoint;
-
-  return { ok, expected, actual, parsed, base, start, startPoint, onBaseBranch, prBase: base };
+  return { ok: actual === expected, expected, actual, parsed, base, baseRef, onBaseBranch };
 }

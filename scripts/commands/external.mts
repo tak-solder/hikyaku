@@ -1,15 +1,14 @@
-/** external sync / ref — サイクルの GitHub issue の起票と、PR からの参照 */
+/** external sync — サイクルの GitHub issue の起票 */
 
 import { writeFileSync } from "node:fs";
 import { flagBoolean } from "../lib/args.mts";
-import { isPhase, type Phase } from "../lib/branch.mts";
-import { assertCurrentConfig, checkExternalTarget, EXTERNAL_TARGETS, type ExternalTarget, type ResolvedConfig } from "../lib/config.mts";
+import { assertCurrentConfig, EXTERNAL_TARGETS, type ExternalTarget, type ResolvedConfig } from "../lib/config.mts";
 import { cyclesPath, loadCycles, renderCyclesFile } from "../lib/cycles.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { emit, warn } from "../lib/output.mts";
 import { repoRelative } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
-import { cycleRefLine, formatRef, refNumber } from "../lib/refs.mts";
+import { formatRef, refNumber } from "../lib/refs.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
 import { originUrl } from "../lib/git.mts";
 import { ghFailure } from "../lib/gh-failure.mts";
@@ -107,12 +106,11 @@ register({
   ].join("\n"),
   run: async ({ args, operands }) => {
     const explicit = operands[0];
-    if (explicit === "asana") checkExternalTarget(explicit, "target");
     const isTarget = explicit !== undefined && (EXTERNAL_TARGETS as readonly string[]).includes(explicit);
     const cycleKey = isTarget ? operands[1] : explicit;
 
     const { config, context: ctx } = openCycle(args, cycleKey);
-    // サイクル設定に廃止したキー（target = "asana" など）が残っていれば、ルートの設定に戻って起票しない
+    // サイクル設定に v2 以前の設定（target = "asana" など）が残っていれば、ルートの設定に戻って起票しない
     assertCurrentConfig(config);
     const target = (isTarget ? explicit : config.external.target) as ExternalTarget;
 
@@ -232,48 +230,5 @@ register({
     emit({ target, cycle: ctx.name, applied: true, action, ref }, () =>
       [`${ctx.name} → github  ${action}  ${ref}`, "", "参照は cycles.md の外部列に記録しました。"].join("\n"),
     );
-  },
-});
-
-register({
-  name: "external ref",
-  summary: "PR 本文に入れるサイクルの issue への参照行を生成する",
-  usage: "hikyaku external ref <phase> [<cycle>] [--root <path>]",
-  options: [],
-  maxOperands: 2,
-  details: [
-    "サイクルの issue が記録されているとき、PR から issue へリンクするための1行を返します。",
-    "",
-    "  through（サイクル）  Closes #{サイクルの issue}（サイクルの PR は1本で、マージでサイクルも issue も閉じる）",
-    "  その他               Refs #{サイクルの issue}（閉じない）",
-    "",
-    "GitHub のクローズキーワードは `#12` か URL しか解釈しないため、Markdown リンク",
-    "ではなく素の番号で出します（リンクだけ張られて issue が閉じない事故を防ぐため）。",
-    "",
-    "参照がまだ記録されていない、または target が none の場合は空を返します。",
-    "PR 本文にリンクが無いこと自体は問題ではないので、エラーにはしません。",
-    "",
-    "**issue が閉じても完了判定には使いません。** 判定は常にリポジトリの記録（cycles.md の status と progress.jsonl）です。",
-  ].join("\n"),
-  run: ({ args, operands }) => {
-    const phaseRaw = operands[0];
-    if (phaseRaw === undefined || !isPhase(phaseRaw)) {
-      throw new HikyakuError(
-        "フェーズを指定してください",
-        "使用できる値: through | patch-YYYYMM-slug",
-      );
-    }
-    const phase: Phase = phaseRaw;
-    const { config, context: ctx } = openCycle(args, operands[1]);
-    assertCurrentConfig(config);
-
-    // ファイルへのローカルリンクのような、外部への参照でない値は出さない
-    const line = cycleRefLine(config.external.target, ctx.record.external, phase);
-    if (line === "") {
-      emit({ line: "", target: config.external.target }, () => "");
-      return;
-    }
-
-    emit({ line, target: config.external.target, phase, cycle: ctx.name }, () => line);
   },
 });

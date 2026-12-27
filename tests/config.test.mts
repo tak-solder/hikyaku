@@ -218,7 +218,8 @@ test("設定: ワークスペース直下に残った旧配置の設定を黙っ
   write(directory, "docs/hikyaku/.hikyaku.config", "base_branch = \"develop\"\n");
   const result = cli(directory, "config", "--json");
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /読み込まれません/);
+  assert.match(result.stderr, /v2 以前の設定（.*docs\/hikyaku\/\.hikyaku\.config）が残っています/);
+  assert.match(result.stderr, /先に v3 に更新して/);
 });
 
 test("設定: 不正な型・範囲外の値を既定値に落とさずエラーにする", (t) => {
@@ -228,27 +229,6 @@ test("設定: 不正な型・範囲外の値を既定値に落とさずエラー
     const result = cli(directory, "config", "--json");
     assert.equal(result.status, 1, content);
     assert.match(result.stderr, /error:/);
-  }
-});
-
-test("設定: [areas] dormant_days は既定 180、サイクル設定で上書きでき、正の整数でなければエラー", (t) => {
-  const directory = workspace(t, true);
-  const defaults = JSON.parse(succeeds(directory, "config", "--json"));
-  assert.deepEqual(defaults.areas, { dormantDays: 180 });
-
-  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[areas]\ndormant_days = 90\n');
-  assert.equal(JSON.parse(succeeds(directory, "config", "--json")).areas.dormantDays, 90);
-  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", "[areas]\ndormant_days = 30\n");
-  const cycle = JSON.parse(succeeds(directory, "config", "001", "--json"));
-  assert.equal(cycle.areas.dormantDays, 30);
-  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", "");
-
-  const invalid: [string, string, string][] = [["areas", "dormant_days", "0"], ["areas", "dormant_days", '"180"'], ["areas", "dormant_days", "-1"], ["areas", "dormant_days", "1.5"]];
-  for (const [table, key, value] of invalid) {
-    write(directory, ".hikyaku.config", `hikyaku_root = "docs/hikyaku"\n[${table}]\n${key} = ${value}\n`);
-    const result = cli(directory, "config", "--json");
-    assert.notEqual(result.status, 0, `${key} = ${value}`);
-    assert.match(result.stderr, new RegExp(key));
   }
 });
 
@@ -271,33 +251,40 @@ test("設定: [context] の limit は整数か、k / m の単位を付けた文�
   }
 });
 
-test("設定: v3 で廃止した [context] の目安と帯のキーは、移行先を示して止める", (t) => {
+test("設定: v2 以前の設定は、知らないキーとせず、先に v3 に更新するよう1つの案内で止める", (t) => {
   const directory = workspace(t);
-  for (const key of ["split_above", "merge_below", "approval", "implement", "review"]) {
-    write(directory, ".hikyaku.config", `hikyaku_root = "docs/hikyaku"\n[context]\n${key} = "300k"\n`);
+  const GUIDANCE = /v4 は v2 以前からの直接の更新を扱いません。先に v3 に更新して[\s\S]*docs\/migration\/v2-to-v3\.md、docs\/migration\/v3-to-v4\.md/;
+  const legacy: [string, string][] = [
+    ['doc_root = "docs/hikyaku"\n', "doc_root"],
+    ['issue_backend = "github"\n', "issue_backend"],
+    ["bp_max = 8\n", "bp_max"],
+    ["[bp_actual]\nexclude = []\n", "[bp_actual]"],
+    ...["split_above", "merge_below", "approval", "implement", "review"].map((key): [string, string] => [`[context]\n${key} = "300k"\n`, `[context] ${key}`]),
+    ['[external]\ntarget = "asana"\n', '[external] target = "asana"'],
+    ['[external]\ntarget = "github"\nasana_project_gid = "1"\n', "[external] asana_project_gid"],
+  ];
+  for (const [content, name] of legacy) {
+    write(directory, ".hikyaku.config", `hikyaku_root = "docs/hikyaku"\n${content}`);
     const result = cli(directory, "config", "--json");
-    assert.equal(result.status, 1, key);
-    assert.match(result.stderr, new RegExp(`\\[context\\] ${key} は v3 で廃止しました`));
-    assert.match(result.stderr, /limit/);
+    assert.equal(result.status, 1, name);
+    assert.ok(result.stderr.includes(`.hikyaku.config: v2 以前の設定（${name}）が残っています`), `${name}\n${result.stderr}`);
+    assert.match(result.stderr, GUIDANCE, name);
+    assert.doesNotMatch(result.stderr, /不明なキー|もしかして/, name);
   }
-});
 
-test("設定: v3 で廃止した bp_max と [bp_actual] は、移行先を示して止める", (t) => {
-  const directory = workspace(t);
-  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbp_max = 8\n');
-  let result = cli(directory, "config", "--json");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /bp_max は v3 で廃止/);
-  assert.match(result.stderr, /\[context\] limit/);
+  // 複数あっても案内は1つにまとめ、config validate も知らないキーとしては数えない
+  write(directory, ".hikyaku.config", 'doc_root = "docs/hikyaku"\nbp_max = 8\n[context]\nsplit_above = "300k"\nmerge_below = "100k"\n');
+  const many = cli(directory, "config", "--no-cycle");
+  assert.ok(many.stderr.includes("v2 以前の設定（doc_root、bp_max、[context] merge_below / split_above）が残っています"), many.stderr);
+  const report = JSON.parse(cli(directory, "config", "validate", "--json").stdout);
+  assert.deepEqual(report.files[0].problems.map((problem: { kind: string; severity: string }) => [problem.kind, problem.severity]), [["retired", "error"]]);
+  assert.match(report.files[0].problems[0].hint, GUIDANCE);
+  // doc_root は hikyaku_root として読み替えない
+  assert.equal(JSON.parse(cli(directory, "doctor", "--json").stdout).checks.some((check: { status: string }) => check.status === "error"), true);
 
-  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[bp_actual]\nexclude = []\n');
-  result = cli(directory, "config", "--json");
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /\[diff\] に改名/);
-
-  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", "bp_max = 8\n");
+  write(directory, "docs/hikyaku/cycles/001-test/.hikyaku.config", 'bp_max = 8\nissue_backend = "github"\n');
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n');
-  assert.equal(JSON.parse(succeeds(directory, "config", "--json")).context.limit, 600_000, "サイクルを選ばない表示は、サイクル設定の廃止キーで止まらない");
+  assert.equal(JSON.parse(succeeds(directory, "config", "--json")).context.limit, 600_000, "サイクルを選ばない表示は、サイクル設定に残った v2 以前の設定で止まらない");
 });
 
 const ROOT = 'hikyaku_root = "docs/hikyaku"\n';

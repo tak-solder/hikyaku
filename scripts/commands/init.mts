@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
 import { ASK_KEYS, EXTERNAL_TARGETS } from "../lib/config.mts";
+import { legacyError, legacyPlaces, withoutLegacy } from "../lib/config-migrate.mts";
 import { LOCAL_FILE } from "../lib/local.mts";
 import { cyclesPath, renderCyclesFile } from "../lib/cycles.mts";
 import { guidePath, renderGuideScaffold } from "../lib/docs.mts";
@@ -12,6 +13,7 @@ import { gitSync } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
 import { repoRelative, repoRoot } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
+import { parseToml, type TomlTable } from "../lib/toml.mts";
 
 interface PlannedFile {
   path: string;
@@ -77,8 +79,7 @@ register({
 
     const repoConfigPath = join(root, ".hikyaku.config");
     const repoConfigIssues = [
-      ...inspectRepoConfig(repoConfigPath, rel),
-      ...inspectStaleWorkspaceConfig(hikyakuRoot),
+      ...inspectRepoConfig(repoConfigPath, rel, hikyakuRoot),
       ...inspectIgnored(root, rel),
     ];
 
@@ -233,47 +234,33 @@ function inspectIgnored(root: string, rel: string): string[] {
  * 既存のリポジトリルート設定を検査する。
  *
  * init は既存ファイルを決して上書きしないため、既に .hikyaku.config がある場合は
- * hikyaku_root が記録されないまま終わる。黙って進むと、設定が古い doc_root を
- * 指したままになり、以降のコマンドが別のパスを見にいく。必要な対応を明示する。
+ * hikyaku_root が記録されないまま終わる。黙って進むと、以降のコマンドが別のパスを見にいく。必要な対応を明示する。
+ * v2 以前の設定と置き場（config-migrate.mts）が残っていれば、先に v3 に更新するよう案内する
  */
-function inspectRepoConfig(path: string, expectedRoot: string): string[] {
-  if (!existsSync(path)) return [];
-  const source = readFileSync(path, "utf8");
+function inspectRepoConfig(path: string, expectedRoot: string, hikyakuRoot: string): string[] {
   const issues: string[] = [];
-
-  const declared = /^\s*hikyaku_root\s*=\s*["']([^"']*)["']/m.exec(source)?.[1];
-  const legacy = /^\s*doc_root\s*=\s*["']([^"']*)["']/m.exec(source)?.[1];
-
-  if (declared === undefined && legacy !== undefined) {
-    issues.push(
-      `doc_root = "${legacy}" は v1 のキーです。hikyaku_root = "${expectedRoot}" にリネームしてください`,
-    );
-  } else if (declared === undefined) {
-    issues.push(`hikyaku_root = "${expectedRoot}" を追記してください`);
-  } else if (declared !== expectedRoot) {
-    issues.push(
-      `hikyaku_root が "${declared}" ですが、今回指定されたのは "${expectedRoot}" です。どちらが正しいか確認してください`,
-    );
+  const describe = (error: HikyakuError): string => [error.message, error.hint].filter(Boolean).join("。");
+  if (existsSync(path)) {
+    let table: TomlTable = {};
+    try {
+      table = parseToml(readFileSync(path, "utf8"));
+    } catch {
+      issues.push(`${path} を TOML として読めません。hikyaku config validate で確かめてください`);
+    }
+    const found = withoutLegacy(table).found;
+    if (found.length > 0) issues.push(describe(legacyError(found, path)));
+    const declared = table["hikyaku_root"];
+    if (declared === undefined) {
+      issues.push(`hikyaku_root = "${expectedRoot}" を追記してください`);
+    } else if (declared !== expectedRoot) {
+      issues.push(
+        `hikyaku_root が "${String(declared)}" ですが、今回指定されたのは "${expectedRoot}" です。どちらが正しいか確認してください`,
+      );
+    }
   }
-
-  if (/^\s*issue_backend\s*=/m.test(source)) {
-    issues.push(
-      "issue_backend は廃止されました。[external] target へ移行してください（完了判定が変わるため自動変換しません）",
-    );
-  }
+  const places = legacyPlaces(hikyakuRoot).map((place) => place.path);
+  if (places.length > 0) issues.push(describe(legacyError(places)));
   return issues;
-}
-
-/**
- * v2.0 の初期実装が生成していた中間層の設定を検出する。
- * 読み込まれなくなったので、置いたままだと設定が黙って無視される。
- */
-function inspectStaleWorkspaceConfig(hikyakuRoot: string): string[] {
-  const path = join(hikyakuRoot, ".hikyaku.config");
-  if (!existsSync(path)) return [];
-  return [
-    `${path} は読み込まれません。内容をリポジトリルートの .hikyaku.config へ移して削除してください`,
-  ];
 }
 
 /**

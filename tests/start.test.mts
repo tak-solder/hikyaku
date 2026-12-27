@@ -159,17 +159,15 @@ test("start: through 以外は受け付けない", (t) => {
   }
 });
 
-test("pr title / session title: --build-title が無ければサイクルの要約が {title} に入る", (t) => {
+test("start through: --build-title が無ければサイクルの要約がセッション名の {title} に入る", (t) => {
   const directory = workspace(t);
   succeeds(directory, "cycle", "new", "test", "--summary", "請求機能");
-  assert.equal(succeeds(directory, "pr", "title", "through", "001").trim(), "[hikyaku] 001-test: through 請求機能");
-  assert.equal(succeeds(directory, "session", "title", "through", "001").trim(), "001-test through 請求機能");
-  assert.equal(succeeds(directory, "pr", "title", "through", "001", "--build-title", "別の題").trim(), "[hikyaku] 001-test: through 別の題");
-});
-
-test("pr title: サイクルの要約が空なら区切りごと詰める", (t) => {
-  const directory = workspace(t, true);
-  assert.equal(succeeds(directory, "pr", "title", "through", "001").trim(), "[hikyaku] 001-test: through");
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbase_branch = "main"\n');
+  git(directory, "add", "-A");
+  git(directory, "commit", "-q", "-m", "init");
+  const title = (...extra: string[]): string => JSON.parse(succeeds(directory, "start", "through", "001", "--dry-run", "--json", ...extra)).sessionTitle;
+  assert.equal(title(), "001-test through 請求機能");
+  assert.equal(title("--build-title", "別の題"), "001-test through 別の題");
 });
 
 test("cycle use: サイクル設定の値の誤りを、あとの段階まで持ち越さずに止める", (t) => {

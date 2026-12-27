@@ -75,12 +75,6 @@ function readDecided(args: ParsedArgs): Decided {
   }
 
   const rawTarget = flagString(args, "external");
-  if (args.flags.has("external-project")) {
-    throw new HikyakuError(
-      "--external-project は v3 で廃止しました",
-      `Asana への投影は廃止しました。使用できる --external の値: ${EXTERNAL_TARGETS.join(" | ")}`,
-    );
-  }
   const target = rawTarget === undefined ? undefined : checkExternalTarget(rawTarget, "--external");
 
   return {

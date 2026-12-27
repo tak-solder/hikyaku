@@ -4,13 +4,13 @@ import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:f
 import { basename, dirname, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
 import { branchName, isPatchPhase, defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
-import { HikyakuError, ValidationError } from "../lib/errors.mts";
+import { HikyakuError } from "../lib/errors.mts";
 import { currentBranch, gitSync } from "../lib/git.mts";
 import { ghErrorText } from "../lib/gh-failure.mts";
 import { ghRest, prRef } from "../lib/github.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
-import { requirePhase, scopeFor } from "../lib/stack.mts";
+import { requirePhase, resolvePrBase, scopeFor } from "../lib/scope.mts";
 import { composePrBody, FACTS_BEGIN, FACTS_END, replaceGenerated } from "./pr-body.mts";
 
 /**
@@ -80,13 +80,13 @@ register({
   name: "pr create",
   summary: "サイクルや patch の Draft PR を作る（同じ向きで開いている PR があれば作らずに返す）",
   usage:
-    "hikyaku pr create <phase> [<cycle>] --base <branch> --body-file <path> [--build-title <text>] [--dry-run] [--root <path>] [--json]",
+    "hikyaku pr create <phase> [<cycle>] --body-file <path> [--base <branch>] [--build-title <text>] [--dry-run] [--root <path>] [--json]",
   options: ["base", "body-file", "build-title"],
   maxOperands: 2,
   writes: true,
   details: [
     "<phase> は init / through（サイクル）/ patch-YYYYMM-slug です。head はいま居るブランチで、命名規則のブランチ（branch verify の expected）でなければ止めます。",
-    "push してから実行してください。base は pr baseの値を渡します。タイトルは pr title と同じ規則（--build-title は patch の依頼の要約）で決めます。",
+    "push してから実行してください。--base を省くと、pr base と同じマージ先（base_branch か、デフォルトブランチ）を使います。タイトルは [pr] title のテンプレートで決めます（{title} は --build-title の値。patch では依頼の要約、サイクルでは省くと cycles.md の要約）。",
     "",
     "GitHub の REST（gh api）で作るので、gh の GraphQL が使えない環境（Claude Code のクラウドのセッションなど）でも",
     "動きます。作る前に、同じ head と base で開いている PR を探し、あれば作らずにそれを返します（created: false）。",
@@ -106,11 +106,14 @@ register({
   ].join("\n"),
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
-    const { config, cycle, context } = scopeFor(args, phase, operands[1]);
-    const base = flagString(args, "base");
-    if (base === undefined || base.trim() === "") {
-      throw new HikyakuError("--base に PR のマージ先を指定してください", "hikyaku pr base <phase> <cycle> の値を渡します。");
+    const scope = scopeFor(args, phase, operands[1]);
+    const { config, cycle, context } = scope;
+    const given = flagString(args, "base");
+    // 空の値は、省略ではなく渡し損ね（$(...) の失敗など）なので、既定に倒さずに止める
+    if (given !== undefined && given.trim() === "") {
+      throw new HikyakuError("--base の値が空です", "省略すると、hikyaku pr base と同じマージ先（base_branch か、デフォルトブランチ）を使います。");
     }
+    const base = given ?? (await resolvePrBase(scope)).base;
     const dryRun = flagBoolean(args, "dry-run");
     // --dry-run は作らないので、本文のファイルが無くてもよい（作る前に、開いている PR を確かめるだけに使える）
     const bodyFile = flagString(args, "body-file");
@@ -205,7 +208,6 @@ register({
     "作り直します。サイクルでは、受け入れ基準ごとの確認の表も、記録があれば作り直します。人が書いた部分には触れません。目印が無ければ（以前の版で作った PR）、末尾に足します。",
     "PR を作ったあとにレビューの指摘で直したとき、差分の事実（テストの削除・アサーションの変更など）を本文に",
     "反映するために使います。コミットも push もしません。--dry-run は差し替えた本文を出して書き込みません。",
-    "マージの前にユーザーが同意する項目に決定が足りなければ、pr body と同じく終了コード 2 で止まります。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     const pr = flagString(args, "pr");
@@ -240,10 +242,6 @@ async function updateFacts(
 ): Promise<void> {
   if (operands[0] === undefined) throw new HikyakuError("--facts にはフェーズを指定してください（pr update-body <phase> [<cycle>] --pr <PR> --facts）");
   const composed = await composePrBody(args, operands[0], operands[1]);
-  if (!composed.ok) {
-    emit({ pr: ref.number, ok: false, problem: composed.problem }, () => composed.problem);
-    throw new ValidationError(["マージの前にユーザーが同意する項目の決定が足りないので、本文を更新しません"]);
-  }
   let current: string;
   try {
     const pull = await ghRest(process.cwd(), `repos/${ref.repo}/pulls/${ref.number}`);

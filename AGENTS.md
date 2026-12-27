@@ -63,7 +63,7 @@
 - スクリプトのテストは `tests/` の `.test.mts` に置き、Node 標準の `node:test` と `node:assert/strict` を使います。`npm test` で実行し、テスト用の依存も増やしません。CLI の結合テストは一時 Git リポジトリで実行し、作業中のワークスペースや外部サービスに依存させないでください
 - スクリプトを変更したら `npm test` も通してください。CI の `check-scripts` はテスト本体・補助ファイルを型チェックし、単体・CLI 結合テストをファイル単位で分けて並列に実行します。CLI はテストから `tests/helpers.mts` の `cli` 系で起動してください（型剥がしの結果を使い回すローダーを通すため）
 - 書き込みを伴うコマンドには必ず `--dry-run` を用意してください。承認はスキル側が取ります
-- 以前の版のファイルを読むための処理は、廃止した機能ごとに1か所に絞ります。廃止した設定（プロファイル・`[review]`・`[conductor]` など）は `config-migrate.mts` の `withoutRetired` が読み飛ばし、v3 の経路で設計かビルドを始めたサイクルは `phase.mts` の `isLegacyCycle` が見分け、以前の版の決定の記録（作業単位ごとのファイル、`provisional`、`ai:<フェーズ>`・`supervisor`、`phase:…`）は `ledger.mts` の「以前の版の記録を読む」の節で読むだけにします（新しくは書けない）
+- 以前の版のファイルを読むための処理は、廃止した機能ごとに1か所に絞ります。以前の版の設定は `config-migrate.mts` だけが扱います。v4 で廃止した設定（プロファイル・`[review]`・`[conductor]` など）は `withoutRetired` が読み飛ばし、v2 以前の設定と置き場（`bp_max`・`doc_root`・Asana・`bp-guide/` など）は `withoutLegacy`・`legacyPlaces` が見つけて `legacyError` の1つの案内（先に v3 に更新する）で止めます。v2 以前のキーごとの移行手順や読み替えは足しません（v2 以前から v4 への直接の更新は扱わない）。v3 の経路で設計かビルドを始めたサイクルは `phase.mts` の `isLegacyCycle` が見分け、以前の版の決定の記録（作業単位ごとのファイル、`provisional`、`ai:<フェーズ>`・`supervisor`、`phase:…`）は `ledger.mts` の「以前の版の記録を読む」の節で読むだけにします（新しくは書けない）
 - フェーズ（`scripts/lib/branch.mts` の `Phase`）は、作業の単位を表す `init`・`through`（サイクル）・`patch-YYYYMM-slug` だけです。足すときは、ブランチ名の解析が閉じた集合を前提にしていることを確かめてください
 - patch のブランチ名（`{prefix}{sep}patch{sep}{YYYYMM}{sep}{slug}`）と作業単位（`patches/{YYYYMM}/{slug}/`）の対応は `scripts/lib/branch.mts` と `scripts/lib/patch.mts` が正です。Stop フックに限らず、ユーザーが手で呼ぶコマンドも含めて、patch の記録を全件走査する処理を足さないでください。`{HIKYAKU_ROOT}/patches/` を読む処理は、現在のブランチの patch に絞ります（patch の記録はマージのたびに増えます）
 - サイクルの手順書は `skills/cycle/references/` にあり、段階（plan / design / build / close）ごとに1ファイルです。止まる点・問いの形・共通の進め方は `cycle/SKILL.md` に置き、**同意が要る行為の一覧はその先頭の1か所だけ**にします（文脈の圧縮のあとに付け直されるのは、起動したスキルの先頭だけで、読んだ参照ファイルは付け直されません。前提は `.hikyaku/constraints.md`）。**1ファイル 8,000 バイト以内、`cycle/SKILL.md` と合わせて 32,000 バイト以内**にしてください（`step lint` と `tests/through.test.mts` が確かめます）。詰め方は `.claude/rules/skill-writing.md` にあります。ほかのスキルの手順書を読ませず、サブエージェントにも Hikyaku の手順書を渡しません。足す前に、スクリプトの出力や検査で済まないかを確かめてください。字数だけを理由に、理由の1文・出力の雛形・CLI の契約を削らないでください。レビューには全件を重要度と確信度つきで返させ、絞り込みはメインが行います
@@ -105,7 +105,7 @@
 ## 作業時の注意
 
 - 開発の取り込み先は `main` です。Codex のホスト対応（v3 で廃止）と、Codex でのレビュー（v4 で廃止）は持ちません。Codex で Hikyaku のスキルを動かすための入口や読み替えは足さないでください。
-- `main` 向け PR で `skills/`, `agents/`, `scripts/`, `hooks/`, `.claude-plugin/` を変更したときは、`.claude-plugin/plugin.json` の `version` を更新してください。
+- `main` 向け PR で `skills/`, `agents/`, `scripts/`, `hooks/`, `workflows/`, `.claude-plugin/` を変更したときは、`.claude-plugin/plugin.json` の `version` を更新してください。
 - `beta/v<N>` や `feature/v<N>-*`（次のメジャーを積むブランチと、その前段を積むブランチ）向けの PR では、`version` を `<N>.0.0` に固定し、CHANGELOG は `[<N>.0.0]` の節に追記してください。次のマイナーを積む `beta/v<N>.<M>` 向けでは `<N>.<M>.0` と `[<N>.<M>.0]` です。PR ごとには上げません。
 - バージョンは `MAJOR.MINOR.PATCH` の形式で、変更の内容に応じて適切にインクリメントしてください。スキルのフロントマターに `metadata` は置かず、プラグインのマニフェストで管理します。
 - `docs/`, `README.md`, `AGENTS.md`, `CHANGELOG.md` だけの変更ではバージョンを上げません（プラグインの挙動が変わらないため）。

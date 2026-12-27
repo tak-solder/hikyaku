@@ -7,7 +7,7 @@ import { isPatchPhase } from "../lib/branch.mts";
 import { criteriaTable, isOpen, readCriteria } from "../lib/criteria-record.mts";
 import { docReviewSection } from "../lib/doc-review.mts";
 import { collectDiffFacts, factsUnit, renderFactsPr } from "../lib/diff-facts.mts";
-import { HikyakuError, ValidationError } from "../lib/errors.mts";
+import { HikyakuError } from "../lib/errors.mts";
 import { cycleTimeline, prSection, readLedger } from "../lib/ledger.mts";
 import { emit } from "../lib/output.mts";
 import { declarationArgs, premisesPrSection, premisesReview } from "../lib/premises.mts";
@@ -17,7 +17,7 @@ import { open } from "../lib/steps/directive.mts";
 import type { StepContext } from "../lib/steps/engine.mts";
 import { criteriaUnit, plannedCriteria } from "../lib/through-build.mts";
 import { draftPath } from "../lib/patch-agreement.mts";
-import { resolvePrBase, scopeFor } from "../lib/stack.mts";
+import { resolvePrBase, scopeFor } from "../lib/scope.mts";
 import { addGitExclude } from "../lib/progress.mts";
 
 /** PR の本文の下書き（pr create が作成後に消す）を git の除外に足す行 */
@@ -38,7 +38,7 @@ register({
   maxOperands: 2,
   writes: true,
   details: [
-    "PR の本文を組み立てる手順（サイクルの pr、patch の publish、init の pr）が、本文にそのまま貼る",
+    "PR の本文を組み立てる手順（サイクルの pr、patch の publish）が、本文にそのまま貼る",
     "部分を1回で出します。中身は次のコマンドの出力と同じで、中身の無い節は出しません。",
     "",
     "  基準ごとの確認   build criteria の記録から作る表（サイクルと patch）",
@@ -46,7 +46,7 @@ register({
     "  宣言の変更       [app]・[[app.areas]] の変更と、それを拠り所にした受け入れ（変わったときだけ）",
     "  未決事項         未解決の退け・マージの前に決める事項・期限を過ぎた事項（サイクルに属す作業単位だけ）",
     "  見直した決まり   docs review で決めたこと（サイクルと patch）",
-    "  issue への参照   external ref <phase>（本文の末尾。patch には付けない）",
+    "  issue への参照   サイクルの issue を閉じる行（本文の末尾。patch には付けない）",
     "",
     `出力は目印（${FACTS_BEGIN} と ${FACTS_END}）で囲みます。PR を作ったあとにレビューの指摘で直したら、`,
     "pr update-body <phase> [<cycle>] --pr <PR> --facts が、本文のうちこの目印の間だけを今の差分で作り直します。",
@@ -65,10 +65,6 @@ register({
     // デフォルトブランチに入る（sandbox の動作確認で起きた）。下書きを書く直前のこのコマンドで除外に足す
     if (!flagBoolean(args, "dry-run")) addGitExclude(process.cwd(), DRAFT_EXCLUDE_LINE);
     const composed = await composePrBody(args, operands[0], operands[1]);
-    if (!composed.ok) {
-      emit({ phase: composed.phase, ok: false, problem: composed.problem }, () => composed.problem);
-      throw new ValidationError(["PR を作る条件を満たしていないので、本文を出しません"]);
-    }
     const body = [composed.criteria, composed.body].filter((part) => part !== undefined).join("\n\n");
     if (flagBoolean(args, "draft")) {
       writeDraft(args, composed, operands[1]);
@@ -78,23 +74,15 @@ register({
   },
 });
 
-type ComposedBody =
-  | { phase: string; ok: true; sections: { name: string; markdown: string }[]; body: string; criteria?: string }
-  | { phase: string; ok: false; problem: string };
+interface ComposedBody { phase: string; sections: { name: string; markdown: string }[]; body: string; criteria?: string }
 
-/** 本文に貼る事実の節を、目印で囲んで組み立てる。PR を作る条件を満たさなければ ok: false */
+/** 本文に貼る事実の節を、目印で囲んで組み立てる。下書きの表とサイクルの終了は、PR を作る手順（pr・publish の報告）が確かめる */
 export async function composePrBody(args: ParsedArgs, phaseOperand: string | undefined, cycleOperand: string | undefined): Promise<ComposedBody> {
-  const { phase, skill, ctx } = open(args, phaseOperand, cycleOperand);
-  const gate = skill.steps.find((step) => (step.id === "pr" || step.id === "publish") && step.accepts !== undefined);
-  if (gate === undefined) throw new HikyakuError(`${phase} には PR を作る手順がありません`);
-
-  // 通し実行の pr と patch の publish の accepts は、下書きの表とサイクルの終了を確かめる。本文を組み立てる時点ではどちらもまだなので、確かめない
-  const assembled = phase === "through" || isPatchPhase(phase);
-  const problem = assembled ? undefined : gate.accepts?.(ctx);
-  if (problem !== undefined) return { phase, ok: false, problem };
+  const { phase, ctx } = open(args, phaseOperand, cycleOperand);
+  if (phase !== "through" && !isPatchPhase(phase)) throw new HikyakuError(`${phase} には PR を作る手順がありません`);
 
   const sections: { name: string; markdown: string }[] = [];
-  if (assembled) sections.push({ name: "facts", markdown: await factsSection(args, phase, cycleOperand) });
+  sections.push({ name: "facts", markdown: await factsSection(args, phase, cycleOperand) });
   if (declarationArgs(ctx)["declarationChanged"] !== false) {
     sections.push({ name: "premises", markdown: premisesPrSection(premisesReview(ctx.config)) });
   }
@@ -103,15 +91,15 @@ export async function composePrBody(args: ParsedArgs, phaseOperand: string | und
     const section = prSection(ledger, cycleTimeline(ctx.config, ctx.cycle), phase);
     sections.push({ name: "ledger", markdown: section.markdown });
     // patch はサイクルの issue を参照しない（サイクルの PR の流れの外で作るため）
-    if (!isPatchPhase(phase)) sections.push({ name: "ref", markdown: cycleRefLine(ctx.config.external.target, ctx.cycle.record.external, phase) });
+    if (!isPatchPhase(phase)) sections.push({ name: "ref", markdown: cycleRefLine(ctx.config.external.target, ctx.cycle.record.external) });
   }
-  if (assembled) sections.push({ name: "reviewed", markdown: docReviewSection(ctx.config.repoRoot, criteriaUnit(phase, ctx.cycle)) });
+  sections.push({ name: "reviewed", markdown: docReviewSection(ctx.config.repoRoot, criteriaUnit(phase, ctx.cycle)) });
   const filled = sections.filter((section) => section.markdown.trim() !== "");
   const inner = filled.map((section) => section.markdown.trim()).join("\n\n");
   // 中身が無くても目印は出す（あとで差し替えるとき、置き場所が分かるように）
   const body = inner === "" ? `${FACTS_BEGIN}\n${FACTS_END}` : `${FACTS_BEGIN}\n${inner}\n${FACTS_END}`;
-  const criteria = assembled ? criteriaSection(ctx) : undefined;
-  return { phase, ok: true, sections: criteria === undefined ? filled : [{ name: "criteria", markdown: criteria }, ...filled], body, ...(criteria === undefined ? {} : { criteria }) };
+  const criteria = criteriaSection(ctx);
+  return { phase, sections: criteria === undefined ? filled : [{ name: "criteria", markdown: criteria }, ...filled], body, ...(criteria === undefined ? {} : { criteria }) };
 }
 
 /** 受け入れ基準ごとの確認の表。記録が無ければ undefined（別の環境で PR を直しているときに、本文の表を消さない） */
@@ -125,7 +113,7 @@ function criteriaSection(ctx: StepContext): string | undefined {
 const SECTION_TITLES: Record<string, string> = { criteria: "受け入れ基準ごとの確認", facts: "差分の事実", premises: "宣言の変更", ledger: "未決事項", reviewed: "見直した既存の決まり", ref: "issue への参照" };
 
 /** 通し実行の下書きに、hikyaku が作る節を入れる */
-function writeDraft(args: ParsedArgs, composed: ComposedBody & { ok: true }, cycleOperand: string | undefined): void {
+function writeDraft(args: ParsedArgs, composed: ComposedBody, cycleOperand: string | undefined): void {
   if (composed.phase !== "through" && !isPatchPhase(composed.phase)) throw new HikyakuError("--draft は through と patch でだけ使えます");
   const draft = draftPath(composed.phase);
   const { ctx } = open(args, composed.phase, cycleOperand);

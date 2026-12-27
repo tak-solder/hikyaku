@@ -6,7 +6,7 @@ import { HikyakuError } from "../lib/errors.mts";
 import { emit, isJsonMode } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { judgeSecurity, renderSecurity } from "../lib/security-signals.mts";
-import { requirePhase, resolvePrBase, scopeFor } from "../lib/stack.mts";
+import { requirePhase, resolvePrBase, scopeFor } from "../lib/scope.mts";
 
 const FORMATS = ["text", "json", "pr", "security"] as const;
 type Format = (typeof FORMATS)[number];

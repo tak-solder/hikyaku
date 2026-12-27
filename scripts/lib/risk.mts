@@ -368,7 +368,7 @@ export function effectiveDeclaration(config: ResolvedConfig): EffectiveDeclarati
   } else {
     branches.push(fallback);
   }
-  // stack.mts の defaultBaseOf と同じ（base_branch か、デフォルトブランチ）。デフォルトブランチを読み直さない
+  // scope.mts の defaultBaseOf と同じ（base_branch か、デフォルトブランチ）。デフォルトブランチを読み直さない
   const base = config.baseBranch ?? fallback;
   if (base !== undefined && !branches.includes(base)) branches.push(base);
 

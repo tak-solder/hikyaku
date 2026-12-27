@@ -8,12 +8,12 @@ import { loadConfig } from "../lib/config.mts";
 import { normalizeSlug } from "../lib/cycles.mts";
 import { CRITERIA_EXCLUDE_LINE } from "../lib/criteria-record.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
-import { defaultBranch, gitSync, listKnownBranches, listRemoteBranches } from "../lib/git.mts";
+import { gitSync, listKnownBranches, listRemoteBranches } from "../lib/git.mts";
 import { emit, table } from "../lib/output.mts";
 import { currentMonth, currentPatchPhase, PATCHES_DIR, patchRecordExists, patchUnitDirectory } from "../lib/patch.mts";
 import { addGitExclude, readProgress } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
-import { resolvableRef, scopeFor, verifyBranch } from "../lib/stack.mts";
+import { defaultBaseOf, resolvableRef, scopeFor, verifyBranch } from "../lib/scope.mts";
 import { currentEvents } from "../lib/steps/engine.mts";
 import { PATCH_STEPS } from "../lib/steps/patch.mts";
 import { DRAFT_EXCLUDE_LINE } from "./pr-body.mts";
@@ -39,7 +39,7 @@ async function resolvePatch(args: ParsedArgs, slug: string | undefined) {
 
   const scope = scopeFor(args, phase, undefined);
   const { config } = scope;
-  const base = config.baseBranch ?? defaultBranch(config.repoRoot);
+  const base = defaultBaseOf(config);
   const start = { name: base, ref: base === undefined ? undefined : await resolvableRef(config.repoRoot, base) };
   const branch = branchName(config.branch, phase);
   const unit = join(config.hikyakuRoot, patchUnitDirectory(phase) as string);
@@ -64,7 +64,6 @@ async function resolvePatch(args: ParsedArgs, slug: string | undefined) {
     branch,
     startPoint: start.name ?? null,
     startPointRef: start.ref ?? null,
-    baseBranch: base ?? null,
     unitDirectory: relative(config.repoRoot, unit),
     conflict,
     remoteUnavailable,
@@ -85,7 +84,7 @@ register({
     "  1. 切る元のブランチに居れば、patch のブランチを作って切り替える（patch のブランチに居れば再開）",
     "  2. 記録（progress.jsonl）を作る",
     "  3. 合意の下書きと、基準ごとの確認の記録（どちらも .tmp/）を git の除外に足す",
-    "  4. セッション名を作る（session title）",
+    "  4. セッション名を作る（[session] title のテンプレート。空なら変更しない）",
     "",
     "切る元でも patch のブランチでもなければ、何もせずに終了コード 2 で止まります。どのブランチで作業するかをユーザーに尋ね、",
     "いまのブランチで進めると決まったら --keep-branch を付けて、切り替えたら付けずに実行し直してください。",

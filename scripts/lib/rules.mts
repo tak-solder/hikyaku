@@ -249,14 +249,6 @@ export function trackedFiles(repoRoot: string): string[] | undefined {
   }
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** date から now までの日数（切り捨て）。日時が分からなければ undefined */
-export function daysSince(date: Date | null | undefined, now: Date): number | undefined {
-  if (date === null || date === undefined) return undefined;
-  return Math.floor((now.getTime() - date.getTime()) / DAY_MS);
-}
-
 /**
  * rule ごとに、一致するファイル数・一致率・読み込み量を出す。
  * exclude（[diff] exclude の glob）に当たる生成物は、触って読むファイルではないので分母から除く。

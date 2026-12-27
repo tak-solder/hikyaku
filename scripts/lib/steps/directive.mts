@@ -15,7 +15,7 @@ import { cycleTimeline, noticeLines, readLedger, summarize } from "../ledger.mts
 import { pluginRoot } from "../paths.mts";
 import { readProgress, type StepResult } from "../progress.mts";
 import { CURRENT_SESSION_VARIABLE } from "../session.mts";
-import { requirePhase, scopeFor } from "../stack.mts";
+import { requirePhase, scopeFor } from "../scope.mts";
 import { legacyCycleMessage } from "../phase.mts";
 import type { CycleContext } from "../workspace.mts";
 import { allowedResults, consentOf, type Evaluation, type SkillSteps, type StepContext, type StepDefinition } from "./engine.mts";
@@ -73,7 +73,7 @@ export function nextCommand(opened: Opened): string {
   return `${CLI} step next ${opened.phase}${cycleArg(opened.ctx)}`;
 }
 
-/** サイクル設定に v3 で廃止したキー（bp_max など）が残っていれば、移行の案内 */
+/** サイクル設定に v2 以前の設定（bp_max など）が残っていれば、先に v3 に更新するよう促す案内 */
 function retiredConfigMessage(ctx: StepContext): string | undefined {
   const [first] = ctx.config.retired;
   return first === undefined ? undefined : [first.message, first.hint].filter(Boolean).join("\n");

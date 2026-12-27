@@ -4,6 +4,8 @@ v4 では、サイクルを1つのセッションで企画から PR まで進め
 
 **設計かビルドを始めているサイクルと、進行中の patch があるなら、更新する前に次の節を済ませてください。**
 
+v2 以前から v4 へ直接は更新できません。先に v3 に更新して [v2 → v3 移行ガイド](v2-to-v3.md) の移行を終えてください。v2 以前の設定（`bp_max`・`doc_root`・`issue_backend`・Asana への投影など）や置き場（`{HIKYAKU_ROOT}/.hikyaku.config`・`bp-guide/`）が残っていると、v4 はキーごとの直し方を示さず、v3 への更新を促して止まります。
+
 ## 更新する前にすること
 
 v4 は、v3 の経路で設計かビルドを始めたサイクルを進められません。更新する前に、v3 のまま最後（close-cycle の PR のマージ）まで終えてください。
@@ -37,7 +39,7 @@ hikyaku config migrate             # 消す
 | `[data_integrity]` | PR が1本になり、途中のビルドだけがマージされることが無くなった |
 | `[consent]`、`[app] merge_gate` | 同意は、その場で取る（`merge_gate` は事後同意の条件だった） |
 | `[context] estimate_ratio`・`merge_ratio` | 上限は `limit` の1つになった |
-| `[agents] cycle_scanner`、`[metrics]`、`[rules]` | 使う仕組みが無くなった |
+| `[agents] cycle_scanner`、`[metrics]`、`[rules]`、`[areas]` | 使う仕組みが無くなった（`[[app.areas]]` は重い領域の宣言で、そのまま使える） |
 | `[conductor]` | conductor が無くなった |
 | `[pr] reviewers_skip` の `create`・`plan`・`architect`・`build`・`close`・`token-guide`・`conductor` | サイクルは `through` の1つになった |
 
@@ -90,7 +92,8 @@ Workflow を使えない環境（`disableWorkflows` を設定しているなど�
 
 CLI を自分のスクリプトから呼んでいる場合は、次のものが無くなったことに注意してください。
 
-- `next`、`tasklist`、`review`、`spike record`、`promotions`、`tokens`、`rules candidates`、`conductor`
+- `next`、`tasklist`、`review`、`spike record`、`promotions`、`tokens`、`rules candidates`、`areas dormant`、`conductor`
+- `pr title`（タイトルは `pr create` が付ける）、`session title`（セッション名は `start through`・`patch start` が返す）、`external ref`（参照の行は `pr body` が入れる）、`revisits`（期日の過ぎた・近い再評価条件は `start through` が示す）
 - `ledger conductor-answer`・`ledger answers`・`ledger return-draft`、`ledger object --defer`
 - `ledger consent-list`（事後同意の一覧）、`ledger pr-section`・`ledger premises`（同じ節は `pr body` が PR の本文に並べる。宣言の変更と見直しの対象は `validate --base <ref>` でも見られる）、`ledger show`（`ledger list --all` か `decisions.jsonl` を読む）
 - `ledger open` の `--type risk|objection|provisional`・`--who ai:<フェーズ>`・`--when phase:<フェーズ>`・`--when` の `@<作業単位>`・`--premises`・`--loses`・`--harm`・`--ask`、`ledger decide` の `--by ai:<フェーズ>`・`--reason`。記録できるのはユーザーが決める未決の事項だけで、決定にはユーザーの答え（`--input`）が要る。リスクの受け入れは `questions.md` の問いに失うものを書いてその場で答えてもらい、異議は `ledger object` で記録する
