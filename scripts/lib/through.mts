@@ -15,7 +15,7 @@ import type { ResolvedConfig } from "./config.mts";
 import { cycleDir, cycleDirName, dependencyTarget, loadCycles } from "./cycles.mts";
 import { definedCriteria } from "./traceability.mts";
 import { consentDecided, readLedger } from "./ledger.mts";
-import { isLegacyCycle, LEGACY_NOTICE } from "./phase.mts";
+import { legacyCycleMessage } from "./phase.mts";
 import { readProgress, RESTART, type ProgressEvent } from "./progress.mts";
 import { overlaps, repositoryFiles, touchedPaths } from "./risk.mts";
 import { formatK } from "./tokens.mts";
@@ -47,24 +47,22 @@ export function plannedBefore(cycleDirectory: string): boolean {
   return lastResult(eventsOf(join(cycleDirectory, "planning"), "planner"), "G1") === "approved";
 }
 
-export interface CycleFit {
+interface CycleFit {
   fit: boolean;
   /** 進められない理由。空なら進められる */
   reasons: string[];
-  /** ユーザーに伝えること */
-  notices: string[];
 }
 
 /** 始める前の判定。もう始めている（再開）なら、始められるかは問い直さない */
 export function cycleFit(config: ResolvedConfig, cycle: CycleContext): CycleFit {
   const reasons: string[] = [];
-  const notices: string[] = [];
   const events = throughEvents(cycle.directory);
   if (cycle.record.status !== "active" && !(cycle.record.status === "closed" && throughUnpublished(events))) {
-    return { fit: false, reasons: [`サイクルは ${cycle.record.status} です`], notices };
+    return { fit: false, reasons: [`サイクルは ${cycle.record.status} です`] };
   }
-  if (isLegacyCycle(cycle.directory)) return { fit: false, reasons: [LEGACY_NOTICE], notices };
-  if (events.length > 0) return { fit: true, reasons, notices };
+  const legacy = legacyCycleMessage(cycle);
+  if (legacy !== undefined) return { fit: false, reasons: [legacy] };
+  if (events.length > 0) return { fit: true, reasons };
 
   // 依存列は ID のほか、ディレクトリ名や slug でも書かれうる（cycle status と同じく、解決した ID で比べる）
   const records = loadCycles(config.hikyakuRoot);
@@ -73,7 +71,7 @@ export function cycleFit(config: ResolvedConfig, cycle: CycleContext): CycleFit 
   if (waits.length > 0) reasons.push(`依存しているサイクルが終わっていません（${waits.map(cycleDirName).join(", ")}）`);
   // メインの文脈の大きさは見ない。[context] limit はビルド1つを受け持つサブエージェントの上限で、メインの上限ではない。
   // メインが足りなくなっても、新しいセッションで続きから再開できる
-  return { fit: reasons.length === 0, reasons, notices };
+  return { fit: reasons.length === 0, reasons };
 }
 
 /** 設計のあとの判定 */
@@ -147,7 +145,7 @@ export function extraDocumentsProblem(cycle: CycleContext): string | undefined {
 }
 
 /** PR の本文の下書き（リポジトリルートからの相対パス） */
-export const THROUGH_DRAFT = draftPath("through");
+const THROUGH_DRAFT = draftPath("through");
 
 /**
  * PR の本文の「受け入れ基準ごとの確認」の表の検査。user-stories.md のどの基準にも行があり、`未達` の行には

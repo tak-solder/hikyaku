@@ -287,7 +287,7 @@ function describeCeiling(declaration: AppDeclaration | undefined): string {
 function describeDeclaration(config: ResolvedConfig): string[] {
   const { app, boundaries } = config;
   const effective = effectiveDeclaration(config);
-  const lines = ["[app]（アプリケーションの状況。この版では検査と表示だけで、ゲートの判定にはまだ使わない）:"];
+  const lines = ["[app]（アプリケーションの状況。AI に任せてよい害の上限を決め、設計に同意（G4）が要るかの判定に使う）:"];
   if (app === undefined) {
     lines.push(effective.declaration === undefined ? "  宣言なし（上限を設けない）" : "  作業ツリーには宣言なし（基準の宣言で上限が決まる）");
   } else {

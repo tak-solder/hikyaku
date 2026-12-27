@@ -20,7 +20,7 @@ const prefix = (unit: string): string => `hikyaku-criteria-${unit}-`;
 
 type Entries = Record<string, string>;
 
-export interface BuildRecords {
+interface BuildRecords {
   criteria: Entries;
   /** `違えた点: …`・`直さなかった指摘: …` の行。「なし」は入れない */
   notes: string[];

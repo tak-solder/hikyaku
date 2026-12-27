@@ -40,7 +40,7 @@ export function formatRef(raw: string, label = "link"): string {
 }
 
 /** Markdown リンクから URL を取り出す（無ければそのまま） */
-export function refUrl(raw: string): string | undefined {
+function refUrl(raw: string): string | undefined {
   const text = raw.trim();
   if (text === "") return undefined;
   const link = /^\[[^\]]*\]\(([^)]+)\)$/.exec(text)?.[1];

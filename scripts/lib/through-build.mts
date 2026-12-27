@@ -17,7 +17,7 @@ import { splitList } from "./rules.mts";
 import { definedCriteria, markdownSection } from "./traceability.mts";
 import type { CycleContext } from "./workspace.mts";
 
-export interface PlannedBuild {
+interface PlannedBuild {
   id: string;
   goal: string;
   criteria: string[];
@@ -106,7 +106,7 @@ export function estimateAgents(waves: string[][], security: boolean): { usual: n
 }
 
 /** ビルドごとの担当の基準。「ビルド」の節が無ければ、全基準が B1 の担当 */
-export function buildCriteria(cycle: CycleContext): Map<string, string[]> {
+function buildCriteria(cycle: CycleContext): Map<string, string[]> {
   const read = (name: string): string => (existsSync(join(cycle.directory, name)) ? readFileSync(join(cycle.directory, name), "utf8") : "");
   const planned = parseBuilds(read("design/design-delta.md"));
   if (planned.length > 0) return new Map(planned.map((build) => [build.id, build.criteria]));
@@ -137,19 +137,16 @@ function common(options: BuildOptions, unit: string, operand: string): Pick<Buil
 }
 
 /** patch の入力。合意（PR の本文の下書き）を受け入れ基準として、いつも1つのビルドで作る */
-export function patchBuildInput(config: ResolvedConfig, phase: string, cycle: CycleContext | undefined, goal: string, options: BuildOptions & { places?: string | undefined }): { input: BuildInput; notices: string[] } {
+export function patchBuildInput(config: ResolvedConfig, phase: string, goal: string, options: BuildOptions & { places?: string | undefined }): BuildInput {
   const problem = agreementProblem(config.repoRoot, phase);
   if (problem !== undefined) throw new HikyakuError(problem);
   const criteria = agreedItems(readDraft(config.repoRoot, phase) ?? "");
   return {
-    input: {
-      ...common(options, phase, `${phase}${cycle === undefined ? "" : ` ${cycle.name}`}`),
-      ...(options.places === undefined || options.places.trim() === "" ? {} : { places: options.places.trim() }),
-      docs: { stories: draftPath(phase), design: [], rules: options.rules },
-      builds: [{ id: "B1", goal, criteria, dependsOn: [], scope: [] }],
-      waves: [["B1"]],
-    },
-    notices: [],
+    ...common(options, phase, phase),
+    ...(options.places === undefined || options.places.trim() === "" ? {} : { places: options.places.trim() }),
+    docs: { stories: draftPath(phase), design: [], rules: options.rules },
+    builds: [{ id: "B1", goal, criteria, dependsOn: [], scope: [] }],
+    waves: [["B1"]],
   };
 }
 

@@ -366,15 +366,15 @@ test("build criteria: ビルドごとに記録し、漏れと無いファイル�
   assert.match(succeeds(directory, "build", "criteria", "through", "001", "--check"), /確かめていない: US-1\.2/);
   assert.equal(record("US-1.2: 未達。through.1-aaaa: 後でよい").status, 0, "メインの行はビルドの記録より優先する");
 
-  assert.match(cli(directory, "pr", "body", "through", "001", "--draft", "--no-fetch").stderr, /下書き.*がありません/);
+  assert.match(cli(directory, "pr", "body", "through", "001", "--draft").stderr, /下書き.*がありません/);
   write(directory, ".tmp/hikyaku-pr-through.md", "## 何が変わるか\n\n人の文\n");
-  const shown = succeeds(directory, "pr", "body", "through", "001", "--draft", "--no-fetch");
+  const shown = succeeds(directory, "pr", "body", "through", "001", "--draft");
   assert.match(shown, /受け入れ基準ごとの確認[\s\S]*確かめていない基準: US-1\.2/);
   assert.doesNotMatch(shown, /tests\/a\.test\.ts/, "中身は出さない");
   const draft = () => readFileSync(join(directory, ".tmp/hikyaku-pr-through.md"), "utf8");
   const once = draft();
   assert.match(once, /人の文[\s\S]*\| US-1\.1 \| `tests\/a\.test\.ts` の「a \\\| b」 \|\n\| US-1\.2 \| 未達。through\.1-aaaa/);
-  succeeds(directory, "pr", "body", "through", "001", "--draft", "--no-fetch");
+  succeeds(directory, "pr", "body", "through", "001", "--draft");
   assert.equal(draft(), once, "やり直しても増えない");
   const status = spawnSync("git", ["status", "--porcelain", "-uall"], { cwd: directory, encoding: "utf8", env: testEnvironment() }).stdout;
   assert.doesNotMatch(status, /\.tmp/, "記録も下書きもコミットの対象にしない");
@@ -416,5 +416,5 @@ test("build input: 文脈が圧縮されても、起動した入力・答え・R
   const resumed = JSON.parse(make("--resume").stdout) as { resumeFromRunId: string; args: BuildInput & { answers: object } };
   assert.deepEqual(resumed.args, { ...started.args, answers: { "B1:レビュー": "fix Q13" } }, "コミットが進んでも、起動のときの基準のまま");
   assert.equal(resumed.resumeFromRunId, "wf_run-1");
-  assert.doesNotMatch(make("--tests", "npm test", "--continuing", "--no-fetch").stderr, /始めています/, "分け方を変えて続きから始める道は残す");
+  assert.doesNotMatch(make("--tests", "npm test", "--continuing").stderr, /始めています/, "分け方を変えて続きから始める道は残す");
 });

@@ -44,5 +44,5 @@ test("CLI: revisits と start plan は、過ぎた期日を示し、superseded �
   git(directory, "add", "-A");
   git(directory, "commit", "-q", "-m", "docs");
   git(directory, "switch", "-q", "-c", "hikyaku/001-test/through");
-  assert.match(succeeds(directory, "start", "through", "001", "--no-fetch"), /再評価条件（このサイクルで扱うか[\s\S]*保存方式: .*日過ぎています/);
+  assert.match(succeeds(directory, "start", "through", "001"), /再評価条件（このサイクルで扱うか[\s\S]*保存方式: .*日過ぎています/);
 });

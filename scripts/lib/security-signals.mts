@@ -52,13 +52,13 @@ const CATEGORIES: Category[] = [
   },
 ];
 
-export interface SecuritySignal {
+interface SecuritySignal {
   title: string;
   /** 場所と当たった語（区分ごとに数件） */
   evidence: string[];
 }
 
-export interface SecurityJudgement {
+interface SecurityJudgement {
   /** 専任のレビューを起動するか */
   required: boolean;
   signals: SecuritySignal[];

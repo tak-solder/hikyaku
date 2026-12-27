@@ -16,6 +16,7 @@ import { pluginRoot } from "../paths.mts";
 import { readProgress, type StepResult } from "../progress.mts";
 import { CURRENT_SESSION_VARIABLE } from "../session.mts";
 import { requirePhase, scopeFor } from "../stack.mts";
+import { legacyCycleMessage } from "../phase.mts";
 import type { CycleContext } from "../workspace.mts";
 import { allowedResults, consentOf, type Evaluation, type SkillSteps, type StepContext, type StepDefinition } from "./engine.mts";
 import { instructionPath, ownerOf, SKILL_STEPS } from "./index.mts";
@@ -73,22 +74,9 @@ export function nextCommand(opened: Opened): string {
 }
 
 /** サイクル設定に v3 で廃止したキー（bp_max など）が残っていれば、移行の案内 */
-export function retiredConfigMessage(ctx: StepContext): string | undefined {
+function retiredConfigMessage(ctx: StepContext): string | undefined {
   const [first] = ctx.config.retired;
   return first === undefined ? undefined : [first.message, first.hint].filter(Boolean).join("\n");
-}
-
-/** 作成時の版のメジャーが 2 以下のサイクルは扱わない（v2 のまま終える） */
-export function legacyCycleMessage(cycle: CycleContext | undefined): string | undefined {
-  if (cycle === undefined) return undefined;
-  const version = cycle.record.hikyaku;
-  const major = Number.parseInt(version.split(".")[0] ?? "", 10);
-  if (Number.isInteger(major) && major >= 3) return undefined;
-  const label = version === "" ? "作成時の版が記録されていない版" : `v${version}`;
-  return [
-    `サイクル ${cycle.name} は ${label} で作成されています。v3 の手順では扱いません。`,
-    "v2 で始めたサイクルは v2 のまま終えてください（docs/migration/v2-to-v3.md）。",
-  ].join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -125,7 +113,7 @@ export interface Directive {
   progress: { complete: number; total: number };
 }
 
-export interface ObjectionGuide {
+interface ObjectionGuide {
   /** スクリプトが固定する短い指示。各スキルの指示文には写さない */
   guide: string[];
   /** 照合に使える宣言・記録のポインタ */
@@ -213,12 +201,6 @@ function progressOf(evaluation: Evaluation): { complete: number; total: number }
 
 export interface BuildOptions {
   /**
-   * 区切りでコンテキストを測るか。測るのは step next / report だけで、手順の位置だけを
-   * 読む側（Stop フック・step where）は測らない。測るとホストの記録を
-   * 読みに行くので遅く、読む側のセッションを測ってしまうため
-   */
-  measure?: boolean;
-  /**
    * 期限が来た・過ぎた未決事項（decisions.jsonl）を notices に載せるか（既定 true）。手順の位置だけを
    * 読む側（Stop フック・step where）は読まない。壊れた記録でフックが止まらないように
    */
@@ -305,7 +287,6 @@ export function buildDirective(opened: Opened, evaluation: Evaluation, options: 
   if (definition.args !== undefined) directive.args = definition.args(viewCtx);
   const commands = options.notices === false ? [] : (definition.commands?.(ctx) ?? []);
   if (commands.length > 0) directive.commands = commands;
-  if (definition.notices !== undefined && options.notices !== false) directive.notices.push(...definition.notices(ctx));
   if (current.note !== undefined) directive.note = current.note;
   if (current.revise !== undefined) directive.revise = current.revise;
   if (definition.kind === "gate") {

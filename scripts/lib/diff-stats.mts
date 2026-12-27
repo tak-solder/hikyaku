@@ -141,7 +141,7 @@ export interface DiffPatterns {
  * `/` を含むパターンはリポジトリルートからのパス全体に当て、`**\/` は0個以上の
  * ディレクトリ、`*` は `/` をまたがない任意の文字列、`?` は `/` 以外の1文字。
  */
-export function pathPatternToRegExp(pattern: string): RegExp {
+function pathPatternToRegExp(pattern: string): RegExp {
   let source = "";
   for (let index = 0; index < pattern.length; index += 1) {
     const char = pattern[index] as string;

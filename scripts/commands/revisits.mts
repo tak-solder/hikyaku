@@ -16,7 +16,7 @@ register({
   details: [
     "再評価条件に `（期日: YYYY-MM-DD）` か `（期日: YYYY-MM）`（月末とみなす）と書いた行を読みます。",
     `--within を省くと、${REVISIT_NOTICE_DAYS} 日以内のものと過ぎたものを示します。superseded の ADR は読みません。`,
-    "見直すかどうかは決めません。start plan も、同じ一覧をサイクルの企画の始めに示します。",
+    "見直すかどうかは決めません。start through も、同じ一覧をサイクルを始めるときに示します。",
   ].join("\n"),
   run: ({ args }) => {
     const raw = flagString(args, "within");

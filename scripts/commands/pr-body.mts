@@ -35,8 +35,8 @@ export const CRITERIA_END = "<!-- /hikyaku:criteria -->";
 register({
   name: "pr body",
   summary: "PR 本文に貼る事実の節（差分の事実・宣言の変更・未決事項・issue への参照）をまとめて出す",
-  usage: "hikyaku pr body <phase> [<cycle>] [--draft [--dry-run]] [--no-fetch] [--root <path>] [--json]",
-  options: ["draft", "no-fetch"],
+  usage: "hikyaku pr body <phase> [<cycle>] [--draft [--dry-run]] [--root <path>] [--json]",
+  options: ["draft"],
   maxOperands: 2,
   writes: true,
   details: [
@@ -81,7 +81,7 @@ register({
   },
 });
 
-export type ComposedBody =
+type ComposedBody =
   | { phase: string; ok: true; sections: { name: string; markdown: string }[]; body: string; criteria?: string }
   | { phase: string; ok: false; problem: string };
 

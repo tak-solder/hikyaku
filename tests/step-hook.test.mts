@@ -120,6 +120,7 @@ test("step where: v2 で作成したサイクルは作業単位を読まずに�
   writeFileSync(path, readFileSync(path, "utf8").replace(/\| \d+\.\d+\.\d+ +\|/, "| 2.9.2 |"));
   const output = JSON.parse(succeeds(directory, "step", "where", "001", "--json"));
   assert.match(output.legacy ?? "", /v2 のまま終えて/);
+  assert.match(output.legacy ?? "", /v4 の手順では扱いません/);
   assert.deepEqual(output.units, []);
 });
 

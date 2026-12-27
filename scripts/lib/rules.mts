@@ -19,7 +19,7 @@ export const RULES_DIR = ".claude/rules";
 /** 読み込み量（一致率 × 文字数）がこれを超えた rule を知らせる */
 export const RULE_LOAD_WARNING = 2000;
 
-export interface RuleFile {
+interface RuleFile {
   /** リポジトリルートからの相対パス */
   path: string;
   /** frontmatter の paths。無ければ undefined（起動時に常に読み込まれる） */
@@ -32,7 +32,7 @@ export interface RuleFile {
   problems?: string[];
 }
 
-export interface RuleReasons {
+interface RuleReasons {
   /** 何を防ぐための rule か（実際に起きた失敗） */
   prevents?: string;
   /** 何に立っているか（モデルの振る舞い・いまのコードの形・外の前提） */
@@ -41,7 +41,7 @@ export interface RuleReasons {
   importance?: "高" | "中";
 }
 
-export interface RuleMeasure extends RuleFile {
+interface RuleMeasure extends RuleFile {
   matched: number;
   /** 一致率（0〜1）。paths が無ければ 1 */
   share: number;
@@ -131,7 +131,7 @@ export function matchesRule(globs: string[], path: string): boolean {
  * YAML のコメントを除く。引用符の外で、行頭か空白の直後にある `#` から後ろがコメント
  * （`src/#x` のように空白を挟まない `#` は値の一部）
  */
-export function stripYamlComment(value: string): string {
+function stripYamlComment(value: string): string {
   let quote: string | undefined;
   for (let i = 0; i < value.length; i += 1) {
     const ch = value[i] as string;

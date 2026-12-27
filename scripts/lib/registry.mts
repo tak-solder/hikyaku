@@ -8,7 +8,7 @@
 import { GLOBAL_FLAGS, type ParsedArgs } from "./args.mts";
 import { HikyakuError } from "./errors.mts";
 
-export interface CommandContext {
+interface CommandContext {
   args: ParsedArgs;
   /** サブコマンド名を除いた位置引数 */
   operands: string[];
@@ -26,7 +26,8 @@ export interface Command {
   /**
    * 受け付けるオプション（グローバルオプション以外、-- を除いた名前）。
    * 宣言したコマンドでは、ここに無いオプションと maxOperands を超える位置引数を
-   * 実行前に拒否する。指定したつもりの値が黙って落ちたまま書き込みが成功するのを防ぐ
+   * 実行前に拒否する。指定したつもりの値が黙って落ちたまま書き込みが成功するのを防ぐ。
+   * どのコマンドも宣言する（オプションが無ければ空の配列）。宣言の無いコマンドは tests/args.test.mts が挙げる
    */
   options?: readonly string[];
   /** 受け付ける位置引数の最大数（options を宣言したときだけ使う。既定 0） */

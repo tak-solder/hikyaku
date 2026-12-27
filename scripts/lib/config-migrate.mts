@@ -16,7 +16,7 @@
 import { HikyakuError } from "./errors.mts";
 import { parseToml, type TomlTable, type TomlValue } from "./toml.mts";
 
-export interface MigrationResult {
+interface MigrationResult {
   /** 消すものが無ければ false（書き込む必要が無い） */
   changed: boolean;
   /** 消すもの（表示用） */

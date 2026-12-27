@@ -79,3 +79,10 @@ test("TOML: 同じテーブルを2回書いたら止め、親を後から書く�
   assert.deepEqual(parseToml("[a.b]\nx = 1\n[a]\ny = 2\n"), { a: { b: { x: 1 }, y: 2 } });
   assert.deepEqual(parseToml("[[a]]\n[a.b]\nx = 1\n[[a]]\n[a.b]\nx = 2\n"), { a: [{ b: { x: 1 } }, { b: { x: 2 } }] });
 });
+
+test("TOML: Unicode エスケープの範囲の外とサロゲートは、スタックトレースではなく TomlError にする", () => {
+  assert.deepEqual(parseToml(String.raw`a = "\u3042\U0001F600"`), { a: "あ😀" });
+  for (const value of [String.raw`"\UFFFFFFFF"`, String.raw`"\U00110000"`, String.raw`"\uD800"`, String.raw`"\UDFFF"`.replace("U", "u")]) {
+    assert.throws(() => parseToml(`a = ${value}`), (error: unknown) => error instanceof TomlError && /文字の範囲の外/.test(error.message), value);
+  }
+});

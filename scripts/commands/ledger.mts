@@ -637,6 +637,7 @@ register({
   name: "ledger pr-section",
   summary: "PR 本文に貼る「受け入れたリスク（マージの前の同意）」「未解決の退け」「マージの前に決める事項」「期限を過ぎた事項」の節を出す",
   usage: "hikyaku ledger pr-section <phase> [<cycle>] [--json]",
+  options: [],
   details: [
     "中身のある節だけを Markdown で出します。どれも無ければ空を出します。書き込みはしません。",
     "<phase> は through です。サイクルの PR の本文（pr body）が、この節を貼ります。",

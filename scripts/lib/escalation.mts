@@ -7,11 +7,11 @@
  * 節の名前を変えるときは、step next が示す --reason の形（steps/through.mts と steps/patch.mts の build の commands）を同じ変更で直す。
  */
 
-export const ESCALATION_SECTIONS = { tried: "試したこと", options: "選択肢", recommendation: "推奨" } as const;
+const ESCALATION_SECTIONS = { tried: "試したこと", options: "選択肢", recommendation: "推奨" } as const;
 
 type SectionKey = keyof typeof ESCALATION_SECTIONS;
 
-export interface EscalationCheck {
+interface EscalationCheck {
   ok: boolean;
   /** 欠けの説明（1件1行） */
   problems: string[];

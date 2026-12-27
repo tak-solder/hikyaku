@@ -13,6 +13,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { isPatchPhase, parseBranch, parsePatchPhase, type Phase } from "./branch.mts";
 import type { ResolvedConfig } from "./config.mts";
+import { localDate } from "./dates.mts";
 import { currentBranch } from "./git.mts";
 
 export const PATCHES_DIR = "patches";
@@ -49,7 +50,7 @@ export function listPatchUnits(base: string): string[] {
 
 /** 今日の年月（YYYYMM）。新しい patch の名前に使う */
 export function currentMonth(now: Date = new Date()): string {
-  return `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}`;
+  return localDate(now).slice(0, 7).replace("-", "");
 }
 
 /** 現在のブランチが patch のブランチなら、そのフェーズ。ブランチ名はルートの [branch] で読む */

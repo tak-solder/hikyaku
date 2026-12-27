@@ -219,7 +219,7 @@ function agreed(t: TestContext): string {
   write(directory, "src/a.ts", "export const a = 1;\n");
   git(directory, "add", "-A");
   git(directory, "commit", "-qm", "x");
-  succeeds(directory, "start", "through", "001", "--no-fetch");
+  succeeds(directory, "start", "through", "001");
   write(directory, `${CYCLE}/planning/user-stories.md`, "# stories\n\n## ユーザーストーリー\n\n### US-1: 登録\n\n- [ ] US-1.1: 登録できる（出所: チケット）\n");
   report(directory, "stories", "--result", "done");
   assert.equal(report(directory, "G1", "--result", "approved", "--input", "OK").step, "design");

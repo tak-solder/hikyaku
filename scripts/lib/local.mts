@@ -24,7 +24,7 @@ export const LOCAL_FILE = ".hikyaku.local";
 /** 設定ではないので、置けるキーはこれだけ */
 const ALLOWED_KEYS = ["cycle", "updated"];
 
-export interface LocalState {
+interface LocalState {
   /** 最後に対象としたサイクルのディレクトリ名（{NNN}-{slug}） */
   cycle: string | undefined;
   updated: string | undefined;
@@ -70,7 +70,7 @@ export function readLocalState(hikyakuRoot: string): LocalState {
   };
 }
 
-export function renderLocalState(cycle: string, now: Date = new Date()): string {
+function renderLocalState(cycle: string, now: Date = new Date()): string {
   return [
     "# Hikyaku のローカル状態（このチェックアウト専用・git 管理対象外）",
     "#",

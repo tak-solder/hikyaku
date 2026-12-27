@@ -12,7 +12,7 @@ import type { BuildInput } from "./through-build.mts";
 
 export const BUILD_RUN_EXCLUDE_LINE = "/.tmp/hikyaku-build-*.json";
 
-export interface BuildAnswer { action: "fix" | "accept"; text: string }
+interface BuildAnswer { action: "fix" | "accept"; text: string }
 
 export interface BuildRun {
   args: BuildInput;

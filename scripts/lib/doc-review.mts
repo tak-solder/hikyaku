@@ -26,10 +26,10 @@ import { overlaps, touchedPaths } from "./risk.mts";
 import { markdownSection } from "./traceability.mts";
 
 export const DOC_REVIEW_EXCLUDE_LINE = "/.tmp/hikyaku-docs-review-*.json";
-export const DOC_ACTIONS = ["直す", "置き換える", "そのまま"] as const;
-export type DocAction = (typeof DOC_ACTIONS)[number];
+const DOC_ACTIONS = ["直す", "置き換える", "そのまま"] as const;
+type DocAction = (typeof DOC_ACTIONS)[number];
 
-export interface DocCandidate {
+interface DocCandidate {
   /** 文書のパスと、constraints なら項目の見出し（`docs/constraints.md#保存`）。記録と照合の鍵 */
   key: string;
   path: string;
@@ -50,7 +50,7 @@ export interface DocCandidate {
   before: string;
 }
 
-export interface DocDecision { action: DocAction; reason: string }
+interface DocDecision { action: DocAction; reason: string }
 
 export interface DocReview {
   candidates: DocCandidate[];
@@ -94,7 +94,7 @@ const PREMISE_KINDS: readonly [string, RegExp][] = [
 ];
 
 /** 今回のユーザーの答え。id は問いの番号 */
-export interface PremiseAnswer { id: string; text: string }
+interface PremiseAnswer { id: string; text: string }
 
 /** 文書の前提と、今回の答えが両方触れている種類。答えの出どころの書き添え（ユーザーの回答、日付）は前提の中身ではないので除く */
 export function premiseHits(premise: string, answers: PremiseAnswer[]): string[] {
@@ -134,7 +134,7 @@ export function docEntries(path: string, source: string, name: "decisions" | "co
   return headings.map((heading) => ({ path, heading, title: heading, text: markdownSection(source, heading) ?? "" }));
 }
 
-export interface ReviewInput {
+interface ReviewInput {
   /** 今回変わったファイル（文書と Hikyaku の記録を除く） */
   changed: string[];
   /** 今回の設計の文章 */

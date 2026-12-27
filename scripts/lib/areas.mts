@@ -17,7 +17,7 @@ import { lastTouched } from "./git.mts";
 import { documentFiles, isSuperseded } from "./premises.mts";
 import { daysSince, listRuleFiles, matchesRule, trackedFiles } from "./rules.mts";
 
-export interface LinkedCriterion {
+interface LinkedCriterion {
   kind: "rule" | "adr" | "constraints";
   /** リポジトリルートからの相対パス。constraints は項目のアンカー付き（`path#見出し`） */
   source: string;
@@ -26,7 +26,7 @@ export interface LinkedCriterion {
   globs: string[];
 }
 
-export interface AreaStatus {
+interface AreaStatus {
   glob: string;
   /** 当たる追跡ファイルの最終コミット日時（ISO 8601）。当たるファイルが無い・履歴が無い・git が使えなければ null */
   lastTouched: string | null;
@@ -36,7 +36,7 @@ export interface AreaStatus {
   linked: LinkedCriterion[];
 }
 
-export interface DormantResult {
+interface DormantResult {
   dormantDays: number;
   areas: AreaStatus[];
   notices: string[];

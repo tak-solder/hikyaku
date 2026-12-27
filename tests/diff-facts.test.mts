@@ -394,7 +394,7 @@ function branched(t: TestContext, setup: (directory: string) => void = () => {},
 }
 
 function facts(directory: string): DiffFacts {
-  return JSON.parse(succeeds(directory, "diff", "facts", "through", "001", "--format", "json", "--no-fetch")) as DiffFacts;
+  return JSON.parse(succeeds(directory, "diff", "facts", "through", "001", "--format", "json")) as DiffFacts;
 }
 
 test("diff facts: 変更ファイルと種類を並べ、スコープの内外は判定しない", (t) => {
@@ -435,7 +435,7 @@ test("diff facts: patch はその記録のディレクトリだけを除き、�
   write(directory, `${PATCH_DIRECTORY}/request.md`, "# patch\n");
   write(directory, `docs/hikyaku/patches/${MONTH}/other/request.md`, "# ほかの patch\n");
   write(directory, "tests/keep.test.ts", 'it.skip("keeps", () => {\n  assert.equal(1, 1);\n});\n');
-  const result = JSON.parse(succeeds(directory, "diff", "facts", PATCH, "--format", "json", "--no-fetch")) as DiffFacts;
+  const result = JSON.parse(succeeds(directory, "diff", "facts", PATCH, "--format", "json")) as DiffFacts;
   assert.equal(result.phase, PATCH);
   assert.equal(result.complete, true);
   assert.deepEqual(result.files.map((file) => file.path).sort(), [`docs/hikyaku/patches/${MONTH}/other/request.md`, "tests/keep.test.ts"]);
@@ -518,7 +518,7 @@ test("diff facts --since: マージ先ではなく、そのコミットからの
   const since = git(directory, ["rev-parse", "HEAD"]).trim();
   write(directory, "src/a.ts", "export const a = 2;\n");
   commitAll(directory, "second");
-  const result = JSON.parse(succeeds(directory, "diff", "facts", "through", "001", "--since", since, "--format", "json", "--no-fetch")) as DiffFacts;
+  const result = JSON.parse(succeeds(directory, "diff", "facts", "through", "001", "--since", since, "--format", "json")) as DiffFacts;
   assert.deepEqual(result.files.map((file) => file.path), ["src/a.ts"]);
   assert.deepEqual(result.addedSkips, []);
   assert.equal(facts(directory).addedSkips.length, 1, "--since が無ければマージ先からの差分");
@@ -546,15 +546,15 @@ test("diff facts: マージ先を決められないリポジトリでも終了�
 
 test("diff facts --format pr: 事実を並べ、調べきれなければ「該当なし」と書かない", (t) => {
   const directory = branched(t);
-  const none = succeeds(directory, "diff", "facts", "through", "001", "--format", "pr", "--no-fetch");
+  const none = succeeds(directory, "diff", "facts", "through", "001", "--format", "pr");
   assert.match(none, /該当なし/);
   write(directory, "tests/keep.test.ts", "// 統合した\n");
-  const out = succeeds(directory, "diff", "facts", "through", "001", "--format", "pr", "--no-fetch");
+  const out = succeeds(directory, "diff", "facts", "through", "001", "--format", "pr");
   assert.match(out, /### 削除されたテストの宣言\n\n- `tests\/keep\.test\.ts:1`/);
   assert.doesNotMatch(out, /該当なし|返した理由/);
   const config = join(directory, ".hikyaku.config");
   writeFileSync(config, readFileSync(config, "utf8").replace('base_branch = "main"', 'base_branch = "nope"'));
-  const incomplete = cli(directory, "diff", "facts", "through", "001", "--format", "pr", "--no-fetch");
+  const incomplete = cli(directory, "diff", "facts", "through", "001", "--format", "pr");
   assert.equal(incomplete.status, 0, incomplete.stderr);
   assert.match(incomplete.stdout, /最後まで調べられませんでした/);
   assert.doesNotMatch(incomplete.stdout, /該当なし/);
@@ -563,7 +563,7 @@ test("diff facts --format pr: 事実を並べ、調べきれなければ「該�
 test("diff facts --format text: 人とレビュアーが読む形", (t) => {
   const directory = branched(t);
   write(directory, "tests/new.test.ts", 'it("n", () => {});\n');
-  const out = succeeds(directory, "diff", "facts", "through", "001", "--format", "text", "--no-fetch");
+  const out = succeeds(directory, "diff", "facts", "through", "001", "--format", "text");
   assert.equal(out.split("\n")[0], "差分の事実: through");
   assert.match(out, /## 変更ファイル\n\n- 追加・テスト・未追跡: tests\/new\.test\.ts/);
 });
@@ -571,10 +571,10 @@ test("diff facts --format text: 人とレビュアーが読む形", (t) => {
 test("diff facts: through と patch でない phase と、不正な --format はエラー", (t) => {
   const directory = branched(t);
   for (const phase of ["init", "build-01", "plan", "patch-2026-x"]) {
-    const result = cli(directory, "diff", "facts", phase, "001", "--no-fetch");
+    const result = cli(directory, "diff", "facts", phase, "001");
     assert.equal(result.status, 1, phase);
   }
-  const format = cli(directory, "diff", "facts", "through", "001", "--format", "yaml", "--no-fetch");
+  const format = cli(directory, "diff", "facts", "through", "001", "--format", "yaml");
   assert.equal(format.status, 1);
   assert.match(format.stderr, /--format の値が不正です/);
 });

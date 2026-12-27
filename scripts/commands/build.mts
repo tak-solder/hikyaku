@@ -31,8 +31,8 @@ function target(args: ParsedArgs, operands: string[]): { phase: Phase; scope: Sc
 register({
   name: "build input",
   summary: "通し実行と patch のビルドを進める Workflow（hikyaku:build）の入力と、起動するエージェントの数の見込みを出す",
-  usage: "hikyaku build input <through|patch-YYYYMM-slug> [<cycle>] --tests <コマンド> [--rules <パス,...>] [--places <場所>] [--security] [--continuing] [--no-fetch] | --resume | --answer <キー=fix|accept:答え> [--dry-run] [--root <path>] [--json]",
-  options: ["tests", "rules", "places", "security", "continuing", "no-fetch", "resume", "answer"],
+  usage: "hikyaku build input <through|patch-YYYYMM-slug> [<cycle>] --tests <コマンド> [--rules <パス,...>] [--places <場所>] [--security] [--continuing] | --resume | --answer <キー=fix|accept:答え> [--dry-run] [--root <path>] [--json]",
+  options: ["tests", "rules", "places", "security", "continuing", "resume", "answer"],
   maxOperands: 2,
   writes: true,
   details: [
@@ -103,7 +103,7 @@ register({
     const options = { cli: CLI, base, tests, rules: splitList(flagString(args, "rules") ?? ""), security, continuing };
     const { input, notices } = phase === "through"
       ? buildInput(scope.config, scope.context as CycleContext, options)
-      : patchBuildInput(scope.config, phase, scope.context, "合意した変更を作る", { ...options, places: flagString(args, "places") });
+      : { input: patchBuildInput(scope.config, phase, "合意した変更を作る", { ...options, places: flagString(args, "places") }), notices: [] };
     if (!dryRun) {
       addGitExclude(repoRoot, BUILD_RUN_EXCLUDE_LINE);
       writeBuildRun(repoRoot, unit, { args: input, answers: {} });

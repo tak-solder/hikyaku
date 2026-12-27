@@ -59,11 +59,11 @@ test("patch: reviewers_skip の単位は patch", () => {
   assert.equal(skipTargetOf("through"), "through");
 });
 
-test("CLI: patch resolve はサイクルを推測せず、patch start は --cycle を受け付けない", (t) => {
+test("CLI: patch start はサイクルを推測せず、--cycle を受け付けない", (t) => {
   const directory = committed(t);
   succeeds(directory, "cycle", "use", "001");
 
-  const independent = json(directory, "patch", "resolve", "List Sort");
+  const independent = json(directory, "patch", "start", "List Sort", "--dry-run");
   assert.equal(independent["phase"], PHASE);
   assert.equal(independent["cycle"], undefined, "patch はサイクルに属さない（.hikyaku.local の栞も見ない）");
   assert.equal(independent["branch"], `hikyaku/patch/${MONTH}/list-sort`);
@@ -77,35 +77,38 @@ test("CLI: patch resolve はサイクルを推測せず、patch start は --cycl
   assert.equal(existsSync(join(directory, "docs/hikyaku/cycles/001-test/patches")), false);
 });
 
-test("CLI: patch resolve は同じ月の同じ slug の記録があれば conflict を返し、patch のブランチでは再開として扱う", (t) => {
+test("CLI: patch start は同じ月の同じ slug の記録があれば止まり、patch のブランチでは再開として扱う", (t) => {
   const directory = committed(t);
   write(directory, `${ROOT_UNIT}/progress.jsonl`, "");
-  assert.match(String(json(directory, "patch", "resolve", "list-sort")["conflict"]), /同じ名前の patch の記録/);
+  const conflict = cli(directory, "patch", "start", "list-sort", "--dry-run");
+  assert.equal(conflict.status, 1);
+  assert.match(conflict.stderr, /同じ名前の patch の記録/);
 
   git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
-  const resumed = json(directory, "patch", "resolve", "other-name");
+  const resumed = json(directory, "patch", "start", "other-name", "--dry-run");
   assert.equal(resumed["resume"], true);
   assert.equal(resumed["phase"], PHASE);
   assert.equal(resumed["conflict"], null);
 });
 
-test("CLI: patch resolve は、ローカルにしか無い同名のブランチも重複として返す", (t) => {
+test("CLI: patch start は、ローカルにしか無い同名のブランチも重複として止まる", (t) => {
   const directory = committed(t);
   git(directory, "branch", `hikyaku/patch/${MONTH}/list-sort`);
-  const resolved = json(directory, "patch", "resolve", "list-sort");
-  assert.match(String(resolved["conflict"]), /同じ名前のブランチ/);
-  assert.notEqual(resolved["remoteUnavailable"], null, "origin が無ければ確かめられなかったことを返す");
+  const conflict = cli(directory, "patch", "start", "list-sort", "--dry-run");
+  assert.equal(conflict.status, 1);
+  assert.match(conflict.stderr, /同じ名前のブランチ/);
+  assert.notEqual(json(directory, "patch", "start", "other", "--dry-run")["remoteUnavailable"], null, "origin が無ければ確かめられなかったことを返す");
 });
 
 test("CLI: 再開で記録が無ければ recordMissing を返す", (t) => {
   const directory = committed(t);
   git(directory, "switch", "-q", "-c", `hikyaku/patch/${MONTH}/list-sort`);
-  const missing = json(directory, "patch", "resolve");
+  const missing = json(directory, "patch", "start", "--dry-run");
   assert.equal(missing["resume"], true);
   assert.equal(missing["recordMissing"], true);
 
   write(directory, `${ROOT_UNIT}/progress.jsonl`, "");
-  assert.equal(json(directory, "patch", "resolve")["recordMissing"], false);
+  assert.equal(json(directory, "patch", "start", "--dry-run")["recordMissing"], false);
 });
 
 const DRAFT = `.tmp/hikyaku-pr-${PHASE}.md`;
@@ -165,13 +168,13 @@ test("CLI: patch は、合意 → Draft PR → ビルド → 公開と進み、�
   write(directory, "tests/a.test.ts", "x\n");
   const record = (text: string) => assert.equal(cliInput(directory, text, {}, "build", "criteria", PHASE, "--build", "B1", "--record").status, 0);
   record("P-1.1: `tests/a.test.ts` の「降順」");
-  succeeds(directory, "pr", "body", PHASE, "--draft", "--no-fetch");
+  succeeds(directory, "pr", "body", PHASE, "--draft");
   assert.match(refused(), /行の無い基準.*P-1\.2/);
   record("P-1.2: 未達。出さない");
-  succeeds(directory, "pr", "body", PHASE, "--draft", "--no-fetch");
+  succeeds(directory, "pr", "body", PHASE, "--draft");
   assert.match(refused(), /合意した挙動を満たしていません: P-1\.2.*scope/);
   record("P-1.2: 手で確かめた");
-  assert.match(succeeds(directory, "pr", "body", PHASE, "--draft", "--no-fetch"), /受け入れ基準ごとの確認、差分の事実/);
+  assert.match(succeeds(directory, "pr", "body", PHASE, "--draft"), /受け入れ基準ごとの確認、差分の事実/);
   assert.equal(report(t, directory, "publish", "--result", "done").kind, "done");
 });
 
@@ -226,7 +229,7 @@ test("CLI: patch の build input と diff facts は、合意を基準にし、�
   assert.equal("places" in input, false);
   assert.equal(json(directory, "build", "input", PHASE, "--tests", "npm test", "--places", "src/api/list.ts:sort")["args"]["places"], "src/api/list.ts:sort");
   assert.match(input["commands"]["facts"], new RegExp(`diff facts ${PHASE}$`));
-  const judge = () => json(directory, "diff", "facts", PHASE, "--no-fetch", "--format", "security") as unknown as { required: boolean; signals: { title: string }[] };
+  const judge = () => json(directory, "diff", "facts", PHASE, "--format", "security") as unknown as { required: boolean; signals: { title: string }[] };
   assert.equal(judge().required, false, "記録と下書きだけでは当たらない");
   write(directory, "src/api/list.ts", "export const a = 2;\n");
   assert.deepEqual([judge().required, judge().signals.map((signal) => signal.title)], [true, ["外との境界に触れる"]]);

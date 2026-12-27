@@ -60,7 +60,7 @@ async function checkGit(): Promise<Check> {
       status: "warn",
       detail:
         `origin に到達できません: ${message}\n` +
-        "    着手中ブランチの検出ができなくなりますが、着手可能・待機の判定には影響しません。",
+        "    着手中ブランチの検出ができなくなりますが、手順の判定には影響しません。",
     };
   }
 }
@@ -69,12 +69,13 @@ register({
   name: "doctor",
   summary: "Node のバージョン・設定・ワークスペースの健全性を確認する",
   usage: "hikyaku doctor [--root <path>] [--json]",
+  options: [],
   details: [
     "確認する項目:",
     "  - Node.js が v22.18.0 以上か（型剥がしがフラグ無しで動くか）",
     "  - リポジトリルートの .hikyaku.config があり、解析でき、廃止キーが残っていないか",
     "  - HIKYAKU_ROOT が解決でき、必須ファイルが揃っているか",
-    "  - v2 の BP 基準表（bp-guide/）が残っていないか（v3 では読まれない）",
+    "  - v2 の BP 基準表（bp-guide/）が残っていないか（v3 以降は読まない）",
     "  - .hikyaku.local が git 管理下に入っていないか（他人の栞を掴む事故になる）",
     "  - 廃止した [conductor] の設定が残っていないか（効かないので警告のみ）",
     "  - origin に到達できるか（着手中ブランチの検出に使う）",

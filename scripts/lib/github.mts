@@ -80,13 +80,13 @@ export function parsePrReviewState(raw: unknown): {
 }
 
 /** 依頼先。User・Bot・Mannequin は login、Team は slug を持つ */
-export interface RequestedReviewer {
+interface RequestedReviewer {
   __typename?: string;
   login?: string;
   slug?: string;
 }
 
-export interface PrGraphql {
+interface PrGraphql {
   reviewRequests: RequestedReviewer[];
 }
 
@@ -154,7 +154,7 @@ export function isGraphqlUnavailable(error: unknown): boolean {
 }
 
 /** PR の番号か URL。URL ならそのリポジトリ、番号なら gh が解決する既定のリポジトリ（{owner}/{repo}） */
-export interface PrRef {
+interface PrRef {
   repo: string;
   number: number;
 }
