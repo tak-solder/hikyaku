@@ -47,7 +47,7 @@ import {
   type EvaluatedStep,
   type Evaluation,
 } from "../lib/steps/engine.mts";
-import { readLedger, readUnitLedger, unacceptedObjections } from "../lib/ledger.mts";
+import { readLedger, unacceptedObjections } from "../lib/ledger.mts";
 import {
   buildDirective,
   CLI,
@@ -312,21 +312,14 @@ function readRiskDeclaration(definition: EvaluatedStep["definition"], result: St
 
 /**
  * すべてのゲートの承認の条件: そのステップで唱えた害が高の異議が片づいていること（US-1.4）。
- * ほかの作業単位の記録が壊れていれば、この単位の記録だけで確かめる（ほかの単位の決定が見えない分は
- * 片づいていない側に倒れる）。この単位の記録を読めなければ、確かめられないので受け付けない
+ * 記録を読めなければ、確かめられないので受け付けない
  */
 function assertObjectionsSettled(opened: Opened, step: string): void {
   const cycle = opened.ctx.cycle;
   if (cycle === undefined) return;
   let pending;
   try {
-    let ledger;
-    try {
-      ledger = readLedger(cycle.directory);
-    } catch {
-      ledger = readUnitLedger(cycle.directory, opened.phase);
-    }
-    pending = unacceptedObjections(ledger, opened.phase, step);
+    pending = unacceptedObjections(readLedger(cycle.directory), opened.phase, step);
   } catch (error) {
     throw new HikyakuError(
       `${step} の承認を受け付けません: 未決事項の記録を読めず、害が高の異議が片づいたかを確かめられません`,

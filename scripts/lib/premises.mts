@@ -254,7 +254,7 @@ interface LedgerAcceptance {
 
 /**
  * 作業ツリーにある全サイクルの decisions.jsonl の受け入れ。risk は退け・解決されていないもの
- * （未決も含む: 事後同意を待つ受け入れも見直しの対象）、objection はユーザーが受け入れたもの（consented）。
+ * （未決も含む: 以前の版の、マージの前の同意を待っていた受け入れも見直しの対象）、objection はユーザーが受け入れたもの（consented）。
  * どちらも拠り所（premises）を持つものだけ。読めないサイクルの記録は problems に出して続ける
  */
 function ledgerAcceptances(config: ResolvedConfig): { items: LedgerAcceptance[]; problems: string[] } {

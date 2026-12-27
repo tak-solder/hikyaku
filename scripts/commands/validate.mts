@@ -57,7 +57,7 @@ register({
     "  - decisions・constraints の「受け入れたこと」の節にあって、箇条書きでない行と、",
     "    （拠り所: …）の中身が参照の書式に合わない行",
     "  - --base <ref> を付けると、その ref から変わった宣言（[app]・[[app.areas]]）と、",
-    "    それを拠り所にした受け入れ（hikyaku ledger premises --changed-from <ref> と同じ）",
+    "    それを拠り所にした受け入れ（未決事項の記録と、ADR・constraints の「受け入れたこと」の行）",
   ].join("\n"),
   options: ["base"],
   maxOperands: 1,

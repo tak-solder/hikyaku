@@ -19,9 +19,7 @@ function sources(directory: string): { path: string; text: string }[] {
  * 消すかどうかの判断を待っている export。ここに足すのは、消すかを決めている途中のものだけ。
  * 使わなくなった export は、ここに足さずに export を外すか、定義ごと消す
  */
-const KNOWN: string[] = [
-  "scripts/lib/risk.mts: ceilingAxes",
-];
+const KNOWN: string[] = [];
 
 test("scripts: export した名前は、定義したファイルのほかに scripts/ か tests/ のどこかで使われている", () => {
   const scripts = sources("scripts");

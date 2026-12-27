@@ -317,16 +317,14 @@ test("step lint: gate に escalates を付けた定義を問題として返す",
   assert.deepEqual(problems, ["synthetic: ゲート G は escalates を持てません（failed を報告しないため）"]);
 });
 
-test("step lint: 承認の種類の無い gate と、gate でないステップの consent・reworks を問題として返す", () => {
+test("step lint: 承認の種類の無い gate と、gate でないステップの consent を問題として返す", () => {
   const problems = lintApproval({ skill: "synthetic", steps: [
     { id: "a", kind: "run", title: "t", consent: false },
     { id: "G", kind: "gate", title: "t" },
-    { id: "H", kind: "gate", title: "t", consent: false, reworks: "missing" },
   ] });
-  assert.equal(problems.length, 3, problems.join("\n"));
+  assert.equal(problems.length, 2, problems.join("\n"));
   assert.match(problems[0] ?? "", /a は gate でないのに consent を持っています/);
   assert.match(problems[1] ?? "", /ゲート G が承認の種類（consent）を持っていません/);
-  assert.match(problems[2] ?? "", /ゲート H の reworks（missing）が、それより前の run ステップではありません/);
 });
 
 test("step: 予測ピークが必須のステップの done には --peak が要り、記録に残る", (t) => {

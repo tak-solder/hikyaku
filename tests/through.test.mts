@@ -114,7 +114,7 @@ test("through: 問いの答えと同意のゲートを、decisions.jsonl に1回
   assert.equal(decided()[1]?.latest.input, "消せるようにする");
   const lines = readFileSync(join(directory, CYCLE, "decisions.jsonl"), "utf8").trim().split("\n");
   assert.equal(lines.length, 7);
-  assert.match(cli(directory, "ledger", "open", "through", "001", "--type", "consent", "--who", "user", "--when", "now", "--summary", "x").stderr, /--type の値が不正/);
+  assert.match(cli(directory, "ledger", "open", "through", "001", "--type", "consent", "--who", "user", "--when", "now", "--summary", "x").stderr, /--type に書けるのは question だけ/);
 });
 
 test("through: 手順書の節と報告の案内がテキストで読める", (t) => {
@@ -269,6 +269,8 @@ test("through: 未決の事項があれば G10 で尋ねる", (t) => {
   const gate = report(directory, "candidates", "skipped", "--reason", "なし");
   assert.equal(gate.step, "G10");
   assert.match(JSON.stringify(gate.args?.["userItems"]), /期限は/);
+  // 決めないまま閉じない（cycle close の安全網）
+  assert.match(cli(directory, "cycle", "close", "001").stderr, /決定がありません/);
 });
 
 test("through: 企画から始め、記録・決定・設計を分けずに残す", (t) => {

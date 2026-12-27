@@ -106,14 +106,14 @@ test("directive: 確認の回は確認として示し、同意の回は同意と
 test("patch: P1（対応方針の合意）と P2（decisions・constraints の変更）は同意", () => {
   for (const id of ["P1", "P2"]) {
     const judged = consentOf(PATCH_STEPS.steps.find((step) => step.id === id) as StepDefinition, ctx);
-    assert.ok(judged !== false && judged.timing === "now" && judged.reason !== "", id);
+    assert.ok(judged !== false && judged.reason !== "", id);
   }
 });
 
 test("through: G1（要件の合意）と G10 は同意で、G4 は確認の回を持たない（enabled は常に false）", () => {
   for (const id of ["G1", "G10"]) {
     const judged = consentOf(THROUGH_STEPS.steps.find((step) => step.id === id) as StepDefinition, ctx);
-    assert.ok(judged !== false && judged.timing === "now" && judged.reason !== "", id);
+    assert.ok(judged !== false && judged.reason !== "", id);
   }
   const g4 = THROUGH_STEPS.steps.find((step) => step.id === "G4") as StepDefinition;
   assert.equal(consentOf(g4, ctx), false, "design の done が無ければ判定するものが無い");

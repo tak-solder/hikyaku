@@ -1,27 +1,25 @@
 /**
  * 未決事項と決定の記録（decisions.jsonl）— ADR 20261116-pending-items-ledger。
  *
- * サイクルの直下に追記型の decisions.jsonl を置き、CLI だけが書く（hikyaku ledger と、step report が
- * questions.md の答えと同意のゲートを写す question-answers.mts）。レコードは2種類:
+ * サイクルの直下に追記型の decisions.jsonl を置き、CLI だけが書く。レコードは2種類:
  *
- *   open    事項（question / provisional / objection / risk / consent）
- *   decide  決定（decided / consented / rejected / resolved）
+ *   open    事項。あとの段でユーザーが決めること（question。ledger open）、異議（objection。ledger object）、
+ *           questions.md の答え（question / risk）と同意のゲートの承認（consent）（step report が写す。question-answers.mts）
+ *   decide  決定（decided / consented / rejected / resolved）。決めるのはユーザーだけ
  *
- * 以前の版のサイクルは、作業単位ごとのディレクトリ（planning/・design/・build-NN/・patches/{YYYYMM}/{slug}/）に
- * 記録を分けていた。閉じたサイクルの記録を読めるように、読むときはそれらも集める（unitDirectories）。
- * 事項と決定は ID で結び、状態（決まったか・期限が来たか）はサイクルの全ファイルと
- * progress.jsonl から毎回導く。状態を表す欄は持たない。
+ * 事項と決定は ID で結び、状態（決まったか・期限が来たか）は記録と progress.jsonl から毎回導く。
+ * 状態を表す欄は持たない。同じ ID の2回目の open はエラー（決める人を変えるレコードは無い）。
  *
- * 付け替えの禁止: who を変えるレコードは無い。同じ ID の2回目の open はエラー。
- * who=user の事項はユーザーだけが決められる（by=user は --input 必須）。
+ * 期限の判定（timingOf）がこのサイクルの期限の唯一の正。PR 本文の節（prSection）もこれを呼ぶ。
  *
- * 期限の判定（timingOf）がこのサイクルの期限の唯一の正。PR 本文の節（ledger pr-section）もこれを呼ぶ。
+ * 以前の版が書いた記録（作業単位ごとのファイル、provisional、ai:<フェーズ>・supervisor、phase:…、ほかの単位への
+ * @参照）は、「以前の版の記録を読む」の節だけで読む。新しくは書けない。
  */
 
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { isPhase, type Phase } from "./branch.mts";
+import type { Phase } from "./branch.mts";
 import { HikyakuError } from "./errors.mts";
 import { appendJsonl, readJsonl, type JsonlLabels } from "./jsonl.mts";
 import { listPatchUnits } from "./patch.mts";
@@ -30,14 +28,19 @@ import type { Harm } from "./risk.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { currentEvents, evaluate, type SkillSteps } from "./steps/engine.mts";
 import type { CycleContext } from "./workspace.mts";
-import { ownerOf, SKILL_STEPS } from "./steps/index.mts";
+import { ownerOf, stepsOf } from "./steps/index.mts";
 
-export const LEDGER_FILE = "decisions.jsonl";
+const LEDGER_FILE = "decisions.jsonl";
 
-/** consent は、同意のゲートの承認。step report だけが書く（question-answers.mts） */
-export type ItemType = "question" | "provisional" | "objection" | "risk" | "consent";
-/** ledger open で記録できる種類 */
-export const ITEM_TYPES: ItemType[] = ["question", "provisional", "objection", "risk"];
+/** サイクルの作業単位。記録はこの単位（サイクルの直下）にだけ書く */
+const UNIT = "through";
+
+/**
+ * 事項の種類。ledger open が書くのは question だけ。objection は ledger object、risk（questions.md の「失うもの」の
+ * ある答え）と consent（同意のゲートの承認）は step report が書く。provisional は以前の版の記録にだけある
+ */
+type ItemType = "question" | "provisional" | "objection" | "risk" | "consent";
+const READABLE_TYPES: ItemType[] = ["question", "provisional", "objection", "risk", "consent"];
 export type Decision = "decided" | "consented" | "rejected" | "resolved";
 export const DECISIONS: Decision[] = ["decided", "consented", "rejected", "resolved"];
 export const HARMS: Harm[] = ["高", "中"];
@@ -47,17 +50,14 @@ export const HARMS: Harm[] = ["高", "中"];
  */
 export const OBJECTION_DECISIONS: Decision[] = ["consented", "decided"];
 
-/** 「誰が」: user / ai:<phase>。4.0.0 より前の記録には supervisor（廃止した監督）もあり、読むだけは読む */
-type Who = "user" | `ai:${string}`;
-
-/** 廃止した監督。以前の記録の who・by に残る */
-const SUPERVISOR = "supervisor";
+/** 「誰が」。書けるのは user だけ。以前の記録には ai:<フェーズ> と supervisor もある（読むだけ） */
+type Who = "user" | LegacyWho;
 
 export interface OpenRecord {
   record: "open";
   at: string;
   id: string;
-  /** 事項を記録した作業単位（through。以前の記録には plan / architect / build-NN / close / patch-YYYYMM-slug もある） */
+  /** 事項を記録した作業単位（through。以前の記録にはほかの単位もある） */
   unit: string;
   /**
    * 記録したときのその単位の現在のステップ。
@@ -66,10 +66,10 @@ export interface OpenRecord {
   step?: string;
   type: ItemType;
   summary: string;
-  /** 正規化した「いつ」（gate・merge は @unit を補って保存する） */
+  /** 正規化した「いつ」（gate・merge は @through を補って保存する） */
   when: string;
   who: Who;
-  /** 拠り所にした外の前提の参照 */
+  /** 拠り所にした外の前提の参照（ledger object が書く） */
   premises?: string[];
   /** 異議の根拠（食い違う宣言・記録。ledger object が書く） */
   basis?: string;
@@ -80,13 +80,13 @@ export interface OpenRecord {
   ask?: string;
   /**
    * step report が自動で書いた事項（同意のゲートの承認）。questions は questions.md の答えから写した事項。
-   * ledger open には欄の指定が無いので、手書きの事項には付かない
+   * ledger open / object の事項には付かない
    */
   source?: "step-report" | "questions";
   /** questions.md の問いの番号（その答えから写した事項） */
   question?: string;
   /**
-   * 異議の害が上限を超えると ledger object / ledger open が判定した（US-13.3）。害が中でも高と同じに扱い、
+   * 異議の害が上限を超えると ledger object が判定した（US-13.3）。害が中でも高と同じに扱い、
    * 受け入れには言葉と前提が要る（isHighObjection）
    */
   exceedsCeiling?: true;
@@ -102,13 +102,12 @@ export interface DecideRecord {
   unit: string;
   decision: Decision;
   by: Who;
-  /** ユーザーの答え（by=user で必須） */
+  /** ユーザーの答え（新しい決定には必ずある） */
   input?: string;
   /** ユーザーが受け入れると書いた言葉 */
   accepts?: string;
+  /** AI の決定の理由。以前の版の記録にだけある */
   reason?: string;
-  /** 決めた問いの ID。4.0.0 より前の、監督の決定（by が supervisor）にだけある */
-  ask?: string;
   session?: string;
   hikyaku?: string;
 }
@@ -130,7 +129,7 @@ function isRecord(value: unknown): value is LedgerRecord {
   if (!isString(r["at"]) || !isString(r["id"]) || !isString(r["unit"])) return false;
   if (r["record"] === "open") {
     return (
-      (ITEM_TYPES.includes(r["type"] as ItemType) || r["type"] === "consent") && isString(r["summary"]) && isString(r["when"]) && isString(r["who"]) &&
+      READABLE_TYPES.includes(r["type"] as ItemType) && isString(r["summary"]) && isString(r["when"]) && isString(r["who"]) &&
       (r["premises"] === undefined || (Array.isArray(r["premises"]) && r["premises"].every(isString)))
     );
   }
@@ -143,47 +142,16 @@ function isRecord(value: unknown): value is LedgerRecord {
 // ---------------------------------------------------------------------------
 // 誰が
 
-export function parseWho(raw: string): Who {
-  const value = raw.trim();
-  if (value === "user") return value;
-  const phase = value.startsWith("ai:") ? normalizeUnit(value.slice(3)) : undefined;
-  if (phase !== undefined) return `ai:${phase}`;
-  throw new HikyakuError(
-    `「誰が」の値が不正です: ${raw}`,
-    "使用できる値: user | ai:<フェーズ>（ai:through など）",
-  );
-}
-
 export function whoLabel(who: string): string {
-  if (who === "user") return "ユーザー";
-  if (who === SUPERVISOR) return "監督（廃止）";
-  if (who.startsWith("ai:")) return `AI（${who.slice(3)}）`;
-  return who;
+  return who === "user" ? "ユーザー" : legacyWhoLabel(who) ?? who;
 }
 
-/**
- * 付け替えの禁止。who=user の事項はユーザーだけが決められる。ユーザーはどの事項も決められる
- * （ai の事項でも、決める権限をユーザーから取り上げない）。それ以外は who と同じ決め手だけ。
- * by=user は答え（input）が必須
- */
-export function assertDecider(item: Pick<OpenRecord, "id" | "who">, by: Who, input: string | undefined): void {
-  if (by === "user") {
-    if (input === undefined || input.trim() === "") {
-      throw new HikyakuError("--by user には --input でユーザーの答えを添えてください");
-    }
-    return;
-  }
-  if (item.who !== by) {
-    throw new HikyakuError(
-      `${item.id} は ${whoLabel(item.who)} が決める事項です。${whoLabel(by)} は決められません`,
-      item.who === "user"
-        ? "ユーザーが決める事項を、AI が決める事項に付け替える手順はありません。ユーザーに尋ねてください。"
-        : "決める人を変える手順はありません。",
-    );
+/** 決めるのはユーザーだけで、ユーザーの答え（input）が要る */
+function assertUserInput(input: string | undefined): void {
+  if (input === undefined || input.trim() === "") {
+    throw new HikyakuError("--input でユーザーの答えを添えてください", "決定はユーザーの答えと一緒に記録します（AI が代わりに決める手順はありません）。");
   }
 }
-
-
 
 // ---------------------------------------------------------------------------
 // 前提の参照
@@ -232,104 +200,47 @@ export function parsePremises(raw: string): string[] {
 // ---------------------------------------------------------------------------
 // いつ
 
-type When =
-  | { kind: "now" }
-  | { kind: "phase"; phase: string }
-  | { kind: "gate"; gate: string; unit: string }
-  | { kind: "merge"; unit: string }
-  | { kind: "close" };
+type When = { kind: "now" } | { kind: "gate"; gate: string; unit: string } | { kind: "merge"; unit: string } | { kind: "close" };
 
-export interface RefContext {
-  /** 事項を記録する作業単位（merge・gate の @ を省いたときに補う） */
-  opening: string;
-}
+const WHEN_HINT = "使用できる値: now | gate:<ゲート> | merge | close";
 
-const WHEN_HINT = "使用できる値: now | phase:<フェーズ> | gate:<G?>[@<作業単位>] | merge[@<作業単位>] | close";
-/** 固定のフェーズ。gate の @unit を省いたとき、ゲートを持つスキルがこれを担えばそれを補う */
-const FIXED_UNITS = ["through"] as const;
-
-/** 作業単位。フェーズでなければ undefined */
-function normalizeUnit(raw: string): string | undefined {
-  const value = raw.trim();
-  return isPhase(value) ? value : undefined;
-}
-
-/** サイクルの作業単位は through だけ（patch はサイクルに属さない） */
-function requireUnit(raw: string): string {
-  const unit = normalizeUnit(raw);
-  if (unit === undefined || !(FIXED_UNITS as readonly string[]).includes(unit)) {
-    throw new HikyakuError(`「いつ」の参照先がこのサイクルにありません: ${raw}`, "through（サイクル）を指定してください。");
-  }
-  return unit;
-}
-
-/** ゲートの ID（G1〜・P1〜）を持つスキル */
-function gateOwners(gate: string): SkillSteps[] {
-  return SKILL_STEPS.filter((skill) => skill.steps.some((step) => step.kind === "gate" && step.id === gate));
-}
-
-/** ゲートの ID の一覧 */
+/** 「いつ」に書けるゲート: サイクルの手順のゲート（patch のゲートは、patch がサイクルに属さないので書けない） */
 export function gateIds(): string[] {
-  return [
-    ...new Set(
-      SKILL_STEPS.flatMap((skill) => skill.steps.filter((step) => step.kind === "gate" && /^[GP]\d+$/.test(step.id)).map((step) => step.id)),
-    ),
-  ];
+  return (stepsOf(UNIT)?.steps ?? []).filter((step) => step.kind === "gate").map((step) => step.id);
 }
 
-/** そのスキルのゲートを、その作業単位が担うか */
-function handles(skill: SkillSteps, unit: string): boolean {
-  return skill.unit?.(unit as Phase) !== undefined;
-}
-
-export function parseWhen(raw: string, ctx: RefContext): When {
+/** ledger open の --when。サイクルの中の出来事だけ。ほかの作業単位（@…）とフェーズ（phase:…）は書けない */
+export function parseWhen(raw: string): When {
   const value = raw.trim();
   if (value === "now") return { kind: "now" };
   if (value === "close") return { kind: "close" };
-  if (value.startsWith("phase:")) {
-    return { kind: "phase", phase: requireUnit(value.slice("phase:".length)) };
-  }
-  if (value === "merge" || value.startsWith("merge@")) {
-    return { kind: "merge", unit: value === "merge" ? ctx.opening : requireUnit(value.slice("merge@".length)) };
-  }
+  if (value === "merge") return { kind: "merge", unit: UNIT };
   if (value.startsWith("gate:")) {
-    const [gate = "", target] = value.slice("gate:".length).split("@");
-    const owners = gateOwners(gate);
-    if (gate === "" || owners.length === 0 || !gateIds().includes(gate)) {
-      throw new HikyakuError(`「いつ」のゲートがありません: ${gate}`, `使用できるゲート: ${gateIds().join(" / ")}`);
+    const gate = value.slice("gate:".length);
+    if (!gateIds().includes(gate)) {
+      throw new HikyakuError(`「いつ」のゲートがありません: ${gate}`, `使用できるゲート: ${gateIds().join(" / ")}（@<作業単位> は付けません）`);
     }
-    let unit: string;
-    if (target !== undefined) {
-      unit = requireUnit(target);
-    } else {
-      unit = owners.some((owner) => handles(owner, "through")) ? "through" : ctx.opening;
-    }
-    if (!owners.some((owner) => handles(owner, unit))) {
-      throw new HikyakuError(`${gate} は ${unit} の手順にありません`, "ゲートを担う作業単位を @ で指定してください（例: gate:G10@through）。");
-    }
-    return { kind: "gate", gate, unit };
+    return { kind: "gate", gate, unit: UNIT };
   }
   throw new HikyakuError(`「いつ」の値が不正です: ${raw}`, WHEN_HINT);
 }
 
 export function formatWhen(when: When): string {
-  if (when.kind === "phase") return `phase:${when.phase}`;
   if (when.kind === "gate") return `gate:${when.gate}@${when.unit}`;
   if (when.kind === "merge") return `merge@${when.unit}`;
   return when.kind;
 }
 
 /** 保存済みの「いつ」を読む（参照先は検査しない。記録した時点で検査済み） */
-function readWhen(stored: string): When | undefined {
+function readWhen(stored: string): When | LegacyWhen | undefined {
   if (stored === "now") return { kind: "now" };
   if (stored === "close") return { kind: "close" };
-  if (stored.startsWith("phase:")) return { kind: "phase", phase: stored.slice(6) };
   if (stored.startsWith("merge@")) return { kind: "merge", unit: stored.slice(6) };
   if (stored.startsWith("gate:")) {
     const [gate = "", unit = ""] = stored.slice(5).split("@");
     return { kind: "gate", gate, unit };
   }
-  return undefined;
+  return readLegacyWhen(stored);
 }
 
 // ---------------------------------------------------------------------------
@@ -348,41 +259,20 @@ export interface Ledger {
   orphans: DecideRecord[];
 }
 
-/**
- * 記録のあるディレクトリ（サイクルのディレクトリからの相対パス）。読み順。いまの記録はサイクルの直下だけで、
- * planning/・design/・build-NN/・patches/ は、以前の版のサイクルの記録を読むために見る
- */
-export function unitDirectories(cycleDirectory: string): string[] {
-  const builds = existsSync(cycleDirectory)
-    ? readdirSync(cycleDirectory, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && /^build-\d+$/.test(entry.name))
-        .map((entry) => entry.name)
-        .sort((a, b) => Number(a.slice(6)) - Number(b.slice(6)))
-    : [];
-  return ["", "planning", "design", ...builds, ...listPatchUnits(cycleDirectory)];
+/** 記録を書くファイル（サイクルの直下） */
+export function ledgerPath(cycleDirectory: string): string {
+  return join(cycleDirectory, LEDGER_FILE);
 }
 
-/**
- * ディレクトリ（相対パス）の progress.jsonl が表す作業単位。サイクル直下は through。planning/ は、v3 の planner で
- * 企画を終えたサイクルの plan（そのとき記録した phase:plan の事項の期限に使う）。ほかの以前の単位の手順は読まない
- */
-function unitsOfDirectory(relative: string): string[] {
-  if (relative === "") return ["through"];
-  return relative === "planning" ? ["plan"] : [];
+/** 記録のあるディレクトリ（サイクルのディレクトリからの相対パス）。読み順。いまの記録はサイクルの直下だけ */
+function ledgerDirectories(cycleDirectory: string): string[] {
+  return ["", ...legacyDirectories(cycleDirectory)];
 }
-
-export function ledgerPath(cycleDirectory: string, unit: string): string {
-  const owner = ownerOf(unit as Phase);
-  if (owner === undefined) throw new HikyakuError(`${unit} の作業単位のディレクトリが分かりません`);
-  return join(cycleDirectory, owner.directory, LEDGER_FILE);
-}
-
-
 
 export function readLedger(cycleDirectory: string): Ledger {
   const opens: OpenRecord[] = [];
   const decides: DecideRecord[] = [];
-  for (const relative of unitDirectories(cycleDirectory)) {
+  for (const relative of ledgerDirectories(cycleDirectory)) {
     for (const record of readJsonl(join(cycleDirectory, relative, LEDGER_FILE), isRecord, LABELS)) {
       if (record.record === "open") opens.push(record);
       else decides.push(record);
@@ -410,7 +300,7 @@ export function readLedger(cycleDirectory: string): Ledger {
   return { items: [...items.values()], orphans };
 }
 
-export function findItem(ledger: Ledger, id: string): LedgerItem {
+function findItem(ledger: Ledger, id: string): LedgerItem {
   const item = ledger.items.find((entry) => entry.open.id === id);
   if (item === undefined) {
     throw new HikyakuError(`未決事項 ${id} がありません`, "hikyaku ledger list で ID を確かめてください（別のブランチの事項は、マージまで見えません）。");
@@ -419,11 +309,11 @@ export function findItem(ledger: Ledger, id: string): LedgerItem {
 }
 
 /**
- * その作業単位の次の ID（{unit}.{n}-{4桁の16進}）。連番はこのツリーに見える事項から数えるので、
- * 2つのブランチが同じ作業単位に事項を足すと連番が重なる。末尾の乱数で、マージしても同じ ID にならない
+ * 次の ID（through.{n}-{4桁の16進}）。連番はこのツリーに見える事項から数えるので、
+ * 2つのブランチが同じサイクルに事項を足すと連番が重なる。末尾の乱数で、マージしても同じ ID にならない
  */
-export function nextItemId(ledger: Ledger, unit: string): string {
-  const prefix = `${unit}.`;
+export function nextItemId(ledger: Ledger): string {
+  const prefix = `${UNIT}.`;
   const used = ledger.items
     .map((item) => item.open.id)
     .filter((id) => id.startsWith(prefix))
@@ -436,26 +326,31 @@ export function openItem(cycleDirectory: string, record: OpenRecord, ledger: Led
   if (ledger.items.some((item) => item.open.id === record.id)) {
     throw new HikyakuError(`未決事項 ${record.id} はすでに記録されています`, "同じ ID の事項は記録し直せません（決める人を変える手順はありません）。");
   }
-  appendJsonl(ledgerPath(cycleDirectory, record.unit), record);
+  appendJsonl(ledgerPath(cycleDirectory), record);
+}
+
+/** 決定を書けるか（事項があり、ユーザーの答えがある）。--dry-run でも同じ検査をするために分けている */
+export function assertDecidable(ledger: Ledger, record: Pick<DecideRecord, "id" | "input">): void {
+  findItem(ledger, record.id);
+  assertUserInput(record.input);
 }
 
 export function decideItem(cycleDirectory: string, record: DecideRecord, ledger: Ledger): void {
-  const item = findItem(ledger, record.id);
-  assertDecider(item.open, record.by, record.input);
-  appendJsonl(ledgerPath(cycleDirectory, record.unit), record);
+  assertDecidable(ledger, record);
+  appendJsonl(ledgerPath(cycleDirectory), record);
 }
 
 // ---------------------------------------------------------------------------
 // 異議
 
 /** 高として扱う異議か: 害が高か、上限を超える（exceedsCeiling）。受け入れには言葉と前提が要る */
-export function isHighObjection(item: Pick<LedgerItem, "open">): boolean {
+function isHighObjection(item: Pick<LedgerItem, "open">): boolean {
   return item.open.type === "objection" && (item.open.harm === "高" || item.open.exceedsCeiling === true);
 }
 
 /**
  * 高の異議が片づいたか: ユーザーが選択を改めた（decided）か、受け入れると書いて進めた（accepts 付きの
- * consented）。拠り所の前提は、記録するとき（ledger open / object）に求める。決定では前提を足せないので、
+ * consented）。拠り所の前提は、記録するとき（ledger object）に求める。決定では前提を足せないので、
  * ここで求めると前提の無い事項を受け入れで片づける手段が無くなる
  */
 function objectionSettled(item: LedgerItem): boolean {
@@ -463,27 +358,6 @@ function objectionSettled(item: LedgerItem): boolean {
   if (latest === undefined || latest.by !== "user") return false;
   if (latest.decision === "decided") return true;
   return latest.decision === "consented" && latest.accepts !== undefined && latest.accepts.trim() !== "";
-}
-
-/**
- * 1つの作業単位の decisions.jsonl だけから組み立てた記録。サイクルのほかの単位の記録が壊れていて
- * readLedger が失敗したときに、その単位の異議を確かめるのに使う（ほかの単位の決定は見えないので、
- * 片づいていない側に倒れる）
- */
-export function readUnitLedger(cycleDirectory: string, unit: string): Ledger {
-  const items: LedgerItem[] = [];
-  const decides: DecideRecord[] = [];
-  for (const record of readJsonl(ledgerPath(cycleDirectory, unit), isRecord, LABELS)) {
-    if (record.record === "open") items.push({ open: record, decisions: [], latest: undefined });
-    else decides.push(record);
-  }
-  for (const decide of [...decides].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))) {
-    const item = items.find((entry) => entry.open.id === decide.id);
-    if (item === undefined) continue;
-    item.decisions.push(decide);
-    item.latest = decide;
-  }
-  return { items, orphans: [] };
 }
 
 /**
@@ -497,18 +371,7 @@ export function unacceptedObjections(ledger: Ledger, unit: string, step: string)
 }
 
 // ---------------------------------------------------------------------------
-// マージの前の同意
-
-/** マージの前にユーザーが同意する項目か: risk / objection、who=user、when=merge@<unit>（記録した作業単位は問わない） */
-export function isConsentItem(item: LedgerItem, unit: string): boolean {
-  const record = item.open;
-  return (record.type === "risk" || record.type === "objection") && record.who === "user" && record.when === `merge@${unit}`;
-}
-
-/** その作業単位のマージの前にユーザーが同意する項目（サイクル全体の記録から、記録順） */
-export function consentItemsOf(ledger: Ledger, unit: string): LedgerItem[] {
-  return ledger.items.filter((item) => isConsentItem(item, unit));
-}
+// ユーザーの決定
 
 /**
  * サイクルを閉じる前にユーザーが決める、決定の無い事項（who=user）。記録順。
@@ -518,15 +381,14 @@ export function consentItemsOf(ledger: Ledger, unit: string): LedgerItem[] {
  * 以前の記録にある、監督が決めることになっていた事項も含める。決める人がもういないので、ユーザーに上げる
  */
 export function closingUserItems(ledger: Ledger): LedgerItem[] {
-  return ledger.items.filter(
-    (item) => item.latest === undefined && (item.open.who === "user" || (item.open.who as string) === SUPERVISOR),
-  );
+  return ledger.items.filter((item) => item.latest === undefined && (item.open.who === "user" || item.open.who === SUPERVISOR));
 }
 
 /**
  * ユーザーの決定があるか。最新の決定が by=user の consented / decided / resolved なら決定とする。
  * rejected は数えない（作り直しのあとユーザーが resolved を記録するまで止める）。高として扱う異議（害が高か、
- * 上限を超える）は受け入れの言葉の無い consented を数えない（objectionSettled と同じ基準。resolved は片づきとして数える）
+ * 上限を超える）は受け入れの言葉の無い consented を数えない（objectionSettled と同じ基準。resolved は片づきとして数える）。
+ * 未達の受け入れ基準を受け入れた決定の検査（through.mts の acceptanceProblem）が使う
  */
 export function consentDecided(item: LedgerItem): boolean {
   const latest = item.latest;
@@ -536,13 +398,6 @@ export function consentDecided(item: LedgerItem): boolean {
   if (isHighObjection(item)) return objectionSettled(item);
   return true;
 }
-
-/** 決定が足りない項目（決定が無い、ユーザーの決定でない、最新が rejected、受け入れの言葉の無い高の異議） */
-export function undecidedConsentItems(items: LedgerItem[]): LedgerItem[] {
-  return items.filter((item) => !consentDecided(item));
-}
-
-
 
 // ---------------------------------------------------------------------------
 // 期限
@@ -566,20 +421,16 @@ export interface CycleTimeline {
 export function cycleTimeline(config: ResolvedConfig, cycle: CycleContext): CycleTimeline {
   const events = new Map<string, ProgressEvent[]>();
   const current = new Map<string, string | null>();
-  for (const relative of unitDirectories(cycle.directory)) {
-    const units = unitsOfDirectory(relative);
-    if (units.length === 0) continue;
+  for (const { unit, relative } of [{ unit: UNIT, relative: "" }, ...LEGACY_PROGRESS]) {
     const unitDirectory = join(cycle.directory, relative);
     const read = readProgress(unitDirectory);
-    for (const unit of units) {
-      events.set(unit, read);
-      const skill = ownerOf(unit as Phase)?.skill;
-      if (skill === undefined || !read.some((event) => event.skill === skill.skill)) continue;
-      try {
-        current.set(unit, evaluate(skill, { config, cycle, unit, unitDirectory, events: read }).current?.definition.id ?? null);
-      } catch {
-        // 近似に戻す
-      }
+    events.set(unit, read);
+    const skill = ownerOf(unit as Phase)?.skill;
+    if (skill === undefined || !read.some((event) => event.skill === skill.skill)) continue;
+    try {
+      current.set(unit, evaluate(skill, { config, cycle, unit, unitDirectory, events: read }).current?.definition.id ?? null);
+    } catch {
+      // 近似に戻す
     }
   }
   return { active: cycle.record.status === "active", events, current };
@@ -620,28 +471,12 @@ function mergeAnchor(skill: SkillSteps): string {
   return skill.skill === "patch" ? "publish" : "pr";
 }
 
-/**
- * phase の期限。記録した時点でそのフェーズがもう終わっていたら（engine の評価で完了、その後の記録なし）、過ぎたとする。
- * 以前の記録の phase:close と phase:architect（v3 の planner で企画を終えたサイクルの事項）は、サイクルの段階に読み替える
- */
-function phaseTiming(phase: string, item: OpenRecord, timeline: CycleTimeline): Timing {
-  if (phase === "close") return closeTiming(item.at, timeline);
-  // 設計は through の作業単位で行う
-  if (phase === "architect" && typeof timeline.current.get("through") === "string") return "due";
-  if (eventsAfter(phase, item.at, timeline).length > 0) return "due";
-  // 進行中のフェーズ（step next の評価で現在地がある）は、そのフェーズの最初の手から来たとする。
-  // 記録の後の報告を待つと、前のフェーズが記録した事項が回の始めに示されない
-  const current = timeline.current.get(phase);
-  if (current === null) return "overdue";
-  return current === undefined ? "pending" : "due";
-}
-
 function closeTiming(at: string, timeline: CycleTimeline): Timing {
   if (!timeline.active) return "overdue";
   // サイクルの永続化の段（candidates から後ろ）に入ったら来たとする。閉じる前に示せるのはここが最後
   const closing = ["candidates", "G10", "pr", "publish"];
-  if (eventsAfter("through", at, timeline).some((event) => closing.includes(event.step))) return "due";
-  const current = timeline.current.get("through");
+  if (eventsAfter(UNIT, at, timeline).some((event) => closing.includes(event.step))) return "due";
+  const current = timeline.current.get(UNIT);
   return typeof current === "string" && closing.includes(current) ? "due" : "pending";
 }
 
@@ -676,7 +511,7 @@ export function timingOf(item: LedgerItem, timeline: CycleTimeline): Timing {
   if (when === undefined) return "pending";
   if (when.kind === "now") return "due";
   if (when.kind === "close") return closeTiming(item.open.at, timeline);
-  if (when.kind === "phase") return phaseTiming(when.phase, item.open, timeline);
+  if (when.kind === "phase") return legacyPhaseTiming(when.phase, item.open, timeline);
   if (when.kind === "gate") return gateTiming(when.gate, when.unit, item.open.at, timeline);
   return mergeTiming(when.unit, timeline);
 }
@@ -722,6 +557,30 @@ export function noticeLines(summary: LedgerSummary): string[] {
   );
 }
 
+/** PR 本文に貼る節。中身のある節だけを出し、どれも無ければ空 */
+export function prSection(ledger: Ledger, timeline: CycleTimeline, unit: string) {
+  const summary = summarize(ledger, timeline);
+  const beforeMerge = summary.open.filter((item) => item.open.type === "question" && item.open.when === `merge@${unit}`);
+  const overdue = summary.open.filter((item) => item.timing === "overdue");
+  const line = (item: LedgerItem): string => `- ${item.open.id}: ${item.open.summary}`;
+  const sections: string[] = [];
+  if (summary.rejected.length > 0) {
+    sections.push(["## 未解決の退け", "", ...summary.rejected.map((item) => `${line(item)}（${item.open.unit}。作り直したらユーザーが resolved を記録します）`)].join("\n"));
+  }
+  if (beforeMerge.length > 0) {
+    sections.push(["## マージの前に決める事項", "", ...beforeMerge.map((item) => `${line(item)}（決める人: ${whoLabel(item.open.who)}）`)].join("\n"));
+  }
+  if (overdue.length > 0) {
+    sections.push(["## 期限を過ぎた事項", "", ...overdue.map((item) => `${line(item)}（いつ: ${item.open.when}・決める人: ${whoLabel(item.open.who)}）`)].join("\n"));
+  }
+  return {
+    markdown: sections.join("\n\n"),
+    rejected: summary.rejected.map((item) => item.open.id),
+    beforeMerge: beforeMerge.map((item) => item.open.id),
+    overdue: overdue.map((item) => item.open.id),
+  };
+}
+
 /** JSON に出す形 */
 export function itemJson(item: LedgerItem & { timing?: Timing }): Record<string, unknown> {
   return {
@@ -734,4 +593,61 @@ export function itemJson(item: LedgerItem & { timing?: Timing }): Record<string,
     ...(item.timing === undefined ? {} : { timing: item.timing }),
     latest: item.latest ?? null,
   };
+}
+
+// ---------------------------------------------------------------------------
+// 以前の版の記録を読む
+//
+// 4.0.0 より前の版は、作業単位ごとのディレクトリに記録を分け、AI や監督（廃止）が決める事項と、フェーズを期限にした
+// 事項を書けた。閉じたサイクルと、v3 で企画を終えたサイクルの記録を読めるように、読む処理だけをここに置く。
+// どの値も新しくは書けない（ledger open / decide が拒む）。
+
+/** 廃止した監督。以前の記録の who・by に残る */
+const SUPERVISOR = "supervisor";
+
+type LegacyWho = typeof SUPERVISOR | `ai:${string}`;
+
+function legacyWhoLabel(who: string): string | undefined {
+  if (who === SUPERVISOR) return "監督（廃止）";
+  return who.startsWith("ai:") ? `AI（${who.slice(3)}）` : undefined;
+}
+
+/** 以前の版が記録を置いた、作業単位ごとのディレクトリ（planning/・design/・build-NN/・patches/{YYYYMM}/{slug}/） */
+function legacyDirectories(cycleDirectory: string): string[] {
+  const builds = existsSync(cycleDirectory)
+    ? readdirSync(cycleDirectory, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory() && /^build-\d+$/.test(entry.name))
+        .map((entry) => entry.name)
+        .sort((a, b) => Number(a.slice(6)) - Number(b.slice(6)))
+    : [];
+  return ["planning", "design", ...builds, ...listPatchUnits(cycleDirectory)];
+}
+
+/**
+ * 期限の判定に progress.jsonl を読む、以前の作業単位。planning/ は、v3 の planner で企画を終えたサイクルの plan
+ * （そのとき記録した phase:plan の事項の期限に使う）。ほかの以前の単位の手順は読まない
+ */
+const LEGACY_PROGRESS = [{ unit: "plan", relative: "planning" }];
+
+/** フェーズを期限にした事項（phase:<フェーズ>） */
+type LegacyWhen = { kind: "phase"; phase: string };
+
+function readLegacyWhen(stored: string): LegacyWhen | undefined {
+  return stored.startsWith("phase:") ? { kind: "phase", phase: stored.slice(6) } : undefined;
+}
+
+/**
+ * phase の期限。記録した時点でそのフェーズがもう終わっていたら（engine の評価で完了、その後の記録なし）、過ぎたとする。
+ * phase:close と phase:architect（v3 の planner で企画を終えたサイクルの事項）は、サイクルの段階に読み替える
+ */
+function legacyPhaseTiming(phase: string, item: OpenRecord, timeline: CycleTimeline): Timing {
+  if (phase === "close") return closeTiming(item.at, timeline);
+  // 設計は through の作業単位で行う
+  if (phase === "architect" && typeof timeline.current.get(UNIT) === "string") return "due";
+  if (eventsAfter(phase, item.at, timeline).length > 0) return "due";
+  // 進行中のフェーズ（step next の評価で現在地がある）は、そのフェーズの最初の手から来たとする。
+  // 記録の後の報告を待つと、前のフェーズが記録した事項が回の始めに示されない
+  const current = timeline.current.get(phase);
+  if (current === null) return "overdue";
+  return current === undefined ? "pending" : "due";
 }

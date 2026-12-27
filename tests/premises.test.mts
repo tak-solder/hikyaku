@@ -1,5 +1,5 @@
 /**
- * 宣言の変更と、それを拠り所にした受け入れ（premises.mts・ledger premises・validate の警告）
+ * 宣言の変更と、それを拠り所にした受け入れ（premises.mts・pr body の節・validate の警告）
  */
 
 import assert from "node:assert/strict";
@@ -15,6 +15,8 @@ import {
   idRanges,
   isSuperseded,
   parseAcceptedSection,
+  premisesPrSection,
+  premisesReview,
 } from "../scripts/lib/premises.mts";
 import type { StepContext } from "../scripts/lib/steps/engine.mts";
 import { parseToml, type TomlTable } from "../scripts/lib/toml.mts";
@@ -298,7 +300,7 @@ test("assertRef: - で始まる ref を拒む", () => {
 });
 
 // ---------------------------------------------------------------------------
-// ledger premises と validate（CLI の結合）
+// 見直しの対象（premisesReview・PR 本文の節）と validate（CLI の結合）
 
 const GUIDE = [
   "# ドキュメントガイド",
@@ -345,19 +347,20 @@ function declaredWorkspace(t: TestContext): string {
   return directory;
 }
 
-test("ledger premises: 宣言を変えたブランチで、拠り所にした受け入れ（記録と ADR）を並べる", (t) => {
+/** 宣言の変更と、それを拠り所にした受け入れ（pr body と validate --base が使う） */
+const review = (directory: string, from = "main") => premisesReview(configOf(directory), from);
+
+test("premisesReview: 宣言を変えたブランチで、拠り所にした受け入れ（記録と ADR）を並べる", (t) => {
   const directory = declaredWorkspace(t);
-  const result = cli(directory, "ledger", "premises", "--changed-from", "main", "--json");
-  assert.equal(result.status, 0, result.stderr);
-  const data = JSON.parse(result.stdout);
-  assert.deepEqual(data.changed, ["app.exposure"]);
-  assert.deepEqual(data.ledger.map((item: { id: string }) => item.id), ["architect.1-aaaa", "architect.3-cccc", "architect.4-dddd"]);
-  assert.deepEqual(data.ledger[0].cycle, "001-test");
-  assert.deepEqual(data.documents.map((line: { source: string; line: number }) => `${line.source}:${line.line}`), ["docs/decisions/20261116-a.md:4"]);
+  const data = review(directory);
+  assert.deepEqual(data.changes.changed, ["app.exposure"]);
+  assert.deepEqual(data.ledger.map((item) => item.id), ["architect.1-aaaa", "architect.3-cccc", "architect.4-dddd"]);
+  assert.deepEqual(data.ledger[0]?.cycle, "001-test");
+  assert.deepEqual(data.documents.map((line) => `${line.source}:${line.line}`), ["docs/decisions/20261116-a.md:4"]);
   assert.deepEqual(data.warnings, []);
 });
 
-test("ledger premises: 受け入れの定義に合う記録だけを並べる（退け・解決した risk と、改めた異議は除く）", (t) => {
+test("premisesReview: 受け入れの定義に合う記録だけを並べる（退け・解決した risk と、改めた異議は除く）", (t) => {
   const directory = declaredWorkspace(t);
   const decide = (id: string, decision: string) => JSON.stringify({ record: "decide", at: "2026-11-16T01:00:00.000Z", id, unit: "architect", decision, by: "user", input: "x" });
   const objection = (id: string) => JSON.stringify({
@@ -371,64 +374,56 @@ test("ledger premises: 受け入れの定義に合う記録だけを並べる（
     objection("architect.6-ffff"), decide("architect.6-ffff", "decided"),
     "",
   ].join("\n"));
-  const data = JSON.parse(cli(directory, "ledger", "premises", "--changed-from", "main", "--json").stdout);
-  assert.deepEqual(data.ledger.map((item: { id: string; decision: string | null }) => [item.id, item.decision]), [
+  assert.deepEqual(review(directory).ledger.map((item) => [item.id, item.decision]), [
     ["architect.1-aaaa", "consented"],
     ["architect.5-eeee", "consented"],
   ]);
 });
 
-test("ledger premises: 読めない記録と読めない行を警告に出し、終了コードは 0", (t) => {
+test("premisesReview: 読めない記録と読めない行を警告に出し、終了コードは 0", (t) => {
   const directory = declaredWorkspace(t);
   appendFileSync(join(directory, "docs/decisions/20261116-a.md"), "- **受け入れたこと**:\n  - 地域を限る（拠り所: `app.region`）\n");
   write(directory, "docs/hikyaku/cycles/001-test/planning/decisions.jsonl", "{壊れた行\n");
-  const result = cli(directory, "ledger", "premises", "--changed-from", "main");
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /docs\/decisions\/20261116-a\.md:7: 拠り所の参照の書式に合いません/);
-  assert.match(result.stdout, /001-test: 未決事項の記録を読めません/);
+  const warnings = review(directory).warnings.join("\n");
+  assert.match(warnings, /docs\/decisions\/20261116-a\.md:7: 拠り所の参照の書式に合いません/);
+  assert.match(warnings, /001-test: 未決事項の記録を読めません/);
 });
 
-test("ledger premises: --format pr は ID とファイル:行を個別に並べ、件数や範囲に畳まない", (t) => {
+test("premisesPrSection:  ID とファイル:行を個別に並べ、件数や範囲に畳まない", (t) => {
   const directory = declaredWorkspace(t);
-  const result = cli(directory, "ledger", "premises", "--changed-from", "main", "--format", "pr");
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^## 宣言の変更/m);
-  for (const id of ["architect.1-aaaa", "architect.3-cccc", "architect.4-dddd"]) assert.match(result.stdout, new RegExp(`^- 001-test の ${id}`, "m"));
-  assert.match(result.stdout, /`docs\/decisions\/20261116-a\.md:4`/);
-  assert.doesNotMatch(result.stdout, /〜|\d+ ?件/);
+  const section = premisesPrSection(review(directory));
+  assert.match(section, /^## 宣言の変更/m);
+  for (const id of ["architect.1-aaaa", "architect.3-cccc", "architect.4-dddd"]) assert.match(section, new RegExp(`^- 001-test の ${id}`, "m"));
+  assert.match(section, /`docs\/decisions\/20261116-a\.md:4`/);
+  assert.doesNotMatch(section, /〜|\d+ ?件/);
 });
 
-test("ledger premises: 覆された ADR（status: superseded）の受け入れは並べない", (t) => {
+test("premisesReview: 覆された ADR（status: superseded）の受け入れは並べない", (t) => {
   const directory = declaredWorkspace(t);
   write(directory, "docs/decisions/20261101-old.md", "---\nstatus: superseded\n---\n\n# 旧\n\n- **受け入れたこと**:\n  - 古い受け入れ（拠り所: `app.exposure`）\n");
-  const data = JSON.parse(cli(directory, "ledger", "premises", "--changed-from", "main", "--json").stdout);
-  assert.deepEqual(data.documents.map((line: { source: string }) => line.source), ["docs/decisions/20261116-a.md"]);
+  assert.deepEqual(review(directory).documents.map((line) => line.source), ["docs/decisions/20261116-a.md"]);
 });
 
-test("ledger premises: decisions のサブディレクトリにある ADR の受け入れも並べる", (t) => {
+test("premisesReview: decisions のサブディレクトリにある ADR の受け入れも並べる", (t) => {
   const directory = declaredWorkspace(t);
   write(directory, "docs/decisions/2026/20261110-nested.md", "# 入れ子\n\n- **受け入れたこと**:\n  - 入れ子の受け入れ（拠り所: `app.exposure`）\n");
-  const data = JSON.parse(cli(directory, "ledger", "premises", "--changed-from", "main", "--json").stdout);
-  assert.deepEqual(data.documents.map((line: { source: string; line: number }) => `${line.source}:${line.line}`), [
+  assert.deepEqual(review(directory).documents.map((line) => `${line.source}:${line.line}`), [
     "docs/decisions/2026/20261110-nested.md:4",
     "docs/decisions/20261116-a.md:4",
   ]);
 });
 
-test("ledger premises: 基準を読めないときは、--format pr に理由（notices）も載せる", (t) => {
+test("premisesPrSection: 基準を読めないときは、理由（notices）も載せる", (t) => {
   const directory = declaredWorkspace(t);
-  const result = cli(directory, "ledger", "premises", "--changed-from", "nowhere", "--format", "pr");
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /基準の宣言を読めなかった/);
-  assert.match(result.stdout, /^- nowhere も origin\/nowhere も解決できません/m);
+  const section = premisesPrSection(review(directory, "nowhere"));
+  assert.match(section, /基準の宣言を読めなかった/);
+  assert.match(section, /^- nowhere も origin\/nowhere も解決できません/m);
 });
 
-test("ledger premises: 宣言が変わっていなければ、--format pr は何も出さない", (t) => {
+test("premisesPrSection: 宣言が変わっていなければ、何も出さない", (t) => {
   const directory = declaredWorkspace(t);
   git(directory, "checkout", "-q", "main");
-  const result = cli(directory, "ledger", "premises", "--changed-from", "main", "--format", "pr");
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), "");
+  assert.equal(premisesPrSection(review(directory)).trim(), "");
 });
 
 test("validate: ID の範囲を警告し、終了コードは 0。glossary と閉じたサイクルは見ない", (t) => {

@@ -96,13 +96,12 @@ export const PATCH_STEPS: SkillSteps = {
       id: "P1",
       kind: "gate",
       title: "対応方針の合意",
-      consent: () => ({ timing: "now", reason: "対応方針の合意（意図を決める判断）" }),
+      consent: () => ({ reason: "対応方針の合意（意図を決める判断）" }),
       accepts: (ctx) => agreementProblem(ctx.config.repoRoot, ctx.unit),
       records: (ctx) => {
         const text = agreedText(readDraft(ctx.config.repoRoot, ctx.unit) ?? "");
         return text === "" ? {} : { agreedText: text };
       },
-      reworks: "scope",
       args: (ctx) => {
         const peak = latestPeak(ctx.events.filter((event) => event.skill === "patch"));
         const limit = ctx.config.context.limit;
@@ -132,8 +131,7 @@ export const PATCH_STEPS: SkillSteps = {
       kind: "gate",
       title: "decisions・constraints の変更の同意（P1 で同意を得た文面の外に出たとき）",
       when: needsDocConsent,
-      consent: () => ({ timing: "now", reason: "decisions・constraints の変更" }),
-      reworks: "docs",
+      consent: () => ({ reason: "decisions・constraints の変更" }),
       args: (ctx) => {
         const state = docConsent(ctx);
         return { consentChanges: state.changes.map((change) => `${change.doc}: ${change.text}`), consentProblem: state.problem ?? false };
