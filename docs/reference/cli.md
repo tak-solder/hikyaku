@@ -132,7 +132,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `step hook stop` | Claude Code の Stop フックとして呼ばれる。手で実行するものではない |
 | `step lint` | ステップの定義と手順書の対応を確かめるとき（プラグイン自身の CI 用） |
 
-`step next` は、作業単位の `progress.jsonl` と成果物から現在地を導き、次の1手を返します。`run` はステップを行うもので、読むべき手順書の節と報告のコマンドが付きます。`gate` はユーザーの承認を求めるもので、同意が要る理由が付きます。`stop` は進められない状態、`done` は手順を終えた状態です。
+`step next` は、作業単位の `progress.jsonl` と成果物から現在地を導き、次の1手を返します。`run` はステップを行うもので、読むべき手順書の節と報告のコマンドが付きます。`gate` はユーザーの承認を求めるもので、同意のゲートには同意が要る理由が付きます。`stop` は進められない状態、`done` は手順を終えた状態です。
 
 `step report` が記録できるのは、現在地のステップと、完了したステップの報告し直しだけです。成果物や完了の条件が要るステップは、満たしていなければ `done` を受け付けません。ゲートの承認は、差し戻すか、前のステップを報告し直すまで有効です。
 
@@ -156,7 +156,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `ledger object <phase> [<cycle>] --summary --basis --loses --harm --decision --input` | ゲートで、ユーザーの選択がその人自身の宣言・記録と食い違うと異を唱えたとき、異議とユーザーの決定を対で残す（ゲートの指示に呼び方が載る） |
 | `ledger list [<cycle>]` | 未決事項と、期限が来た・過ぎたもの、未解決の退けを見渡したいとき。`--all` で、決まったことを答えと一緒に並べる |
 
-「いつ」に書けるのはサイクルの中の出来事（ゲートに来たとき、PR のマージの前、サイクルを閉じるとき）だけで、日付や自由文、存在しないゲートはエラーになります。書ける値は `hikyaku help ledger open` にあります。
+「いつ」に書けるのは「すぐ」と、サイクルの中の出来事（ゲートに来たとき、PR のマージの前、サイクルを閉じるとき）だけで、日付や自由文、存在しないゲートはエラーになります。書ける値は `hikyaku help ledger open` にあります。
 
 サイクルでは、問いへの答えは `questions.md` に、同意は `step report` の `--input` に1回だけ書き、CLI が決定の記録（`decisions.jsonl`）へ写します。`ledger open` で残すのは、あとの段でユーザーが決めることだけです。リスクの受け入れは後へ回さず、`questions.md` の問いに失うものを書いて、その場で答えてもらいます。決めるのはユーザーだけなので、`ledger decide` にはユーザーの答え（`--input`）が要ります。決まっていない事項は、いつ決めると記録したものでも G10 で尋ねられ、決めるまでサイクルを閉じられません。
 
@@ -176,7 +176,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `pr create <phase> [<cycle>] --body-file <path>` | Draft PR を作るとき（通常は手順が呼ぶ）。マージ先は `pr base` と同じで、`--base` で変えられる。同じ向きで開いている PR か、いまの HEAD を含むマージ済みの PR があれば、作らずに返す |
 | `pr update-body --pr <PR> --body-file <path>` | PR の本文を丸ごと差し替えるとき |
 | `pr update-body <phase> [<cycle>] --pr <PR> --facts` | PR を出したあとに直したとき、本文のうち `pr body` が出した節だけを、いまの差分で作り直すとき。人が書いた部分は残る |
-| `pr ready` | 設定に従って Draft PR を公開するとき。`gh` が使えなくても止めず、代わりに行うことを示す（[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
+| `pr ready <phase> [<cycle>] --pr <PR>` | 設定に従って Draft PR を公開するとき。`gh` が使えなくても止めず、代わりに行うことを示す（[トラブルシューティング](../operations/troubleshooting.md#github-の-graphql-が使えないclaude-code-のクラウドのセッションなど)） |
 | `pr request-reviewers <phase> [<cycle>] --pr <PR>` | PR を作った直後に、設定のレビュアーをアサインするとき。`gh` が使えなくても止めず、代わりに依頼するレビュアーを示す |
 
 `branch verify` は生成と検証を兼ねています。名前を生成するだけのコマンドを別に持つと、生成しただけで確認しないまま作業する余地が残るためです。

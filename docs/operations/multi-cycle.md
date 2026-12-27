@@ -46,7 +46,7 @@ hikyaku cycle list --active
 | `planning` | `user-stories.md` が無い |
 | `designing` | `user-stories.md` はあるが `design-delta.md` が無い |
 | `building` | 設計を終えた（ビルド・永続化・PR の途中） |
-| `legacy` | v3 までの経路で設計かビルドを始めた。v4 では進められないので、v3 で終える |
+| `v3 の経路で進行中`（`--json` では `legacy`） | v3 までの経路で設計かビルドを始めた。v4 では進められないので、v3 で終える |
 | `closed` | `cycles.md` に記録された status |
 | `abandoned` | `cycles.md` に記録された status（中止） |
 
@@ -56,7 +56,7 @@ hikyaku cycle list --active
 
 `hikyaku cycle depends <cycle> --on <依存先>` で、サイクルの依存を宣言できます。設計を終えたときに、並行するサイクルの設計と触れるパスが重なっていると、重なりが示されます。相手のマージを待つと決めたときに、この依存を記録します。
 
-依存しているサイクルが終わる（`closed` になる）まで、依存を足したサイクルは始められません。すでに始めているサイクルは、設計を終えたところで止まり、相手が閉じたあとに `/hikyaku:cycle <cycle>` で続きから進めます。
+依存しているサイクルが終わる（`closed` か `abandoned` になる）まで、依存を足したサイクルは始められません。すでに始めているサイクルは、設計を終えたところで止まり、相手が閉じたあとに `/hikyaku:cycle <cycle>` で続きから進めます。
 
 ## 並行するサイクルと、触れるパスの重なり
 

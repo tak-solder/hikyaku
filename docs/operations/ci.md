@@ -4,7 +4,7 @@
 
 ```yaml
 - run: |
-    git clone --depth 1 --branch v3.0.0 https://github.com/tak-solder/hikyaku /tmp/hikyaku
+    git clone --depth 1 --branch v4.0.0 https://github.com/tak-solder/hikyaku /tmp/hikyaku
     node /tmp/hikyaku/scripts/hikyaku.mts validate
 ```
 
@@ -14,13 +14,13 @@
 
 - 読み込まれなくなった旧名のファイルが残っていないか
 - `document-guide.md` のパスが実在するか
-- `cycles.md` の依存先サイクルが存在するか、循環していないか
+- `cycles.md` の依存先サイクルが存在するか、循環していないか、同じ ID のサイクルが無いか
 - 各サイクルのディレクトリが存在するか
 - 進行中のサイクルの設定を読めるか、v2 以前の設定が残っていないか
 
 問題が見つかると終了コード 2 で終わるので、そのままジョブが落ちます。
 
-`.hikyaku.config` の知らないキーや不正な値をまとめて確かめるなら、`hikyaku config validate` も同じジョブで呼べます。ルートとサイクルの設定を1つずつ読み、問題があれば終了コード 2 で終わります（閉じたサイクルの設定の知らないキーと廃止したキーは警告にとどめます）。
+`.hikyaku.config` の知らないキーや不正な値をまとめて確かめるなら、`hikyaku config validate` も同じジョブで呼べます。ルートとサイクルの設定を1つずつ読み、問題があれば終了コード 2 で終わります（v4 で廃止した設定は、どの設定ファイルにあっても警告にとどめます。閉じたサイクルの設定は、知らないキーと v2 以前の設定も警告にとどめます）。
 
 これとは別に、ジョブを落とさない警告も出します（終了コードは変わらず、`--json` では `warnings` に入ります）。永続ドキュメントと進行中のサイクルの文書で、ポインタに ID の範囲（`AD-1〜AD-5` のような形）が添えられているところと、ADR・`constraints` の「受け入れたこと」の節にあって読めない行（箇条書きでない行や、`（拠り所: …）` の中身が参照の書式に合わない行）です。範囲は、指す先が増えたり減ったりしても書き直されないまま残りやすいので、ID を個別に書くか、正の所在だけを指すように直します。
 
@@ -33,7 +33,7 @@
   with:
     fetch-depth: 0
 - run: |
-    git clone --depth 1 --branch v3.0.0 https://github.com/tak-solder/hikyaku /tmp/hikyaku
+    git clone --depth 1 --branch v4.0.0 https://github.com/tak-solder/hikyaku /tmp/hikyaku
     node /tmp/hikyaku/scripts/hikyaku.mts validate --base origin/${{ github.base_ref }}
 ```
 

@@ -5,8 +5,10 @@
 ├── .hikyaku.config            # 振る舞いの設定（必須）。ドキュメントの所在は含まない
 ├── AGENTS.md                  # 永続ドキュメントの索引ブロックが埋め込まれる
 ├── .tmp/                      # 作業中の控え（コミットしない）
-│   ├── hikyaku-pr-{phase}.md  #   PR の本文の下書き（pr create が PR を作ったあとに消す）
-│   └── hikyaku-build-*.json   #   ビルドの入力・答え・Run ID の控え
+│   ├── hikyaku-pr-{phase}.md  #   PR の本文の下書き（pr create が PR を作ったあとに消す。patch の下書きは合意として使い続けるので消さない）
+│   ├── hikyaku-build-*.json   #   ビルドの入力・答え・Run ID の控え
+│   ├── hikyaku-criteria-*.json     # 基準ごとの確認の記録（build criteria）
+│   └── hikyaku-docs-review-*.json  # 既存の ADR・constraints の見直しで決めたこと（docs review）
 ├── .claude/
 │   ├── rules/                 # パス指定の rule（サイクルと patch の PR で書く）
 │   └── skills/                # このリポジトリのスキル
@@ -37,12 +39,12 @@
 | ファイル | 役割 | 書き換えるのは |
 |---|---|---|
 | `document-guide.md` | 永続ドキュメントの所在と管理主体。無ければ Hikyaku は動かない | init と、文書を足したサイクル・patch |
-| `cycles.md` | サイクル索引。並行サイクル検出の起点 | `cycle new` / `cycle close` |
+| `cycles.md` | サイクル索引。並行サイクル検出の起点 | `cycle new` / `cycle close` / `cycle depends` / `cycle link` / `external sync` |
 | `instructions.md` | このリポジトリで Hikyaku を回すときの手順・前提（任意） | サイクルと patch の永続化 |
 | `.hikyaku.local` | このチェックアウトで最後に作業したサイクル | `cycle use` |
 | `feedback/{YYYYMMDD}.md` | Hikyaku へのフィードバックの書き出し。中身を含まない記録の集計と起票の下書き。送るかはユーザーが決める | `feedback export` |
 | `.gitignore` | `.hikyaku.local` と `feedback/` の2行だけ | init |
-| `progress.jsonl` | init の手順の進捗 | `hikyaku step report` |
+| `progress.jsonl` | init の手順の進捗 | `hikyaku step`（report・restart・feedback） |
 
 `.gitignore` に包括パターンを書かないでください。サイクルの文書は、すべてコミットして引き継ぎます。
 
@@ -67,7 +69,7 @@ cycles/{NNN}-{slug}/
 
 ディレクトリ名は `{NNN}-{slug}` です。slug は英数字とハイフンに正規化されます（ブランチ名の解析を壊さないため）。`closed` になったサイクルのディレクトリも残します。PR 履歴から辿れることに価値があるためです。
 
-`progress.jsonl` は、手順がどこまで進んだかの記録です。書くのは `hikyaku step report` だけで、スキルは書き換えません。PR を作ったあとの公開（publish）の記録だけは、コミットしない `progress.local.jsonl` に入ります。
+`progress.jsonl` は、手順がどこまで進んだかの記録です。書くのは `hikyaku step`（report・restart・feedback）と、patch の記録を作る `patch start` だけで、スキルは書き換えません。PR を作ったあとの公開（publish）の記録だけは、コミットしない `progress.local.jsonl` に入ります。
 
 `decisions.jsonl` は、ユーザーが決めたことと、決めずに先へ進めたことを、いつ・誰が決めるかとともに残す記録です。書くのは CLI だけで、問いへの答えは `questions.md` から、同意はゲートの承認から写されます。
 
@@ -88,7 +90,7 @@ v3 までのサイクルのディレクトリには、`tasklist.md`・`build-{NN
 | `hikyaku` | 作成時の Hikyaku バージョン。ディレクトリ構造の解釈に使う。以後更新しない |
 | `チケット` | このサイクルの発端になった外部チケット（人が作ったもの） |
 | `外部` | Hikyaku が起票したサイクルの GitHub issue。可視化のためのビューで、判定には使わない |
-| `依存` | 依存するサイクル。依存先が `closed` になるまで、このサイクルは始められない（[サイクル間の依存](../operations/multi-cycle.md#サイクル間の依存)） |
+| `依存` | 依存するサイクル。依存先が `active` の間は、このサイクルを始められない。`closed` か `abandoned` になれば始められる（[サイクル間の依存](../operations/multi-cycle.md#サイクル間の依存)） |
 | `開始` / `完了` | 日付 |
 | `要約` | 一行要約 |
 

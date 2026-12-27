@@ -1,6 +1,6 @@
 # サイクルの GitHub issue
 
-`[external] target = "github"` を設定すると、Hikyaku はサイクルごとに GitHub の issue を1つ起票し、そのサイクルの PR からこの issue を参照します。PR には `Closes` が入るので、その PR がデフォルトブランチにマージされると issue が閉じます。`base_branch` をデフォルトブランチ以外にしているサイクルでは GitHub が閉じないので、手で閉じてください。
+`[external] target = "github"` を設定すると、Hikyaku はサイクルごとに GitHub の issue を1つ起票し、そのサイクルの PR からこの issue を参照します。PR には `Closes` が入るので、その PR がデフォルトブランチにマージされると issue が閉じます。`base_branch` をデフォルトブランチ以外にしているサイクルでは GitHub が閉じないので、手で閉じてください。`github_repo` を PR のリポジトリと別にしているときも、`Closes #N` は PR のリポジトリの番号を指すので、起票した issue は閉じません。
 
 ```toml
 [external]
