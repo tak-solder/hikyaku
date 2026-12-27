@@ -107,7 +107,7 @@ security_review = "on"
 | `on` | 常に起動する |
 | `off` | 起動しない。当たったことは PR に書く |
 
-判定は、設計の宣言と、差分のパスと語からスクリプトが行います（[セキュリティ専任のレビュー](../reference/agents-and-skills.md#セキュリティ専任のレビュー)）。AI が起動を足すかを見るときの基準は、`[review.security] triggers` に自然言語で書けます。書くと既定の基準を丸ごと置き換えます。
+判定は、設計の宣言と、差分のパスと語からスクリプトが行います（[セキュリティ専任のレビュー](../workflow/cycle.md#セキュリティ専任のレビュー)）。AI が起動を足すかを見るときの基準は、`[review.security] triggers` に自然言語で書けます。書くと既定の基準を丸ごと置き換えます。
 
 ```toml
 [review.security]
@@ -126,7 +126,7 @@ prefix = "hikyaku"
 separator = "/"
 ```
 
-ブランチ名の構造は固定で、変えられるのはこの2つだけです（[ブランチ](../reference/directory-layout.md#ブランチ)）。`separator` に空文字は指定できません（サイクルと作業の種類を切り出せなくなるため）。`-` にしても解析できます。
+ブランチ名の構造は固定で、変えられるのはこの2つだけです（[PR とブランチ](../workflow/README.md#pr-とブランチ)）。`separator` に空文字は指定できません（サイクルと作業の種類を切り出せなくなるため）。`-` にしても解析できます。
 
 サイクルごとに変えられます。そのときの対象サイクルの決まり方は [サイクル側で上書きできないキー](#サイクル側で上書きできないキー) を参照してください。
 
@@ -199,7 +199,7 @@ internal = ["src/lib/**"]
 
 書いた値は読み込みのときに検査され、`hikyaku config` に表示されます。`[app]` と `[[app.areas]]` から決まる上限と、`[boundaries]` の外との境界は、設計の同意（G4）の判定に使われます。patch では、対応方針の合意（P1）で尋ねる材料になります。設計が申告した害が上限を超える、重い領域か外との境界に触れる、といった回は、G4 で必ず止まります（[どこで止まるか](../workflow/cycle.md#どこで止まるか)）。基準の宣言を読めないときも、上限が分からないので同意になります。
 
-`[app]` は、AI に任せてよい害の上限を決めるための宣言です。公開範囲・扱うデータの重さ・壊れたときの影響を、それぞれ3段の値で1回だけ書きます。3つとも必須です。上限は次の表で決まり、害の重さは知見の置き場の重要度（[persistence.md](persistence.md)）の高・中を使います。
+`[app]` は、AI に任せてよい害の上限を決めるための宣言です。公開範囲・扱うデータの重さ・壊れたときの影響を、それぞれ3段の値で1回だけ書きます。3つとも必須です。上限は次の表で決まり、害の重さは、高（誤りが成果物に残る）と中（気づけるが、セッションの時間を失う）の2段で数えます。
 
 | 3軸の段 | AI に任せてよい害 |
 |---|---|
@@ -267,7 +267,19 @@ build_limit = 20           # ビルドで、この数を超えるエージェン
 
 ## 廃止した設定
 
-4.0.0 で廃止した設定は、残っていてもコマンドは止まらず、効かないことを `hikyaku config`・`hikyaku config validate`・`hikyaku doctor` が警告します。廃止した設定の一覧と消し方は [v3 → v4 移行ガイド](../migration/v3-to-v4.md#更新したあとに設定を直す) にあります。
+4.0.0 で、次の設定を廃止しました。残っていてもコマンドは止まらず、効かないことを `hikyaku config`・`hikyaku config validate`・`hikyaku doctor` が警告します。ルートの設定は `hikyaku config migrate` が消します（`--dry-run` で何を消すかを見られます）。サイクルの設定に残っているものは、手で消してください。
+
+| 廃止した設定 | 理由 |
+|---|---|
+| `profile` と `--profile` | 止まるのは問いと同意だけになり、選ぶものが無くなった |
+| `*_gate`、`*_review`（`security_review` を除く）、`retrospective`、`validate` | 確認のゲート・中間レビュー・振り返りが無くなった |
+| `[review]` の `provider`・`max_rounds`・`auto_fix`・`timeout`・モデルの指定 | レビューはサブエージェントが行う。`[review.security] triggers` だけ残る |
+| `[data_integrity]` | PR が1本になり、途中のビルドだけがマージされることが無くなった |
+| `[consent]`、`[app] merge_gate` | 同意は、その場で取る（`merge_gate` は事後同意の条件だった） |
+| `[context] estimate_ratio`・`merge_ratio` | 上限は `limit` の1つになった |
+| `[agents] cycle_scanner`、`[metrics]`、`[rules]`、`[areas]` | 使う仕組みが無くなった（`[[app.areas]]` は重い領域の宣言で、そのまま使える） |
+| `[conductor]` | conductor が無くなった |
+| `[pr] reviewers_skip` の `create`・`plan`・`architect`・`build`・`close`・`token-guide`・`conductor` | サイクルは `through` の1つになった |
 
 ## 配列の上書き
 

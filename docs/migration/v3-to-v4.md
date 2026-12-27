@@ -30,24 +30,12 @@ v4 が「v3 の経路で始めた」とみなすのは、サイクルのディ�
 
 まず `hikyaku config validate` を実行してください。直すところがまとめて示されます。
 
-次の設定は廃止しました。残っていても止まらず、効かないことを知らせる警告だけが出ます。ルートの設定からは、次のコマンドで消せます。
+廃止した設定（[一覧](../configuration/config-file.md#廃止した設定)）は、残っていても止まらず、効かないことを知らせる警告だけが出ます。ルートの設定からは、次のコマンドで消せます。
 
 ```bash
 hikyaku config migrate --dry-run   # 何を消すかだけ表示する
 hikyaku config migrate             # 消す
 ```
-
-| 廃止した設定 | 理由 |
-|---|---|
-| `profile` と `--profile` | 止まるのは問いと同意だけになり、選ぶものが無くなった |
-| `*_gate`、`*_review`（`security_review` を除く）、`retrospective`、`validate` | 確認のゲート・中間レビュー・振り返りが無くなった |
-| `[review]` の `provider`・`max_rounds`・`auto_fix`・`timeout`・モデルの指定 | レビューはサブエージェントが行う。`[review.security] triggers` だけ残る |
-| `[data_integrity]` | PR が1本になり、途中のビルドだけがマージされることが無くなった |
-| `[consent]`、`[app] merge_gate` | 同意は、その場で取る（`merge_gate` は事後同意の条件だった） |
-| `[context] estimate_ratio`・`merge_ratio` | 上限は `limit` の1つになった |
-| `[agents] cycle_scanner`、`[metrics]`、`[rules]`、`[areas]` | 使う仕組みが無くなった（`[[app.areas]]` は重い領域の宣言で、そのまま使える） |
-| `[conductor]` | conductor が無くなった |
-| `[pr] reviewers_skip` の `create`・`plan`・`architect`・`build`・`close`・`token-guide`・`conductor` | サイクルは `through` の1つになった |
 
 対象はリポジトリルートの `.hikyaku.config` です。サイクルの `.hikyaku.config` に残っているものは手で消してください。環境変数 `HIKYAKU_REVIEW_PROVIDER`・`HIKYAKU_CONDUCTOR_MAX_PARALLEL` と、`.claude/settings.json` に足した `Bash(claude -p:*)` の許可も、ほかで使っていなければ消せます。
 
