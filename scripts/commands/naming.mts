@@ -1,7 +1,7 @@
-/** branch name / branch verify / pr title / session title — 命名規則の適用 */
+/** branch verify / pr base — ブランチの命名規則と、PR のマージ先 */
 
-import { flagBoolean, flagString } from "../lib/args.mts";
-import { defaultTitleFor, isPatchPhase, phaseTitleLabel, renderPrTitle, renderSessionTitle } from "../lib/branch.mts";
+import { flagBoolean } from "../lib/args.mts";
+import { isPatchPhase } from "../lib/branch.mts";
 import { ValidationError } from "../lib/errors.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
@@ -144,41 +144,6 @@ register({
 });
 
 register({
-  name: "pr title",
-  summary: "テンプレートから PR タイトルを生成する",
-  usage: "hikyaku pr title <phase> [<cycle>] [--build-title <text>] [--root <path>]",
-  options: ["build-title"],
-  maxOperands: 2,
-  details: [
-    "テンプレートは [pr] title で設定します。使える変数:",
-    "",
-    "  {cycle}       002-billing",
-    "  {cycle_id}    002",
-    "  {cycle_name}  billing",
-    "  {phase}       init / through / patch",
-    "  {title}       --build-title の値（patch の依頼の要約）。through は未指定ならサイクルの",
-    "                要約（cycles.md の要約）。init では空",
-    "",
-    "v3 までの {build_id} は、いつも空になります（前後の区切り文字ごと詰めます）。",
-    "",
-    "空になった変数は前後の区切り文字ごと詰めます。init のようにサイクルを持たない",
-    "フェーズで \"[hikyaku] : init\" のような出力にならないようにするためです。",
-    "",
-    "PR タイトルは表示専用で解析されないため、テンプレートは自由に組み立てられます。",
-  ].join("\n"),
-  run: ({ args, operands }) => {
-    const phase = requirePhase(operands[0]);
-    const { config, cycle, context } = scopeFor(args, phase, operands[1]);
-    const title = renderPrTitle(config.pr.title, {
-      cycle,
-      phase: phaseTitleLabel(phase),
-      title: defaultTitleFor(phase, context?.record.summary, flagString(args, "build-title")),
-    });
-    emit({ title, phase, cycle }, () => title);
-  },
-});
-
-register({
   name: "pr base",
   summary: "PR のマージ先ブランチを返す",
   usage: "hikyaku pr base <phase> [<cycle>] [--ref] [--root <path>] [--json]",
@@ -209,40 +174,5 @@ register({
       },
       () => (wantRef ? (localRef ?? prBase) : prBase),
     );
-  },
-});
-
-register({
-  name: "session title",
-  summary: "テンプレートからセッション名を生成する",
-  usage: "hikyaku session title <phase> [<cycle>] [--build-title <text>] [--root <path>]",
-  options: ["build-title"],
-  maxOperands: 2,
-  details: [
-    "テンプレートは [session] title で設定します。変数は pr title と共通です:",
-    "",
-    "  {cycle} {cycle_id} {cycle_name} {phase} {title}",
-    "",
-    "既定は \"{cycle} {phase} {title}\"（例: 002-billing through 請求の明細）。",
-    "",
-    "**空文字にするとセッション名を変更しません。** 有効・無効のフラグは別に持たず、",
-    "テンプレートが空かどうかで決まります。",
-    "",
-    "セッション名の変更手段を持たない環境もあるため、スキル側は「使えれば適用、",
-    "使えなければスキップ」で扱います。",
-  ].join("\n"),
-  run: ({ args, operands }) => {
-    const phase = requirePhase(operands[0]);
-    const { config, cycle, context } = scopeFor(args, phase, operands[1]);
-
-    if (config.session.title === "") {
-      emit({ title: undefined, phase, cycle, disabled: true }, () =>
-        "[session] title が空のため、セッション名は変更しません。",
-      );
-      return;
-    }
-
-    const title = renderSessionTitle(config.session.title, phase, cycle, defaultTitleFor(phase, context?.record.summary, flagString(args, "build-title"))) as string;
-    emit({ title, phase, cycle }, () => title);
   },
 });

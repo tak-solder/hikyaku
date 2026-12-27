@@ -164,8 +164,12 @@ test("pr create: --base を省くと pr base と同じマージ先を使い、�
   assert.ok(calls.find((call) => call.includes("POST"))?.includes("base=develop"));
   assert.ok(calls.some((call) => call.some((arg) => arg.includes("pulls?state=open&base=develop"))));
 
-  const explicit = gh.run("pr", "create", "through", "001", "--base", "release", "--dry-run", "--json");
-  assert.equal(JSON.parse(explicit.stdout).base, "release");
+  const explicit = JSON.parse(gh.run("pr", "create", "through", "001", "--base", "release", "--dry-run", "--json").stdout);
+  assert.equal(explicit.base, "release");
+  // タイトルは [pr] title の規則。サイクルの要約が空なら区切りごと詰め、--build-title があればそれが {title} に入る
+  assert.equal(explicit.title, "[hikyaku] 001-test: through");
+  const titled = JSON.parse(gh.run("pr", "create", "through", "001", "--dry-run", "--build-title", "別の題", "--json").stdout);
+  assert.equal(titled.title, "[hikyaku] 001-test: through 別の題");
 
   const empty = gh.run("pr", "create", "through", "001", "--base", "", "--body-file", "body.md", "--json");
   assert.equal(empty.status, 1);

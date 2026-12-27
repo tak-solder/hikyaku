@@ -68,7 +68,6 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `step where [<cycle>]` | このチェックアウトで、どの作業単位の手順が途中かを知りたいとき |
 | `config [<cycle>]` | 設定のマージ結果を確認したいとき。`--no-cycle` で、選択済みのサイクルを参照せずルート設定だけを返す |
 | `config migrate` | 4.0.0 で廃止した設定を、ルートの `.hikyaku.config` から消すとき。`--dry-run` で何を消すかだけ見られる（[廃止した設定](../configuration/config-file.md#廃止した設定)） |
-| `revisits [--within <日数>]` | ADR と constraints の再評価条件のうち、期日の過ぎたもの・近いもの（既定 60 日以内）を確かめるとき。サイクルを始めるときも同じ一覧が示される |
 
 ## 検証する
 
@@ -110,7 +109,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | `cycle close <cycle>` | サイクルを `closed` にするとき（通常は手順が呼び、PR に入る）。ユーザーが決める事項に決定の無いものがあると止まる。`--status abandoned` で中止として記録する |
 | `cycle link <cycle> --external <url>` | サイクルの GitHub issue の参照を手で記録するとき |
 
-`start` は、冒頭で毎回行う準備（`cycle use`・`branch verify`・`session title`）を1回で済ませます。デフォルトブランチに居れば、期待する名前のブランチを作って切り替えます。切る元ではない作業ブランチに居るときは、作らずに終了コード 2 で止まり、どのブランチで作業するかをあなたに尋ねます。
+`start` は、冒頭で毎回行う準備（`cycle use`・`branch verify`・セッション名の生成）を1回で済ませます。デフォルトブランチに居れば、期待する名前のブランチを作って切り替えます。切る元ではない作業ブランチに居るときは、作らずに終了コード 2 で止まり、どのブランチで作業するかをあなたに尋ねます。
 
 ## patch
 
@@ -174,9 +173,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 | コマンド | いつ使うか |
 |---|---|
 | `branch verify <phase> [<cycle>]` | 今いるブランチが規則どおりか確認するとき。デフォルトブランチを決められなければ（`baseResolved: false`）、ブランチ名が合っていても終了コード 2 で止まる |
-| `pr title <phase> [<cycle>]` | PR タイトルを生成するとき |
 | `pr base <phase> [<cycle>]` | PR のマージ先（`base_branch` か、デフォルトブランチ）を確かめるとき。`--ref` でローカルに解決できる ref を返す |
-| `session title <phase> [<cycle>]` | セッション名を生成するとき |
 | `pr body <phase> [<cycle>]` | PR の本文に貼る節（受け入れ基準ごとの確認・差分の事実・宣言の変更・未決事項・見直した決まり・サイクルの issue への参照）をまとめて出すとき。`--draft` で、書いておいた下書きに入れる |
 | `pr create <phase> [<cycle>] --body-file <path>` | Draft PR を作るとき（通常は手順が呼ぶ）。マージ先は `pr base` と同じで、`--base` で変えられる。同じ向きで開いている PR か、いまの HEAD を含むマージ済みの PR があれば、作らずに返す |
 | `pr update-body --pr <PR> --body-file <path>` | PR の本文を丸ごと差し替えるとき |
@@ -188,14 +185,13 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 
 サイクルも patch も PR は1本で、ほかのブランチには積みません。`pr base` は、PR を作るときと差分を測るときの基準を同じにするための、ただ1つの導出です。
 
-`branch verify` / `pr title` / `session title` は対象サイクルの設定でテンプレートを展開します。`[branch]` / `[pr]` / `[session]` は[サイクルごとに変えられる](../configuration/config-file.md#サイクルごとに変える)ためです。patch と init はルートの設定で展開します。
+ブランチ名（`branch verify`）・PR タイトル（`pr create`）・セッション名（`start`）は対象サイクルの設定でテンプレートを展開します。`[branch]` / `[pr]` / `[session]` は[サイクルごとに変えられる](../configuration/config-file.md#サイクルごとに変える)ためです。patch と init はルートの設定で展開します。
 
 ## 外部連携
 
 | コマンド | いつ使うか |
 |---|---|
 | `external sync [<target>] [<cycle>]` | サイクルの issue の起票が抜けたときに起票し直すとき |
-| `external ref <phase> [<cycle>]` | PR 本文に入れる、サイクルの issue への参照行を生成するとき |
 
 ## セットアップ
 

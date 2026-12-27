@@ -86,7 +86,7 @@ register({
   writes: true,
   details: [
     "<phase> は init / through（サイクル）/ patch-YYYYMM-slug です。head はいま居るブランチで、命名規則のブランチ（branch verify の expected）でなければ止めます。",
-    "push してから実行してください。--base を省くと、pr base と同じマージ先（base_branch か、デフォルトブランチ）を使います。タイトルは pr title と同じ規則（--build-title は patch の依頼の要約）で決めます。",
+    "push してから実行してください。--base を省くと、pr base と同じマージ先（base_branch か、デフォルトブランチ）を使います。タイトルは [pr] title のテンプレートで決めます（{title} は --build-title の値。patch では依頼の要約、サイクルでは省くと cycles.md の要約）。",
     "",
     "GitHub の REST（gh api）で作るので、gh の GraphQL が使えない環境（Claude Code のクラウドのセッションなど）でも",
     "動きます。作る前に、同じ head と base で開いている PR を探し、あれば作らずにそれを返します（created: false）。",

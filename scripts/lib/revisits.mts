@@ -1,8 +1,8 @@
 /**
  * 再評価条件の期日 — ADR と constraints の「再評価条件」に書いた `（期日: YYYY-MM-DD）` を集める。
  *
- * 先送りした作業や、いつまでに見直すと決めた前提は、文書に書いただけでは誰も思い出さない。サイクルを始めるとき（start through）と
- * hikyaku revisits が、過ぎたものと近いものを示す。見直すか・いつ扱うかはユーザーが決め、ここでは並べるだけにする。
+ * 先送りした作業や、いつまでに見直すと決めた前提は、文書に書いただけでは誰も思い出さない。サイクルを始めるとき（start through）に、
+ * 過ぎたものと近いものを示す。見直すか・いつ扱うかはユーザーが決め、ここでは並べるだけにする。
  * 日付の無い再評価条件（出来事で決まるもの）は対象にしない。
  */
 
@@ -13,7 +13,7 @@ import { fenceMask } from "./markdown.mts";
 import { documentFiles, isSuperseded } from "./premises.mts";
 
 /** 期日の何日前から示すか */
-export const REVISIT_NOTICE_DAYS = 60;
+const REVISIT_NOTICE_DAYS = 60;
 
 export interface Revisit {
   /** リポジトリからの相対パスと行 */

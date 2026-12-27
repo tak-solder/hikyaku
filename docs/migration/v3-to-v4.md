@@ -91,6 +91,7 @@ Workflow を使えない環境（`disableWorkflows` を設定しているなど�
 CLI を自分のスクリプトから呼んでいる場合は、次のものが無くなったことに注意してください。
 
 - `next`、`tasklist`、`review`、`spike record`、`promotions`、`tokens`、`rules candidates`、`areas dormant`、`conductor`
+- `pr title`（タイトルは `pr create` が付ける）、`session title`（セッション名は `start through`・`patch start` が返す）、`external ref`（参照の行は `pr body` が入れる）、`revisits`（期日の過ぎた・近い再評価条件は `start through` が示す）
 - `ledger conductor-answer`・`ledger answers`・`ledger return-draft`、`ledger object --defer`、`ledger pr-section` の `--all`
 - `gate brief G8`、`step report` の `--loses`・`--findings`・`--adopted`、`step next` などの `--skill`
 - `start plan|architect|build-NN|close`（`start through` だけになった）、`cycle new` の `--profile`・`--spike`、`patch start` の `--cycle`

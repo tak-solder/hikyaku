@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { pluginVersion } from "../scripts/lib/paths.mts";
 import { addTables, cli, cliWith, repository, snapshot, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
 import { githubRepositoryOf } from "../scripts/lib/github.mts";
+import { cycleRefLine } from "../scripts/lib/refs.mts";
 
 test("CLI: version・help は成功し、引数なし・不明なコマンドは終了コード 1", (t) => {
   const directory = repository(t);
@@ -300,9 +301,9 @@ test("CLI: 閉じたサイクルの設定に残った bp_max は履歴として�
   const reported = cli(directory, "step", "report", "through", "fit", "002", "--result", "done");
   assert.equal(reported.status, 1);
   assert.match(reported.stderr, /bp_max/);
-  const ref = cli(directory, "external", "ref", "through", "002");
-  assert.equal(ref.status, 1);
-  assert.match(ref.stderr, /bp_max/);
+  const synced = cli(directory, "external", "sync", "002", "--dry-run");
+  assert.equal(synced.status, 1);
+  assert.match(synced.stderr, /bp_max/);
   assert.equal(existsSync(join(directory, "docs/hikyaku/cycles/002-next/progress.jsonl")), false);
 
   // ルート設定の bp_max は全サイクルに効くので、読んだ時点で止める
@@ -384,14 +385,15 @@ test("CLI: cycle status は依存しているサイクルのうち終わって�
 test("CLI: external はサイクルの issue だけを扱い、サイクルの PR だけが閉じる", (t) => {
   const directory = workspace(t, true);
   addTables(directory, '[external]\ntarget = "github"\ngithub_repo = "o/r"\n');
-  // 参照が記録されていなければ空を返す
-  assert.equal(JSON.parse(succeeds(directory, "external", "ref", "through", "001", "--json")).line, "");
+  // 参照が記録されていない・target が none・外部への参照でない値なら、PR に入れる行は空
+  assert.equal(cycleRefLine("github", ""), "");
+  assert.equal(cycleRefLine("none", "[#12](https://github.com/o/r/issues/12)"), "");
+  assert.equal(cycleRefLine("github", "[設計メモ](docs/memo.md)"), "");
 
   succeeds(directory, "cycle", "link", "001", "--external", "https://github.com/o/r/issues/12");
-  const ref = (phase: string): string => JSON.parse(succeeds(directory, "external", "ref", phase, "001", "--json")).line;
-  assert.equal(ref("through"), "Closes #12");
-  assert.equal(ref("patch-202611-fix"), "Refs #12", "サイクルの PR ではないものは issue を閉じない");
-  for (const removed of ["plan", "build-01", "close"]) assert.equal(cli(directory, "external", "ref", removed, "001").status, 1, removed);
+  const linked = JSON.parse(succeeds(directory, "cycle", "list", "--json")).cycles[0].external;
+  assert.equal(cycleRefLine("github", linked), "Closes #12", "Markdown リンクではなく素の番号で出す");
+  assert.equal(cli(directory, "external", "ref", "through", "001").status, 1, "external ref は無くなった");
 
   // origin が GitHub でなければ、サイクルの在り処はリポジトリ相対パスにする（github_repo からは作らない）
   const local = JSON.parse(succeeds(directory, "external", "sync", "001", "--dry-run", "--json"));
@@ -441,7 +443,7 @@ test("CLI: 進行中のサイクルの設定に残った廃止キーは、extern
 
   // ルートの github に戻って起票しない
   write(directory, cycleConfig, '[external]\ntarget = "asana"\n');
-  for (const args of [["external", "sync", "001", "--dry-run"], ["external", "ref", "through", "001"]]) {
+  for (const args of [["external", "sync", "001", "--dry-run"]]) {
     const result = cli(directory, ...args);
     assert.equal(result.status, 1, args.join(" "));
     assert.match(result.stderr, /Asana への投影は v3 で廃止/, args.join(" "));
@@ -449,9 +451,9 @@ test("CLI: 進行中のサイクルの設定に残った廃止キーは、extern
 
   // v3 で廃止したキーは、読み飛ばさずに移行先を示して止める
   write(directory, cycleConfig, "bp_max = 8\n");
-  const ref = cli(directory, "external", "ref", "through", "001");
-  assert.equal(ref.status, 1);
-  assert.match(ref.stderr, /bp_max は v3 で廃止/);
+  const synced = cli(directory, "external", "sync", "001", "--dry-run");
+  assert.equal(synced.status, 1);
+  assert.match(synced.stderr, /bp_max は v3 で廃止/);
   const directive = JSON.parse(succeeds(directory, "step", "next", "through", "001", "--json")).directive;
   assert.equal(directive.kind, "stop");
   assert.match(directive.message, /bp_max は v3 で廃止/);

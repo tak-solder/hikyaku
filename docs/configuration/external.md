@@ -22,12 +22,12 @@ github_repo = "owner/repo"
 
 ## PR からのリンク
 
-`hikyaku external ref` が PR 本文に入れる1行を返します。
+PR の本文を組み立てる `hikyaku pr body` が、本文の末尾に入れる1行を出します。
 
-| 作業の単位 | 返す行 |
+| 作業の単位 | 入れる行 |
 |---|---|
 | サイクル（`through`） | `Closes #10` |
-| patch・init | 返さない（サイクルの issue を参照しない） |
+| patch・init | 入れない（サイクルの issue を参照しない） |
 
 GitHub のクローズキーワードは `#12` か URL しか解釈しないため、Markdown リンクではなく素の番号で出します（リンクだけ張られて issue が閉じない事故を防ぐため）。
 
@@ -53,4 +53,4 @@ hikyaku external sync 002-billing --dry-run
 
 既に参照が記録されていれば、その issue のタイトルと本文を更新します。GitHub 側で本文を編集していた場合、その編集は上書きされます。`cycles.md` の外部列に issue の番号を読めない値（GitHub 以外の URL やメモ）が入っているときは、その値を上書きしないよう、issue を作らずに知らせます（`applied: false` / `reason: "ref-unreadable"`）。issue を起票したいなら外部列を空にしてからやり直し、既にある issue を使うなら `hikyaku cycle link` でその URL を記録します。通常はスキルが呼ぶので、手で実行するのは起票が抜けたときの復旧くらいです。
 
-進行中のサイクルの `.hikyaku.config` に廃止したキー（`target = "asana"` など）が残っていると、`external sync` と `external ref` はエラーで止まります。ルートの設定に戻って起票し直すことはしません。
+進行中のサイクルの `.hikyaku.config` に廃止したキー（`target = "asana"` など）が残っていると、`external sync` はエラーで止まります。ルートの設定に戻って起票し直すことはしません。
