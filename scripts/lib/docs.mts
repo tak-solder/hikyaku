@@ -12,7 +12,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { HikyakuError } from "./errors.mts";
-import { findTableByHeaders } from "./markdown.mts";
+import { fenceMask, findTableByHeaders } from "./markdown.mts";
 
 /** Hikyaku が管理を担えるかどうか */
 export type DocOwnership = "hikyaku" | "repo" | "未作成" | "対象外";
@@ -187,20 +187,12 @@ export function markdownAnchors(source: string): Set<string> {
     const close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
     if (close !== -1) start = close + 1;
   }
-  // 閉じるのは、開いたのと同じ文字で、同じ長さ以上の囲み（``` の中の ~~~ では閉じない）
-  let fence: { char: string; length: number } | undefined;
   // setext の見出しになりうる段落の行（下線の直前まで続く行をつなげる）
   let paragraph: string[] = [];
-  for (const line of lines.slice(start)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (fence !== undefined) {
-      if (marker && (marker[1] as string)[0] === fence.char && (marker[1] as string).length >= fence.length && (marker[2] as string).trim() === "") {
-        fence = undefined;
-      }
-      continue;
-    }
-    if (marker) {
-      fence = { char: (marker[1] as string)[0] as string, length: (marker[1] as string).length };
+  const body = lines.slice(start);
+  const fenced = fenceMask(body);
+  for (const [index, line] of body.entries()) {
+    if (fenced[index] === true) {
       paragraph = [];
       continue;
     }

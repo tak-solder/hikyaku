@@ -20,6 +20,7 @@ import { cycleDir, cycleDirName, loadCycles } from "./cycles.mts";
 import { loadGuide } from "./docs.mts";
 import { HikyakuError } from "./errors.mts";
 import { gitSync } from "./git.mts";
+import { fenceMask } from "./markdown.mts";
 import { APP_KEYS, parsePremise, readLedger, type Decision } from "./ledger.mts";
 import { effectiveDeclaration } from "./risk.mts";
 import type { StepContext } from "./steps/engine.mts";
@@ -52,7 +53,6 @@ const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
 const BOLD_ITEM = new RegExp(`^(\\s*)[-*+]\\s+\\*\\*${SECTION}\\*\\*\\s*[:：]\\s*(.*)$`);
 const BULLET = /^(\s*)[-*+]\s+(.*)$/;
 const PREMISE_PREFIX = /^（拠り所\s*[:：]\s*/;
-const FENCE = /^\s*(`{3,}|~{3,})/;
 
 function indentOf(line: string): number {
   return (/^\s*/.exec(line)?.[0] ?? "").replace(/\t/g, "    ").length;
@@ -72,7 +72,7 @@ export function parseAcceptedSection(markdown: string, source: string): { lines:
   let section: { parent: number } | undefined;
   let itemIndent: number | undefined;
   let current: { line: number; parts: string[] } | undefined;
-  let fence: string | undefined;
+  const fenced = fenceMask(all);
 
   const flush = () => {
     if (current !== undefined) finishItem(current, source, lines, problems);
@@ -86,15 +86,9 @@ export function parseAcceptedSection(markdown: string, source: string): { lines:
 
   all.forEach((raw, index) => {
     const number = index + 1;
-    const fenceMatch = FENCE.exec(raw);
-    if (fence !== undefined) {
-      if (fenceMatch && fenceMatch[1]?.[0] === fence[0] && (fenceMatch[1]?.length ?? 0) >= fence.length) fence = undefined;
-      return;
-    }
-    if (fenceMatch) {
-      // コードブロックの中は文書の本文ではない（テンプレートの例など）
+    if (fenced[index] === true) {
+      // コードブロックの中は文書の本文ではない（テンプレートの例など）。節もそこで終える
       close();
-      fence = fenceMatch[1];
       return;
     }
 
@@ -515,17 +509,10 @@ const ID_RANGE = /(?<![A-Za-z0-9-])([A-Z][A-Z0-9]*|build)-(\d+(?:\.\d+)?)\s*[〜
 /** ID の範囲（`AD-1〜AD-5`・`US-15.1〜15.3`）。コードブロックとインラインコードの中は除く */
 export function idRanges(markdown: string): { line: number; text: string }[] {
   const found: { line: number; text: string }[] = [];
-  let fence: string | undefined;
-  markdown.split(/\r?\n/).forEach((raw, index) => {
-    const marker = FENCE.exec(raw);
-    if (fence !== undefined) {
-      if (marker && marker[1]?.[0] === fence[0] && (marker[1]?.length ?? 0) >= fence.length) fence = undefined;
-      return;
-    }
-    if (marker) {
-      fence = marker[1];
-      return;
-    }
+  const lines = markdown.split(/\r?\n/);
+  const fenced = fenceMask(lines);
+  lines.forEach((raw, index) => {
+    if (fenced[index] === true) return;
     const prose = raw.replace(/`[^`]*`/g, "");
     for (const match of prose.matchAll(ID_RANGE)) found.push({ line: index + 1, text: match[0] });
   });

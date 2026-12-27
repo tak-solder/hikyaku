@@ -14,7 +14,7 @@ import { draftPath } from "./patch-agreement.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { cycleDir, cycleDirName, dependencyTarget, loadCycles } from "./cycles.mts";
 import { isUnmet } from "./criteria-record.mts";
-import { definedCriteria } from "./traceability.mts";
+import { definedCriteria, unreadCriteria } from "./traceability.mts";
 import { consentDecided, readLedger } from "./ledger.mts";
 import { isLegacyCycle, LEGACY_NOTICE } from "./phase.mts";
 import { readProgress, RESTART, type ProgressEvent } from "./progress.mts";
@@ -115,8 +115,13 @@ function documentPaths(directory: string): string[] {
 /** user-stories.md に、基準ごとの確認の表と突き合わせられる番号があるか */
 export function storiesProblem(cycle: CycleContext): string | undefined {
   const path = join(cycle.directory, "planning", "user-stories.md");
-  if (!existsSync(path) || definedCriteria(readFileSync(path, "utf8")).length > 0) return undefined;
-  return "planning/user-stories.md に受け入れ基準の行（`- [ ] US-1.1: …（出所: …）`）がありません";
+  if (!existsSync(path)) return undefined;
+  const stories = readFileSync(path, "utf8");
+  const shape = "`- [ ] US-1.1: …（出所: …）`";
+  if (definedCriteria(stories).length === 0) return `planning/user-stories.md に受け入れ基準の行（${shape}）がありません`;
+  const unread = unreadCriteria(stories);
+  if (unread.length === 0) return undefined;
+  return `planning/user-stories.md に、受け入れ基準として読めない行があります（${shape} の形に直す。基準でなければチェックボックスを外す）:\n${unread.map((line) => `  ${line}`).join("\n")}`;
 }
 
 /** 通し実行がサイクルに残す文書（サイクルのディレクトリからの相対パス）。ほかは PR の本文か、永続化の候補に入れる */

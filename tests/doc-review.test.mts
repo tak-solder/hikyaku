@@ -45,6 +45,14 @@ test("docEntries: ADR は文書1つ、constraints は項目ごとに分ける", 
   assert.deepEqual(docEntries("c.md", "# 制約\n\n## 保存\nx\n\n## 接続\ny\n", "constraints").map((entry) => entry.heading), ["保存", "接続"]);
 });
 
+test("docEntries: コードブロックの中の ## は項目にせず、同じ見出しの項目はそれぞれの本文を読む", () => {
+  const source = "# 制約\n\n## 保存\n1つ目\n\n```markdown\n## 例\n- 書き方\n```\n続き\n\n## 接続\ny\n\n## 保存\n2つ目\n";
+  assert.deepEqual(docEntries("c.md", source, "constraints").map((entry) => [entry.heading, entry.occurrence, entry.text]), [
+    ["保存", undefined, "1つ目\n\n```markdown\n## 例\n- 書き方\n```\n続き"], ["接続", undefined, "y"], ["保存", 1, "2つ目"],
+  ]);
+  assert.equal(docEntries("c.md", "~~~\n# 例\n## 例\n~~~\n本文だけ\n", "constraints").length, 1);
+});
+
 test("docs review: 変えたファイルを指すものと、再評価条件に当たりうるものだけを並べる", (t) => {
   const directory = changed(t);
   const review = JSON.parse(succeeds(directory, "docs", "review", "through", "001", "--no-fetch", "--json")) as { candidates: { key: string; hits: string[]; conditionHit: boolean }[] };

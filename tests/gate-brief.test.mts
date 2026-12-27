@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { g1Brief, operationChanges, renderG1Brief, renderG4Brief, type G4Brief } from "../scripts/lib/gate-brief.mts";
+import { g1Brief, operationChanges, renderG1Brief, renderG4Brief, unaskedDecisions, unaskedRisks, type G4Brief } from "../scripts/lib/gate-brief.mts";
 import { markdownSection } from "../scripts/lib/traceability.mts";
 import { cli, succeeds, temporaryDirectory, workspace, write } from "./helpers.mts";
 
@@ -169,6 +169,54 @@ test("operationChanges: 節の項目を読み、「なし」とテンプレー�
   assert.deepEqual(operationChanges(design), ["証明書を年に1回、手で更新する"]);
   const text = renderG4Brief({ operations: ["証明書を年に1回、手で更新する"], boundaries: NO_BOUNDARIES, undeclaredAreas: [], verified: true }, NO_TEXTS);
   assert.match(text, /運用する人の行動を変えること（同意が要る）\n\n- 証明書/);
+});
+
+test("operationChanges: 箇条書きの書き方が違っても項目を落とさず、「なし」だけの節は数えない", (t) => {
+  const design = temporaryDirectory(t);
+  const changes = (body: string, heading = "## 運用する人の行動を変えること") => {
+    write(design, "design-delta.md", `# 設計差分\n\n${heading}\n\n${body}\n\n## ビルド\n\n- B1: x\n`);
+    return operationChanges(design);
+  };
+  for (const body of ["  - 月に1回、再起動する", "+ 月に1回、再起動する", "* 月に1回、再起動する", "1. 月に1回、再起動する", "月に1回、再起動する", "### 定期\n\n- 月に1回、再起動する"]) {
+    assert.deepEqual(changes(body), ["月に1回、再起動する"], body);
+  }
+  assert.deepEqual(changes("- 月に1回、再起動する", "## 運用する人の行動を変えること ##"), ["月に1回、再起動する"]);
+  for (const body of ["なし", "なし。", "- 無し", "  - 該当なし", "（いつ・誰が・何を・しないと何が起きるか）\n\nなし", "1. なし"]) assert.deepEqual(changes(body), [], body);
+  assert.deepEqual(changes("なし（ただし初回だけ手で移行する）"), ["なし（ただし初回だけ手で移行する）"], "理由を添えた「なし」は項目として示す");
+});
+
+test("unaskedRisks・unaskedDecisions: 問いの番号は、前後が英数字でなく、questions.md に答えのあるものだけを数える", (t) => {
+  const cycle = temporaryDirectory(t);
+  const design = `${cycle}/design`;
+  const risks = (body: string) => {
+    write(cycle, "design/design-delta.md", `# 設計差分\n\n## 受け入れる危険\n\n${body}\n\n## 運用する人の行動を変えること\n\nなし\n`);
+    return unaskedRisks(design);
+  };
+  write(cycle, "planning/questions.md", "### Q4: 失われてよいか\n**回答**:\n受け入れる\n\n### Q6: 未回答の問い\n**回答**: （未回答）\n");
+  assert.deepEqual(risks("- 同時に登録すると片方が失われる（Q4）"), [], "答えを次の行から書いた問いも、答えのある問い");
+  assert.deepEqual(risks("- 2026Q4 までは片方が失われる"), ["2026Q4 までは片方が失われる"]);
+  assert.deepEqual(risks("- FAQ3 に書いたとおり失われる"), ["FAQ3 に書いたとおり失われる"]);
+  assert.deepEqual(risks("- 片方が失われる（Q6）"), ["片方が失われる（Q6）（Q6 の回答が questions.md に無い）"]);
+  assert.deepEqual(risks("- 片方が失われる（Q4、Q9）"), ["片方が失われる（Q4、Q9）（Q9 の回答が questions.md に無い）"]);
+  // 書き方の違いで落とさない
+  for (const body of ["  - 片方が失われる", "1. 片方が失われる", "片方が失われる", "### 登録\n\n+ 片方が失われる"]) assert.deepEqual(risks(body), ["片方が失われる"], body);
+  // 入れ子: 親か、すべての子が答えを指していれば尋ねた扱い。答えを指さない子が1つでもあれば示す
+  assert.deepEqual(risks("- 片方が失われる\n  - 受け入れる（Q4）"), []);
+  assert.deepEqual(risks("- 登録の危険（Q4）\n  - 片方が失われる"), []);
+  assert.deepEqual(risks("- 登録の危険:\n  - 片方が失われる（Q4）\n  - 順序が入れ替わる"), ["登録の危険: 片方が失われる（Q4） 順序が入れ替わる"]);
+  assert.deepEqual(risks("なし"), []);
+
+  write(cycle, "design/design-delta.md", "# 設計差分\n\n## 決めたこと （判断 / 理由）\n\n1. ADR: 夜間に集計する（Q4）\n2. ADR: 既存の表に保存する（2026Q4 に見直す）\n+ ADR: 既定は名前順（Q6）\n");
+  assert.deepEqual(unaskedDecisions(design), ["ADR: 既存の表に保存する（2026Q4 に見直す）", "ADR: 既定は名前順（Q6）（Q6 の回答が questions.md に無い）"]);
+});
+
+test("g1Brief: 答えを **回答**: の次の行から書いた問いも、答えのある問いとして読む", (t) => {
+  const directory = temporaryDirectory(t);
+  write(directory, "questions.md", "### Q1: 上限は\n案: 50 品目\n\n**回答**:\nそれでよい\n\n### Q2: 期限は\n**回答**:\n\n### Q3: 単位は\n**回答**: （未回答）\n");
+  write(directory, "user-stories.md", "- [ ] US-1.1: 50 品目まで（出所: Q1）\n- [ ] US-1.2: 30 日まで（出所: Q2）\n- [ ] US-1.3: 円で示す（出所: Q3）\n");
+  const brief = g1Brief(directory);
+  assert.deepEqual(brief.unsourced.map((item) => [item.id, item.problem]), [["US-1.2", "Q2 の回答が questions.md に無い"], ["US-1.3", "Q3 の回答が questions.md に無い"]]);
+  assert.deepEqual(brief.partial, [], "問いの本文にある値（50）は、補ったものにしない");
 });
 
 test("g1Brief: 答えの一部を AI が補った基準を、申告と、問いにも答えにも無い数字から分ける", (t) => {

@@ -7,6 +7,9 @@ import { addTables, cli, cliInput, cliWith, succeeds, testEnvironment, workspace
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
 const DELTA = `${CYCLE}/design/design-delta.md`;
+const QUESTIONS = `${CYCLE}/planning/questions.md`;
+/** 答えのある問い（設計が番号で指す） */
+const answers = (...ids: number[]): string => ids.map((id) => `### Q${id}: 問い${id}\n**回答**: はい\n`).join("\n");
 const STORIES = "# stories\n\n## ユーザーストーリー\n\n### US-1: 登録\n\n- [ ] US-1.1: 登録できる（出所: チケット）\n- [ ] US-1.2: 消せる（出所: チケット）\n";
 
 interface Directive { kind: string; skill: string; step?: string; section?: string; read?: string; args?: Record<string, unknown>; approvalReason?: string; message?: string }
@@ -170,6 +173,7 @@ test("through: 設計の値に宣言を示し、使うコマンドの形が実�
 test("through: 設計に書いた残る危険は、ユーザーの答えを指していなければ G4 で尋ねる", (t) => {
   const directory = planned(t);
   start(directory);
+  write(directory, QUESTIONS, answers(2, 6));
   write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n- 種類を確かめる（Q6）\n  - 退けた案: 見ない。残る危険: 名前を偽る攻撃は防げない。あとで扱う\n\n## 受け入れる危険\n\n- 広げると誰でも変えられる（Q2）\n- 記録が読まれる\n");
   const gate = design(directory);
   assert.equal(gate.step, "G4");
@@ -178,12 +182,16 @@ test("through: 設計に書いた残る危険は、ユーザーの答えを指�
   assert.match(brief, /## 残る危険[^\n]*\n\n- 記録が読まれる\n- 退けた案: 見ない。残る危険: 名前を偽る攻撃/);
   assert.doesNotMatch(brief, /誰でも変えられる/, "答えのある危険は尋ね直さない");
   write(directory, DELTA, "# 設計差分\n\n## 受け入れる危険\n\n- 広げると誰でも変えられる（Q2）\n- 名前を偽る攻撃は防げない（Q7）\n");
+  assert.equal(design(directory).step, "G4", "番号を書いただけで、questions.md に答えの無い問いは尋ねたことにしない");
+  assert.match(succeeds(directory, "gate", "brief", "G4", "through", "001"), /- 名前を偽る攻撃は防げない（Q7）（Q7 の回答が questions\.md に無い）/);
+  write(directory, QUESTIONS, answers(2, 6, 7));
   assert.equal(design(directory).step, "build");
 });
 
 test("through: ADR に残す判断は、ユーザーの答えを指していなければ G4 で尋ねる", (t) => {
   const directory = planned(t);
   start(directory);
+  write(directory, QUESTIONS, answers(4));
   write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n- 並び順は名前順にする\n- ADR: 集計は夜間のバッチで行う。退けた案: 都度の計算\n- ADR: 保存先は既存の表（Q4）\n");
   const gate = design(directory);
   assert.equal(gate.step, "G4");
@@ -191,7 +199,11 @@ test("through: ADR に残す判断は、ユーザーの答えを指していな�
   const brief = succeeds(directory, "gate", "brief", "G4", "through", "001");
   assert.match(brief, /## ADR に残す判断[^\n]*\n\n- ADR: 集計は夜間のバッチで行う。退けた案: 都度の計算\n/);
   assert.doesNotMatch(brief, /保存先は既存の表|名前順/, "答えのある判断と、ADR にしない判断は示さない");
+  write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n- 並び順は名前順にする\n- ADR: 集計は夜間のバッチで行う（2026Q4 に見直す。FAQ3 を参照）\n");
+  assert.equal(design(directory).step, "G4", "英数字に続く Q4・Q3 は問いの番号ではない");
   write(directory, DELTA, "# 設計差分\n\n## 決めたこと\n\n- 並び順は名前順にする\n- ADR: 集計は夜間のバッチで行う（Q5）\n");
+  assert.equal(design(directory).step, "G4", "答えの無い問いの番号");
+  write(directory, QUESTIONS, answers(4, 5));
   assert.equal(design(directory).step, "build");
 });
 
@@ -268,6 +280,8 @@ test("through: 企画から始め、記録・決定・設計を分けずに残�
   assert.equal(cli(directory, "step", "report", "through", "stories", "001", "--result", "done").status, 1);
   write(directory, `${CYCLE}/planning/user-stories.md`, "# stories\n");
   assert.match(cli(directory, "step", "report", "through", "stories", "001", "--result", "done").stderr, /受け入れ基準の行/);
+  write(directory, `${CYCLE}/planning/user-stories.md`, `${STORIES}- [ ] \`US-9.1\`: 番号をバッククォートで囲んだ基準\n`);
+  assert.match(cli(directory, "step", "report", "through", "stories", "001", "--result", "done").stderr, /受け入れ基準として読めない行[\s\S]*`US-9\.1`: 番号を/, "読めない基準を黙って落とさない");
   write(directory, `${CYCLE}/planning/user-stories.md`, STORIES.replace("（出所: チケット）", "（出所: 補完）"));
   const gate = report(directory, "stories", "done");
   assert.equal(gate.step, "G1");

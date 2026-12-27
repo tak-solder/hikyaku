@@ -5,53 +5,119 @@
  * 書いた差分がその外に出たときだけ P2 で尋ねる。どちらも、作業を始める前の状態と作業ツリーの差分から
  * 事実として並べる（docChanges）。同意が要るかの判定は consentChanges だけに置く。
  *
- * 文書の節の箇条書きを読む sectionItems も、ここに置く（gate-brief.mts・traceability.mts が使う）。
+ * 文書の節の項目を読む sectionEntries・sectionItems も、ここに置く（gate-brief.mts が使う）。
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ResolvedConfig } from "./config.mts";
 import { loadGuide } from "./docs.mts";
+import { fenceMask } from "./markdown.mts";
 import { gitSync } from "./git.mts";
 import { outsideAgreement } from "./patch-agreement.mts";
 import { readProgress } from "./progress.mts";
 
+/** 節の項目。入れ子の箇条書きは children に持つ */
+export interface SectionEntry {
+  text: string;
+  children: SectionEntry[];
+}
+
+const LIST_ITEM = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/;
+const indentWidth = (line: string): number => (/^\s*/.exec(line)?.[0] ?? "").replace(/\t/g, "    ").length;
+
+/** 見出しの文字（末尾の `##` を除く）が、節の名前か。名前のあとに括弧書きを添えた形（雛形の説明を残した見出し）も読む */
+export function headingMatches(text: string, heading: string): boolean {
+  const title = text.replace(/\s+#+\s*$/, "").trim();
+  return title === heading || (title.startsWith(heading) && /^\s*[（(].*[）)]$/.test(title.slice(heading.length)));
+}
+
 /**
- * 見出し（レベルは問わない）の直下の箇条書きを、項目ごとに返す。
+ * 見出し（レベルは問わない）の節の中身を、項目の木で返す。節は、同じかより上の階層の次の見出しまでで、小見出しの下も読む。
  *
- * 同名の節が複数あれば、すべて拾う。字下げした続きの行は、直前の項目につなげる。
- * コードブロックの中は読まない（テンプレートの例を項目として拾わないため）。
+ * 項目は、箇条書き（`-`・`*`・`+`・番号付き。字下げは問わない）と、箇条書きでない段落（空行までを1つ）。
+ * 項目より深く字下げした箇条書きはその子に、字下げした続きの行は直前の項目につなげる。
+ * 同名の節が複数あれば、すべて拾う。コードブロックの中は読まない（テンプレートの例を項目として拾わないため）。
+ * 書き方の違いで項目を落とさない（落とすと、同意が要る回が通る）。lines は節の中の行の番号（0 始まり）
  */
-export function sectionItems(source: string, heading: string): string[] {
-  const items: string[] = [];
-  let inside = false;
-  let fenced = false;
+export function sectionEntries(source: string, heading: string): { entries: SectionEntry[]; lines: Set<number> } {
+  const entries: SectionEntry[] = [];
+  const inSection = new Set<number>();
+  const lines = source.split(/\r?\n/);
+  const mask = fenceMask(lines);
+  let level: number | undefined;
+  // 開いている箇条書き（浅い順）と、続いている段落
+  let stack: { indent: number; entry: SectionEntry }[] = [];
+  let paragraph: SectionEntry | undefined;
+  let last: SectionEntry | undefined;
+  const reset = (): void => {
+    stack = [];
+    paragraph = undefined;
+    last = undefined;
+  };
 
-  for (const raw of source.split("\n")) {
+  lines.forEach((raw, index) => {
+    if (mask[index] === true) {
+      paragraph = undefined;
+      return;
+    }
     const line = raw.replace(/\s+$/, "");
-    if (/^\s*(```|~~~)/.test(line)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
-
-    const head = /^#{1,6}\s+(.*)$/.exec(line);
+    const head = /^ {0,3}(#{1,6})\s+(.*)$/.exec(line);
     if (head) {
-      inside = (head[1] as string).trim() === heading;
-      continue;
+      const depth = (head[1] as string).length;
+      if (headingMatches(head[2] as string, heading)) level = depth;
+      else if (level !== undefined && depth <= level) level = undefined;
+      reset();
+      return;
     }
-    if (!inside) continue;
+    if (level === undefined) return;
+    inSection.add(index);
+    if (line.trim() === "") {
+      paragraph = undefined;
+      return;
+    }
+    // コメントと表の区切りの行は中身ではない
+    if (/^\s*<!--.*-->$/.test(line) || /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/.test(line)) return;
 
-    const bullet = /^[-*]\s+(.*)$/.exec(line);
-    if (bullet) {
-      items.push((bullet[1] as string).trim());
-      continue;
+    const indent = indentWidth(line);
+    const item = LIST_ITEM.exec(line);
+    if (item) {
+      while (stack.length > 0 && (stack[stack.length - 1] as { indent: number }).indent >= indent) stack.pop();
+      const entry: SectionEntry = { text: (item[2] as string).trim(), children: [] };
+      const parent = stack[stack.length - 1]?.entry;
+      (parent === undefined ? entries : parent.children).push(entry);
+      stack.push({ indent, entry });
+      paragraph = undefined;
+      last = entry;
+      return;
     }
-    if (/^\s+\S/.test(line) && items.length > 0) {
-      items[items.length - 1] = `${items[items.length - 1]} ${line.trim()}`;
+    const open = stack[stack.length - 1];
+    // 表の行は、1行を1つの項目にする
+    const row = line.trimStart().startsWith("|");
+    if (row) paragraph = undefined;
+    else if (paragraph !== undefined || (last !== undefined && open !== undefined && indent > open.indent) || (last !== undefined && open === undefined && indent > 0)) {
+      const target = paragraph ?? (last as SectionEntry);
+      target.text = `${target.text} ${line.trim()}`;
+      return;
     }
-  }
-  return items;
+    // 箇条書きでない行（段落・表の行）。直前の箇条書きとは別の項目にする
+    stack = [];
+    const entry: SectionEntry = { text: line.trim(), children: [] };
+    entries.push(entry);
+    paragraph = row ? undefined : entry;
+    last = entry;
+  });
+  return { entries, lines: inSection };
+}
+
+/** 項目と、その下の入れ子を、1行につなげる */
+export function entryText(entry: SectionEntry): string {
+  return [entry.text, ...entry.children.map(entryText)].join(" ");
+}
+
+/** 節の項目（sectionEntries の最上位の項目。入れ子の箇条書きは、親の項目につなげる） */
+export function sectionItems(source: string, heading: string): string[] {
+  return sectionEntries(source, heading).entries.map(entryText);
 }
 
 // ---------------------------------------------------------------------------

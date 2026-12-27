@@ -162,6 +162,14 @@ test("idRanges: コードブロックとインラインコードの中は拾わ�
   assert.deepEqual(idRanges(source), []);
 });
 
+test("idRanges・parseAcceptedSection: 後ろに文字の続く行では囲みを閉じず、~~~ の中の ``` でも閉じない", () => {
+  assert.deepEqual(idRanges(["```", "AD-1〜AD-5", "``` ここはまだ中 AD-2〜AD-3", "```", "AD-7〜AD-9"].join("\n")), [{ line: 5, text: "AD-7〜AD-9" }]);
+  const source = ["## 受け入れたこと", "", "- 本文の項目", "", "~~~markdown", "## 受け入れたこと", "```", "- 例の項目", "~~~", "", "## 受け入れたこと", "", "- 囲みのあとの項目"].join("\n");
+  const { lines, problems } = parseAcceptedSection(source, "c.md");
+  assert.deepEqual(lines.map((line) => line.text), ["本文の項目", "囲みのあとの項目"]);
+  assert.deepEqual(problems, []);
+});
+
 // ---------------------------------------------------------------------------
 // 宣言の差分（一時リポジトリ）
 
