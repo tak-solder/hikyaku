@@ -51,7 +51,7 @@
 
 テスト方針は `conventions` か、テストのファイルに絞った rule に書きます。認証認可や信頼境界は、設計を縛る条件として `constraints` に、構造として `overview` に書きます。技術スタック・DB スキーマ・API の一覧は登録しません。正はコード側（lockfile、マイグレーション、OpenAPI や型定義）にあり、写せば必ず腐るためです。`overview` から「正はここ」とポインタで指せば足ります。
 
-v2 までの `learnings` / `test-strategy` / `security-model` / `tech-stack` / `db-schema` / `interfaces` は v3 で廃止しました。行が残っていると `hikyaku validate` がエラーにします。中身の振り分けは `/hikyaku:init` が手伝います（[v2 → v3 移行ガイド](../migration/v2-to-v3.md#永続ドキュメントの論理名の整理)）。
+v2 までの `learnings` / `test-strategy` / `security-model` / `tech-stack` / `db-schema` / `interfaces` は v3 で廃止しました。行が残っていると `hikyaku validate` がエラーにします。中身の振り分けは `/hikyaku:init` が手伝います（[v2 → v3 移行ガイド](https://github.com/tak-solder/hikyaku/blob/v3.3.4/docs/migration/v2-to-v3.md#永続ドキュメントの論理名の整理)）。
 
 ## 何を書き、何を書かないか
 
