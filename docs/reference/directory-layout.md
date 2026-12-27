@@ -100,15 +100,13 @@ v3 までのサイクルのディレクトリには、`tasklist.md`・`build-{NN
 
 ## ブランチ
 
-```
-{prefix}{separator}{cycle}{separator}{phase}
-```
+構造は固定で、変えられるのは [`[branch]`](../configuration/config-file.md#branch) の `prefix` と `separator` だけです。現在地の導出にブランチ名を解析するためです。
 
-| フェーズ | 例 |
-|---|---|
-| `init` | `hikyaku/init`（サイクルに属さない） |
-| `through` | `hikyaku/002-billing/through`（[サイクル](../workflow/cycle.md)） |
-| `patch-YYYYMM-slug` | `hikyaku/patch/202611/list-sort` |
+| フェーズ | 形 | 例 |
+|---|---|---|
+| `init` | `{prefix}{separator}init` | `hikyaku/init`（サイクルに属さない） |
+| `through` | `{prefix}{separator}{cycle}{separator}through` | `hikyaku/002-billing/through`（[サイクル](../workflow/cycle.md)） |
+| `patch-YYYYMM-slug` | `{prefix}{separator}patch{separator}{YYYYMM}{separator}{slug}` | `hikyaku/patch/202611/list-sort` |
 
 patch はサイクルより先に `patch{separator}` で見分けます。サイクル名は数字で始まるので重なりません。年月をブランチ名に含めるのは、ブランチ名から記録の場所（`patches/{YYYYMM}/{slug}/`）を一意に導くためです。
 

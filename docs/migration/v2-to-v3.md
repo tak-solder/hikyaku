@@ -97,7 +97,7 @@ v3 では、永続ドキュメントの論理名を `overview` / `decisions` / `
 
 ## conductor の設定
 
-conductor は v4 で廃止しました。v2 の `[conductor]` の設定（`provider`・`[conductor.claude]`・`[conductor.codex]` など）を v3 の形に移す必要はなく、テーブルごと消してください（[v3 → v4 移行ガイド](v3-to-v4.md#conductor-の廃止)）。
+conductor は v4 で廃止しました。v2 の `[conductor]` の設定（`provider`・`[conductor.claude]`・`[conductor.codex]` など）を v3 の形に移す必要はなく、テーブルごと消してください（[v3 → v4 移行ガイド](v3-to-v4.md#進め方の変化)）。
 
 ## handoff と振り返りの形式
 
@@ -107,7 +107,7 @@ v2 の形式で書かれた `handoff.md` と `retrospective.md` からは、候�
 
 ## 承認の変更
 
-v3 では、承認を「確認」と「同意」に分けました（[概念と設計思想](../concepts.md#承認ゲートは確認と同意を分ける)）。同意はどのプロファイルでも、個別キーでも省かれません。これに伴って、次のものに対応が要ります。
+v3 では、承認を「確認」と「同意」に分けました（[概念と設計思想](../concepts.md#止まるのは同意が要るところだけ)）。同意はどのプロファイルでも、個別キーでも省かれません。これに伴って、次のものに対応が要ります。
 
 - `user_stories_gate` はエラーになります。G1 は常に同意で外せないので、値に関わらず削除してください
 - express では、`decisions`・`constraints` の変更を含まない回の G10 が省かれるようになりました。これまでどおり止めたいなら `promotion_gate = true` を書きます

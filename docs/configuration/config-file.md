@@ -126,9 +126,7 @@ prefix = "hikyaku"
 separator = "/"
 ```
 
-ブランチ名は、サイクルが `{prefix}{separator}{cycle}{separator}through`、patch が `{prefix}{separator}patch{separator}{YYYYMM}{separator}{slug}`、init が `{prefix}{separator}init` です。着手状態の導出にブランチ名を解析するため、構造は固定です。
-
-`separator` に空文字は指定できません（サイクルとフェーズを切り出せなくなるため）。`-` にしても解析できます。作業の種類（`through`・`patch`・`init`）が閉じた集合なので、サイクルのブランチは、prefix を前から、`through` を後ろから剥がせばサイクルが残ります。
+ブランチ名の構造は固定で、変えられるのはこの2つだけです（[ブランチ](../reference/directory-layout.md#ブランチ)）。`separator` に空文字は指定できません（サイクルと作業の種類を切り出せなくなるため）。`-` にしても解析できます。
 
 サイクルごとに変えられます。そのときの対象サイクルの決まり方は [サイクル側で上書きできないキー](#サイクル側で上書きできないキー) を参照してください。
 
@@ -269,18 +267,7 @@ build_limit = 20           # ビルドで、この数を超えるエージェン
 
 ## 廃止した設定
 
-4.0.0 で、次の設定を廃止しました。残っていてもコマンドは止まらず、効かないことを `hikyaku config`・`hikyaku config validate`・`hikyaku doctor` が警告します。ルートの設定は `hikyaku config migrate` が消します（`--dry-run` で何を消すかを見られます）。サイクルの設定に残っているものは、手で消してください。
-
-| 設定 | 代わり |
-|---|---|
-| `profile`、`*_gate`、`*_review`（`security_review` を除く）、`retrospective`、`validate` | なし。止まるのは問いと同意だけで、設定では変わらない |
-| `[review]` の `provider`・`max_rounds`・`auto_fix`・`timeout` とモデルの指定 | なし。レビューはサブエージェントが行う。`[review.security] triggers` だけ残る |
-| `[data_integrity]` | なし。PR が1本なので、途中のビルドだけがマージされることがない |
-| `[consent]`、`[app] merge_gate` | なし。同意は、その場で取る |
-| `[context] estimate_ratio`・`merge_ratio` | `limit` だけになった |
-| `[agents] cycle_scanner`、`[metrics]`、`[rules]`、`[areas]`（`[[app.areas]]` は別で、いまも使う） | なし |
-| `[conductor]` | なし |
-| `[pr] reviewers_skip` の `create`・`plan`・`architect`・`build`・`close`・`token-guide`・`conductor` | `through` |
+4.0.0 で廃止した設定は、残っていてもコマンドは止まらず、効かないことを `hikyaku config`・`hikyaku config validate`・`hikyaku doctor` が警告します。廃止した設定の一覧と消し方は [v3 → v4 移行ガイド](../migration/v3-to-v4.md#更新したあとに設定を直す) にあります。
 
 ## 配列の上書き
 

@@ -44,12 +44,7 @@ HIKYAKU_ROOT は渡しません。`.hikyaku.config` から解決されます。
 
 サイクルも patch も、PR はコードと文書の入った1本だけです。マージすると、サイクルの完了の記録もデフォルトブランチに入ります。
 
-ブランチの命名は次の構造で固定です。現在地の導出にブランチ名を解析するため、変えられるのは `prefix` と `separator` だけです。
-
-```
-{prefix}{separator}{cycle}{separator}through      例: hikyaku/002-billing/through
-{prefix}{separator}patch{separator}{YYYYMM}{separator}{slug}
-```
+ブランチ名は、サイクルが `hikyaku/002-billing/through`、patch が `hikyaku/patch/202611/list-sort` の形です。構造は固定で、変えられるのは `prefix` と `separator` だけです（[ブランチ](../reference/directory-layout.md#ブランチ)）。
 
 始めるときに、切る元のブランチ（`base_branch`。無ければデフォルトブランチ）に居れば、期待する名前でブランチを作って切り替えます。別の作業ブランチに居るときだけ、規則どおりのブランチを作るか、いまのブランチで進めるか、別のブランチへ切り替えるかを尋ねます。実行環境がブランチ名を決めているのか（クラウド版の Claude Code など）、別の作業のブランチに紛れ込んでいるのかをセッションの中から区別できないためです。
 
