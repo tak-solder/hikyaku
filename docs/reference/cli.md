@@ -153,18 +153,16 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 
 | コマンド | いつ使うか |
 |---|---|
-| `ledger open <phase> [<cycle>] --type --when --who --summary` | 決めずに先へ進めること・暫定で決めたこと・受け入れたリスクを、いつ・誰が決めるかとともに残すとき |
-| `ledger decide <phase> <id>[,<id>...] [<cycle>] --decision --by` | 未決事項への決定を残すとき。1つの答えで同じ決定になる事項は、ID をカンマで並べて1回で記録できる |
+| `ledger open <phase> [<cycle>] --when --summary` | いまは決まらず、あとの段でユーザーが決めることを、いつ決めるかとともに残すとき |
+| `ledger decide <phase> <id>[,<id>...] [<cycle>] --decision --input` | 未決事項へのユーザーの決定を残すとき。1つの答えで同じ決定になる事項は、ID をカンマで並べて1回で記録できる |
 | `ledger object <phase> [<cycle>] --summary --basis --loses --harm --decision --input` | ゲートで、ユーザーの選択がその人自身の宣言・記録と食い違うと異を唱えたとき、異議とユーザーの決定を対で残す（ゲートの指示に呼び方が載る） |
 | `ledger list [<cycle>]` | 未決事項と、期限が来た・過ぎたもの、未解決の退けを見渡したいとき。`--all` で、決まったことを答えと一緒に並べる |
-| `ledger consent-list <phase> [<cycle>]` | マージの前にユーザーが決める項目を1項目3行で示すとき。全文は `--full` |
-| `ledger pr-section <phase> [<cycle>]` | PR 本文に、未解決の退け・マージの前に決める事項・期限を過ぎた事項の節を貼るとき（手順は `pr body` を通して使う。中身が無ければ空） |
-| `ledger show <id> [<cycle>]` | 1件の事項の前提・失うもの・決定の経緯を読みたいとき |
-| `ledger premises [--changed-from <ref>]` | アプリケーションの状況の宣言を変えたとき、それを拠り所にして受け入れたリスク（未決事項の記録と、ADR・`constraints` の「受け入れたこと」の行）を見直す対象として並べる |
 
 「いつ」に書けるのはサイクルの中の出来事（ゲートに来たとき、PR のマージの前、サイクルを閉じるとき）だけで、日付や自由文、存在しないゲートはエラーになります。書ける値は `hikyaku help ledger open` にあります。
 
-サイクルでは、問いへの答えは `questions.md` に、同意は `step report` の `--input` に1回だけ書き、CLI が決定の記録（`decisions.jsonl`）へ写します。`ledger open` で残すのは、あとの段で決めることだけです。
+サイクルでは、問いへの答えは `questions.md` に、同意は `step report` の `--input` に1回だけ書き、CLI が決定の記録（`decisions.jsonl`）へ写します。`ledger open` で残すのは、あとの段でユーザーが決めることだけです。リスクの受け入れは後へ回さず、`questions.md` の問いに失うものを書いて、その場で答えてもらいます。決めるのはユーザーだけなので、`ledger decide` にはユーザーの答え（`--input`）が要ります。決まっていない事項は、いつ決めると記録したものでも G10 で尋ねられ、決めるまでサイクルを閉じられません。
+
+未解決の退け、マージの前に決める事項、期限を過ぎた事項は、`pr body` が PR の本文に並べます。アプリケーションの状況の宣言を変えたときに、それを拠り所にして受け入れたリスク（未決事項の記録と、ADR・`constraints` の「受け入れたこと」の行）を見直す対象として並べるのも `pr body` で、手元では `validate --base <ref>` で同じ一覧を見られます。
 
 害が高（害が成果物に残る）の異議は、ユーザーが選択どおりに進めるなら、何を受け入れるかをユーザーの言葉で `--accepts` に書き、拠り所にした前提を `--premises` に添えます。そのステップに片づいていない高の異議があるあいだ、ゲートの承認は受け付けられません。
 

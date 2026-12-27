@@ -91,7 +91,9 @@ Workflow を使えない環境（`disableWorkflows` を設定しているなど�
 CLI を自分のスクリプトから呼んでいる場合は、次のものが無くなったことに注意してください。
 
 - `next`、`tasklist`、`review`、`spike record`、`promotions`、`tokens`、`rules candidates`、`conductor`
-- `ledger conductor-answer`・`ledger answers`・`ledger return-draft`、`ledger object --defer`、`ledger pr-section` の `--all`
+- `ledger conductor-answer`・`ledger answers`・`ledger return-draft`、`ledger object --defer`
+- `ledger consent-list`（事後同意の一覧）、`ledger pr-section`・`ledger premises`（同じ節は `pr body` が PR の本文に並べる。宣言の変更と見直しの対象は `validate --base <ref>` でも見られる）、`ledger show`（`ledger list --all` か `decisions.jsonl` を読む）
+- `ledger open` の `--type risk|objection|provisional`・`--who ai:<フェーズ>`・`--when phase:<フェーズ>`・`--when` の `@<作業単位>`・`--premises`・`--loses`・`--harm`・`--ask`、`ledger decide` の `--by ai:<フェーズ>`・`--reason`。記録できるのはユーザーが決める未決の事項だけで、決定にはユーザーの答え（`--input`）が要る。リスクの受け入れは `questions.md` の問いに失うものを書いてその場で答えてもらい、異議は `ledger object` で記録する
 - `gate brief G8`、`step report` の `--loses`・`--findings`・`--adopted`、`step next` などの `--skill`
 - `start plan|architect|build-NN|close`（`start through` だけになった）、`cycle new` の `--profile`・`--spike`、`patch start` の `--cycle`
 - `pr ready` の `--for-merge`、グローバルオプションの `--profile`・`--cwd`（`--cwd` の代わりに、対象のディレクトリに移ってから実行する）
