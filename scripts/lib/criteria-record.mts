@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HikyakuError } from "./errors.mts";
+import { isNone } from "./markdown.mts";
 
 export const CRITERIA_EXCLUDE_LINE = "/.tmp/hikyaku-criteria-*.json";
 /** 記録を書いた側。ビルドの番号か、メインのセッション */
@@ -47,7 +48,7 @@ export function parseRecordLines(source: string, defined: string[]): BuildRecord
     const note = NOTE.exec(line);
     if (note !== null) {
       if (note[1] === "違えた点") records.noted = true;
-      if (!/^(なし|無し)[。.]?$/.test((note[2] as string).trim())) records.notes.push(`${note[1]}: ${note[2]}`);
+      if (!isNone(note[2] as string)) records.notes.push(`${note[1]}: ${note[2]}`);
       continue;
     }
     const match = /^(?:[-*]\s+)?((?:US|P)-\d+\.\d+)\s*[:：]\s*(.+)$/.exec(line);

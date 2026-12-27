@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import type { ResolvedConfig } from "./config.mts";
+import { fenceMask } from "./markdown.mts";
 import { documentFiles, isSuperseded } from "./premises.mts";
 
 /** 期日の何日前から示すか */
@@ -46,10 +47,10 @@ export function parseRevisits(markdown: string, path: string, today: Date): Revi
   const now = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
   const found: Revisit[] = [];
   let subject = "";
-  let fenced = false;
-  markdown.split(/\r?\n/).forEach((raw, index) => {
-    if (/^\s*(```|~~~)/.test(raw)) fenced = !fenced;
-    if (fenced) return;
+  const lines = markdown.split(/\r?\n/);
+  const fenced = fenceMask(lines);
+  lines.forEach((raw, index) => {
+    if (fenced[index] === true) return;
     const heading = HEADING.exec(raw);
     if (heading) subject = (heading[1] as string).trim();
     const mark = MARK.exec(raw);
