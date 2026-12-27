@@ -193,8 +193,8 @@ register({
   summary: "PR の本文をファイルの内容に差し替える（--facts は事実の節だけを今の差分で作り直す）",
   usage:
     "hikyaku pr update-body --pr <number|url> --body-file <path> [--dry-run] [--json]\n" +
-    "       hikyaku pr update-body <phase> [<cycle>] --pr <number|url> --facts [--no-fetch] [--dry-run] [--json]",
-  options: ["pr", "body-file", "facts", "no-fetch"],
+    "       hikyaku pr update-body <phase> [<cycle>] --pr <number|url> --facts [--dry-run] [--json]",
+  options: ["pr", "body-file", "facts"],
   maxOperands: 2,
   writes: true,
   details: [

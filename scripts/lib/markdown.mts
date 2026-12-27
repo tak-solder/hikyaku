@@ -8,7 +8,7 @@
  * 書き換え時にそのまま保持する。人間が書いた部分を壊さないため。
  */
 
-export interface MarkdownTable {
+interface MarkdownTable {
   headers: string[];
   rows: string[][];
   /** 元のソースにおける開始行（0 始まり） */
@@ -90,7 +90,7 @@ export function findTableByHeaders(source: string, required: string[]): Markdown
 }
 
 /** セル内の `|` をエスケープする */
-export function escapeCell(text: string): string {
+function escapeCell(text: string): string {
   return text.replace(/\|/g, "\\|");
 }
 

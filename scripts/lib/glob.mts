@@ -15,7 +15,7 @@
  * 返す正規表現に g・y のフラグは無く、test は状態を持たない
  */
 
-export type GlobMode = "path" | "rule";
+type GlobMode = "path" | "rule";
 
 const compiled = new Map<string, RegExp>();
 

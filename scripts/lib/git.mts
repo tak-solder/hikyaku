@@ -90,7 +90,7 @@ export function defaultBranch(repoRootPath: string): string | undefined {
  * ローカルの origin/HEAD の参照が指すブランチ（問い合わせない）。Claude の /security-review のように、
  * 参照そのものを読む外のツールが使えるかを判定するときはこちらを使う
  */
-export function originHeadRef(repoRootPath: string): string | undefined {
+function originHeadRef(repoRootPath: string): string | undefined {
   const gitDir = resolveGitDir(repoRootPath);
   if (gitDir === undefined) return undefined;
   const head = join(commonGitDir(gitDir), "refs", "remotes", "origin", "HEAD");
@@ -157,7 +157,7 @@ export async function localSha(cwd: string, ref: string): Promise<string | undef
   return sha === "" ? undefined : sha;
 }
 
-export interface RemoteBranches {
+interface RemoteBranches {
   /** リモートに存在するブランチ名 */
   names: string[];
   /** 取得できなかった場合の理由（着手中の表示だけが落ちる） */
@@ -183,7 +183,7 @@ export async function listRemoteBranches(cwd: string): Promise<RemoteBranches> {
  * absent     … **ref は在るがファイルが無い**（その断面にはまだ無い、という確定情報）
  * unreadable … ref 自体が無い / 読めない。本当に不明で、呼び出し元の縮退が要る
  */
-export type FileAtRef =
+type FileAtRef =
   | { state: "found"; content: string }
   | { state: "absent"; content: undefined }
   | { state: "unreadable"; content: undefined; unavailable: string };
@@ -205,7 +205,7 @@ export async function readFileAtRef(cwd: string, ref: string, repoRelativePath: 
   return { state: "found", content: shown.stdout };
 }
 
-export interface KnownBranch {
+interface KnownBranch {
   /** 解決に使う ref（リモート追跡参照があればそちら） */
   ref: string;
   /** ブランチ名（origin/ を剥がしたもの） */
@@ -263,9 +263,9 @@ export async function mergeBaseOf(cwd: string, baseRef: string, head = "HEAD"): 
   return sha === "" ? undefined : sha;
 }
 
-export type NameStatusCode = "A" | "M" | "D" | "R" | "C" | "T" | "U" | "X";
+type NameStatusCode = "A" | "M" | "D" | "R" | "C" | "T" | "U" | "X";
 
-export interface NameStatusEntry {
+interface NameStatusEntry {
   status: NameStatusCode;
   /** リポジトリルートからの相対パス。リネーム・コピーは移動先 */
   path: string;

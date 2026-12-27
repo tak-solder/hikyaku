@@ -20,7 +20,7 @@ import { entryText, headingMatches, sectionEntries, type SectionEntry } from "./
 import { parseQuestions } from "./question-answers.mts";
 
 /** 境界のパスと、それに当たった設計の文書のパス */
-export interface BoundaryHit {
+interface BoundaryHit {
   boundary: string;
   touched: string[];
 }
@@ -64,7 +64,7 @@ export function boundaryChanges(config: ResolvedConfig, designDirectory: string)
 const boundaryCache = new WeakMap<ResolvedConfig, Map<string, BoundaryChanges | Error>>();
 
 /** 基準の境界を確かめられないときの notices の先頭（G4 の notices が同意の理由として使う） */
-export const UNVERIFIED_NOTICE = "基準の [boundaries] を確かめられないので、G4 を同意にしています";
+const UNVERIFIED_NOTICE = "基準の [boundaries] を確かめられないので、G4 を同意にしています";
 
 function computeBoundaryChanges(config: ResolvedConfig, designDirectory: string): BoundaryChanges | Error {
   const boundaries = effectiveBoundaries(config);
@@ -137,7 +137,7 @@ export interface G4Brief {
 }
 
 /** G4 に添える全文。contracts は --full が無くても添える（外との契約の変更はユーザーが判断する中身そのもの） */
-export interface G4Texts {
+interface G4Texts {
   /** contracts.md の本文。無ければ undefined */
   contracts: string | undefined;
   /** 契約ごとの要点（書いた本人が提示するので、全文の代わりに添える） */
@@ -147,7 +147,7 @@ export interface G4Texts {
 }
 
 /** design-delta.md の、運用する人の行動を変えることの節（形は skills/cycle/references/design.md の雛形と組） */
-export const OPERATIONS_HEADING = "運用する人の行動を変えること";
+const OPERATIONS_HEADING = "運用する人の行動を変えること";
 
 /** 節の項目に数えないもの。「なし」とだけ書いた項目と、雛形の説明の括弧書きだけの行 */
 function isBlankItem(entry: SectionEntry): boolean {
@@ -196,7 +196,7 @@ function askedThroughout(entry: SectionEntry, answered: Set<string>): boolean {
 }
 
 /** design-delta.md の、受け入れる危険の節（形は skills/cycle/references/design.md の雛形と組） */
-export const ACCEPTED_RISKS_HEADING = "受け入れる危険";
+const ACCEPTED_RISKS_HEADING = "受け入れる危険";
 const RESIDUAL_RISK = /残る(危険|リスク)|受け入れる(危険|リスク)/;
 
 /**
@@ -217,7 +217,7 @@ export function unaskedRisks(designDirectory: string): string[] {
 }
 
 /** design-delta.md の、決めたことの節（形は skills/cycle/references/design.md の雛形と組） */
-export const DECISIONS_HEADING = "決めたこと";
+const DECISIONS_HEADING = "決めたこと";
 
 /** 行頭の印。箇条書きの記号と太字は読み飛ばす（`- ADR: …`・`  - **ADR**: …`・`1. ADR: …`） */
 const LIST_MARK = /^(?:[-*+]|\d+[.)])\s+/;
@@ -251,7 +251,7 @@ export function unaskedDecisions(designDirectory: string): string[] {
   return items;
 }
 
-export interface G1Brief {
+interface G1Brief {
   /** user-stories.md があるか */
   stories: boolean;
   /** AI が補った受け入れ基準 */

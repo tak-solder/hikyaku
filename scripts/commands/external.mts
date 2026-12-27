@@ -79,6 +79,8 @@ register({
   name: "external sync",
   summary: "サイクルの GitHub issue を作成・更新する（片方向投影）",
   usage: "hikyaku external sync [<target>] [<cycle>] [--root <path>] [--dry-run]",
+  options: [],
+  maxOperands: 2,
   writes: true,
   details: [
     "**マスターは常にファイル側です。** issue は可視化のためのビューにすぎず、",
@@ -237,6 +239,8 @@ register({
   name: "external ref",
   summary: "PR 本文に入れるサイクルの issue への参照行を生成する",
   usage: "hikyaku external ref <phase> [<cycle>] [--root <path>]",
+  options: [],
+  maxOperands: 2,
   details: [
     "サイクルの issue が記録されているとき、PR から issue へリンクするための1行を返します。",
     "",

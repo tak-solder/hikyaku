@@ -126,8 +126,8 @@ export function sectionItems(source: string, heading: string): string[] {
 // 判定はこの節の consentChanges だけに置く。サイクルの G10 と patch の P2 が、同じ宛先の表と差分を使う。
 
 /** 変更に同意が要る論理名。外の前提と受け入れたリスクを持つ文書（原則11） */
-export const CONSENT_TARGETS = ["decisions", "constraints"] as const;
-export type ConsentTarget = (typeof CONSENT_TARGETS)[number];
+const CONSENT_TARGETS = ["decisions", "constraints"] as const;
+type ConsentTarget = (typeof CONSENT_TARGETS)[number];
 
 export interface DocChange {
   /** リポジトリルートからの相対パス */
@@ -138,7 +138,7 @@ export interface DocChange {
   after?: string;
 }
 
-export interface ConsentChange {
+interface ConsentChange {
   doc: ConsentTarget;
   text: string;
 }
@@ -154,7 +154,7 @@ export function consentChanges(changes: DocChange[]): ConsentChange[] {
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /** 作業単位の記録を書くスキル（progress.jsonl の skill） */
-export type UnitSkill = "through" | "patch";
+type UnitSkill = "through" | "patch";
 
 /**
  * 作業を始める前の状態のコミット。作業単位の progress.jsonl の、そのスキルの最初の記録の時刻より前の、

@@ -82,7 +82,7 @@ export function reworkStepOf(
   return previousRun(steps, index, on) ?? first();
 }
 
-export interface ConsentRejections {
+interface ConsentRejections {
   /** 退けて、戻り先をまだ done で報告し直していない項目と、その戻り先 */
   rework: { id: string; step: string }[];
   /** 退けて、戻り先を退けの決定より後に done で報告し直した項目（resolved までは未解決の退け） */

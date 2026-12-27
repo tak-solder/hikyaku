@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { BOOLEAN_FLAGS, flagBoolean, flagList, flagString, parseArgs } from "../scripts/lib/args.mts";
 import "../scripts/lib/ledger.mts";
-import { allCommands } from "../scripts/lib/registry.mts";
 import { HikyakuError } from "../scripts/lib/errors.mts";
 
 test("引数: 値付きオプションと真偽値フラグを混在できる", () => {
@@ -56,12 +55,6 @@ test("引数: 真偽値として読むフラグと BOOLEAN_FLAGS が一致する
     }
   }
   assert.deepEqual([...read].sort(), [...BOOLEAN_FLAGS].sort());
-});
-
-test("引数: options を宣言していないコマンドは、ほかの担当が直すまでの2つだけ（宣言が無いと、知らないオプションを黙って無視する）", async () => {
-  for (const entry of readdirSync(join(scriptsDirectory, "commands"))) await import(`../scripts/commands/${entry}`);
-  const undeclared = allCommands().filter((command) => command.options === undefined).map((command) => command.name);
-  assert.deepEqual(undeclared.sort(), ["external ref", "external sync"]);
 });
 
 test("引数: リストの空要素と前後の空白を除去する", () => {

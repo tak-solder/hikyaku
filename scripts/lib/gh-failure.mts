@@ -18,7 +18,7 @@ export interface GhFailure {
  * execFile のエラーの message は「Command failed: gh …」で始まり、渡した引数（PR や issue の本文を含む）が
  * そのまま並ぶので、コマンド行は出さない。原因が分からなければ空文字列
  */
-export function ghErrorDetail(error: unknown): string {
+function ghErrorDetail(error: unknown): string {
   const fields = (typeof error === "object" && error !== null ? error : {}) as { stderr?: unknown; cmd?: unknown };
   if (typeof fields.stderr === "string" && fields.stderr.trim() !== "") return fields.stderr.trim();
   const message = error instanceof Error ? error.message : String(error);

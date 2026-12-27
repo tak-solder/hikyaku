@@ -503,7 +503,7 @@ test("build input: 控えがあるのに始めた実行を確かめられない�
   assert.match(make("--tests", "npm test").stderr, new RegExp(`控え.*${started.args.base.slice(0, 7)}[\\s\\S]*--resume[\\s\\S]*--continuing`));
   assert.notEqual(make("--tests", "npm test", "--dry-run").status, 0, "--dry-run でも同じ判定");
   assert.equal((JSON.parse(make("--resume").stdout) as { args: BuildInput }).args.base, started.args.base, "--resume は起動のときの基準のまま");
-  assert.doesNotMatch(make("--tests", "npm test", "--continuing", "--no-fetch").stderr, /控え/, "--continuing は止めない（このリポジトリにはマージ先が無いので、その先で止まる）");
+  assert.doesNotMatch(make("--tests", "npm test", "--continuing").stderr, /控え/, "--continuing は止めない（このリポジトリにはマージ先が無いので、その先で止まる）");
 });
 
 test("build: サイクルと patch のほかのフェーズには、v4 の言葉で案内する", (t) => {

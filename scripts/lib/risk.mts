@@ -41,7 +41,7 @@ import { parseToml, type TomlTable } from "./toml.mts";
 /** 害の重さ（persistence.md の重要度の高・中を流用する） */
 export type Harm = "高" | "中";
 /** 上限。"高" まで / "中" まで / "なし"（何も任せず、すべてユーザーに上げる） */
-export type Ceiling = "高" | "中" | "なし";
+type Ceiling = "高" | "中" | "なし";
 
 const LEVELS = {
   exposure: EXPOSURES as readonly string[],
@@ -247,7 +247,7 @@ export function touchedPaths(markdown: string): string[] {
 // ---------------------------------------------------------------------------
 // 基準の宣言
 
-export interface Baseline {
+interface Baseline {
   /** 基準のブランチ */
   branch: string;
   /** 読んだ ref（origin/<branch> か <branch>。両方あれば両方を別の Baseline として読む） */
@@ -266,7 +266,7 @@ export interface Baseline {
   unreadableDeclaration?: boolean;
 }
 
-export interface EffectiveDeclaration {
+interface EffectiveDeclaration {
   /** 作業ツリーと、読めた基準すべてのうち最も厳しい宣言。どこにも無ければ undefined（上限を設けない） */
   declaration: AppDeclaration | undefined;
   baselines: Baseline[];
@@ -413,7 +413,7 @@ export function effectiveDeclaration(config: ResolvedConfig): EffectiveDeclarati
   return result;
 }
 
-export interface EffectiveBoundaries extends Boundaries {
+interface EffectiveBoundaries extends Boundaries {
   /**
    * 作業ツリーだけが [boundaries] を宣言していて、基準を1つも読めない。作業ツリーで境界を狭めても分からないので、
    * G4 は同意に倒す。effectiveDeclaration の incomplete は [app] の上限（G3 にも効く）なので広げず、ここで持つ
