@@ -48,6 +48,8 @@ const input = (extra: Partial<BuildInput> = {}): BuildInput => ({
   unit: "001-test", answersFile: ".tmp/answers.json", commands: { criteria: "HK build criteria through 001-test", facts: "HK diff facts through 001-test" }, base: "c0c0c0c", tests: "npm test", docs: { stories: "s.md", design: ["d.md"], rules: [] }, builds: [build("B1")], waves: [["B1"]], ...extra,
 });
 const labels = (calls: Call[]) => calls.map((call) => call.label);
+/** サイクルの入力（questions.md がある）。既定の input() の s.md は、patch と同じく questions.md が無い */
+const stories = { stories: "c/planning/user-stories.md", design: [], rules: [] };
 
 test("build workflow: 指摘が無ければ 実装 → 検証 → レビュー の3体で終わる", async () => {
   const { result, calls } = await workflow(input(), standard);
@@ -135,16 +137,15 @@ test("build workflow: 残すと害が残る指摘を直さなかったら、重�
   }
   for (const consent of ["", "design-delta.md の「残る危険」", "README に注意がある"]) assert.equal((await cited(consent)).finished, false, consent);
 
-  const accepted = await workflow({ ...input(), answers: { "B1:直し": "accept Q8" } }, reply(["F1"]));
+  const accepted = await workflow({ ...input({ docs: stories }), answers: { "B1:直し": "accept Q8" } }, reply(["F1"]));
   assert.equal(accepted.result.finished, true);
   assert.match(accepted.result.remarks.join(), /constraints の「受け入れたこと」に書く/);
-  const fixed = await workflow({ ...input(), answers: { "B1:直し": "fix Q8" } }, reply(["F1"]));
+  const fixed = await workflow({ ...input(), answers: { "B1:直し": "fix 受け入れたこと" } }, reply(["F1"]));
   assert.deepEqual(fixed.calls.slice(0, stopped.calls.length).map((call) => call.label), labels(stopped.calls));
   assert.deepEqual(labels(fixed.calls).slice(-2), ["直し B1", "検証 B1"], "答えに沿った直しも検証を通す");
 });
 
 const risk = (extra: object = {}) => ({ ...review("低").findings[0], what: "外から届く", userRisk: true, ...extra });
-const stories = { stories: "c/planning/user-stories.md", design: [], rules: [] };
 
 test("build workflow: 同じ指摘の判断と危険は1回で止まり、危険を残す答えには同意の番号が要る", async () => {
   const reply: Reply = (call) => (call.label.startsWith("レビュー") ? { findings: [risk()], unmet: [] } : call.label.startsWith("直し") ? work({ unfixed: ["F1"], decisions: [{ ...decision, finding: "F1" }] }) : standard(call));
@@ -167,6 +168,64 @@ test("build workflow: 同じ指摘の判断と危険は1回で止まり、危険
   let fixes = 0;
   const cured = await workflow({ ...start, answers: { "B1:直し": "fix" } }, (call) => (call.label.startsWith("直し") && (fixes += 1) > 1 ? work() : reply(call)));
   assert.equal(cured.result.finished, true);
+});
+
+test("build workflow: 2回目のレビューの指摘も、残すと害が残るものは重要度によらず :レビュー の1回で止まり、同意の在処の無い accept では進まない", async () => {
+  const start = input({ docs: stories });
+  const reply = (...second: object[]): Reply => (call) => (call.label.startsWith("レビュー") ? review("高") : call.label.startsWith("2回目") ? { findings: second, unmet: [] } : standard(call));
+  const low = reply(risk(), review("中").findings[0] as object);
+  const first = await workflow(start, low);
+  assert.deepEqual(first.result.stops.map((stop) => stop.answerKey), ["B1:レビュー"]);
+  assert.match(JSON.stringify(first.result.stops), /直していない危険.*（残すならユーザーの同意が要る）\[重要度 低.*外から届く/);
+  assert.doesNotMatch(JSON.stringify(first.result.stops), /指摘中/, "害の残らない中は、報告に並べるだけ");
+  assert.match(first.result.remarks.join(), /指摘中/);
+  assert.match(first.result.next, /同じ危険への同意の番号/);
+
+  const bare = await workflow({ ...start, answers: { "B1:レビュー": "accept" } }, low);
+  assert.deepEqual(bare.result.stops.map((stop) => stop.answerKey), ["B1:レビュー"]);
+  assert.match(bare.result.stops[0]?.reason ?? "", /同意の在処（questions\.md の番号）が無い/);
+  assert.deepEqual(bare.calls, first.calls, "呼び出しの順は変わらない");
+  const accepted = await workflow({ ...start, answers: { "B1:レビュー": "accept Q9" } }, low);
+  assert.equal(accepted.result.finished, true);
+  assert.deepEqual(accepted.calls, first.calls);
+  assert.match(accepted.result.remarks.join(), /危険 1 件.*答え B1:レビュー（Q9）.*constraints の「受け入れたこと」に書く/);
+  const fixed = await workflow({ ...start, answers: { "B1:レビュー": "fix" } }, low);
+  assert.deepEqual(labels(fixed.calls).slice(first.calls.length), ["直し B1", "検証 B1"], "直す答えの流れは変えない");
+
+  // 高と危険は、1つの停止にまとめる。高だけなら、在処の無い accept で進める
+  const both = await workflow(start, reply(risk(), review("高").findings[0] as object));
+  assert.deepEqual(both.result.stops.map((stop) => stop.answerKey), ["B1:レビュー"]);
+  assert.match(JSON.stringify(both.result.stops[0]), /外から届く.*指摘高/);
+  assert.equal((await workflow({ ...start, answers: { "B1:レビュー": "accept" } }, reply(review("高").findings[0] as object))).result.finished, true);
+
+  // レビューが同意の在処を示した危険は、止まらずに報告に並べる
+  const consented = await workflow(start, reply(risk({ consent: "questions.md の Q6" })));
+  assert.equal(consented.result.finished, true);
+  assert.match(consented.result.remarks.join(), /同意済みとして残した危険: .*外から届く.*Q6/);
+});
+
+test("build workflow: patch でも、危険を残す accept には同意の在処（同意する文面・受け入れたこと）が要り、取り直し方を next が示す", async () => {
+  const patch = input({ unit: "patch-202612-fix", docs: { stories: ".tmp/hikyaku-pr-patch-202612-fix.md", design: [], rules: [] } });
+  const reply: Reply = (call) => (call.label.startsWith("レビュー") ? { findings: [risk()], unmet: [] } : call.label.startsWith("直し") ? work({ unfixed: ["F1"] }) : standard(call));
+  for (const answer of ["accept", "accept Q9"]) {
+    const { result } = await workflow({ ...patch, answers: { "B1:直し": answer } }, reply);
+    assert.deepEqual(result.stops.map((stop) => stop.answerKey), ["B1:直し"], answer);
+    assert.match(result.stops[0]?.reason ?? "", /同意の在処（合意の下書きの「同意する文面」か、constraints・ADR の「受け入れたこと」）が無い/);
+    assert.doesNotMatch(JSON.stringify(result), /questions\.md|Q9 など/, "patch には questions.md が無い");
+    assert.match(result.next, /合意に無い危険を受け入れるなら.*「同意する文面」に足し.*scope.*P1/);
+  }
+  for (const answer of ["accept 同意する文面", "accept 受け入れたこと"]) {
+    const { result } = await workflow({ ...patch, answers: { "B1:直し": answer } }, reply);
+    assert.equal(result.finished, true, answer);
+    assert.doesNotMatch(result.remarks.join(), /constraints の「受け入れたこと」に書く/, "patch の受け入れは、同意した文面（ADR）に書いてある");
+  }
+  // 答えを縮める側は、patch の在処も拾う
+  assert.deepEqual(compactAnswers({ k: { action: "accept", text: "P1 を取り直した「同意する文面」の ADR の「受け入れたこと」のとおり" } }), { k: "accept 同意する文面 受け入れたこと" });
+
+  // 2回目のレビューでも同じ
+  const second: Reply = (call) => (call.label.startsWith("レビュー") ? review("高") : call.label.startsWith("2回目") ? { findings: [risk()], unmet: [] } : standard(call));
+  assert.match((await workflow({ ...patch, answers: { "B1:レビュー": "accept" } }, second)).result.stops[0]?.reason ?? "", /「同意する文面」か、constraints・ADR の「受け入れたこと」）が無い/);
+  assert.equal((await workflow({ ...patch, answers: { "B1:レビュー": "accept 同意する文面" } }, second)).result.finished, true);
 });
 
 test("build workflow: 同意済みの危険は、作業役が判断を求めても止まらない。別の判断は止まる", async () => {
@@ -288,8 +347,11 @@ test("build workflow: 答えを番号で指せば、questions.md の在処を作
 
 test("build workflow: next が、答えのキーと再開のしかたを示す", async () => {
   assert.match((await workflow(input(), standard)).result.next, /確かめる.*全文は読まない/);
-  const stopped = await workflow(input(), (call) => (call.label.startsWith("実装") ? work({ decisions: [decision] }) : standard(call)));
-  assert.match(stopped.result.next, /チケット・questions\.md.*B1:実装:1.*resumeFromRunId/);
+  const asking: Reply = (call) => (call.label.startsWith("実装") ? work({ decisions: [decision] }) : standard(call));
+  assert.match((await workflow(input({ docs: stories }), asking)).result.next, /チケット・questions\.md・設計.*B1:実装:1.*resumeFromRunId/);
+  const patch = (await workflow(input(), asking)).result.next;
+  assert.match(patch, /依頼と合意の下書き.*B1:実装:1.*resumeFromRunId/);
+  assert.doesNotMatch(patch, /questions\.md/, "patch には questions.md が無い");
 });
 
 test("build workflow: meta は値だけで、使えない API を使わない", () => {
@@ -465,7 +527,7 @@ test("build workflow: 並行するビルドの答えを引いても、答えを�
   const risky: Reply = (call) =>
     call.label.startsWith("レビュー") ? { findings: [{ ...review("中").findings[0], userRisk: true }], unmet: [] }
       : call.label.startsWith("直し") ? work({ unfixed: [call.label === "直し B1" ? "F1" : "F2"] }) : standard(call);
-  const accepted = await workflow({ ...two, answers: { "B1:直し": "accept Q8", "B2:直し": "accept Q9" } }, risky);
+  const accepted = await workflow({ ...two, answers: { "B1:直し": "accept 受け入れたこと", "B2:直し": "accept 同意する文面" } }, risky);
   assert.equal(accepted.result.finished, true);
   assert.deepEqual(accepted.result.remarks.map((remark) => remark.slice(0, 10)), ["B1 残る危険 F1", "B2 残る危険 F2"]);
 });
