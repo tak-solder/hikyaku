@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { matchesPathPattern } from "./diff-stats.mts";
+import { globToRegExp } from "./glob.mts";
 
 export const RULES_DIR = ".claude/rules";
 
@@ -96,35 +97,21 @@ export function expandBraces(pattern: string): string[] {
  * `/` を含まないパターン（`*.md`）はどの階層のファイル名にも当たり、先頭が `/` ならルート直下だけに当たる。
  */
 export function ruleGlobToRegExp(glob: string): RegExp {
-  const anchored = glob.startsWith("/");
-  const body = anchored ? glob.slice(1) : glob;
-  let source = "";
-  for (let i = 0; i < body.length; i += 1) {
-    const ch = body[i] as string;
-    if (ch === "*") {
-      if (body[i + 1] === "*") {
-        if (body[i + 2] === "/") {
-          source += "(?:.*/)?";
-          i += 2;
-        } else {
-          source += ".*";
-          i += 1;
-        }
-      } else {
-        source += "[^/]*";
-      }
-    } else if (ch === "?") {
-      source += "[^/]";
-    } else {
-      source += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    }
-  }
-  const prefix = !anchored && !body.includes("/") ? "(?:.*/)?" : "";
-  return new RegExp(`^${prefix}${source}$`);
+  return globToRegExp(glob, "rule");
 }
 
+/** glob ごとの、波括弧を展開した結果（照合のたびに展開し直さない） */
+const expanded = new Map<string, string[]>();
+
 export function matchesRule(globs: string[], path: string): boolean {
-  return globs.flatMap(expandBraces).some((glob) => ruleGlobToRegExp(glob).test(path));
+  return globs.some((glob) => {
+    let alternatives = expanded.get(glob);
+    if (alternatives === undefined) {
+      alternatives = expandBraces(glob);
+      expanded.set(glob, alternatives);
+    }
+    return alternatives.some((alternative) => ruleGlobToRegExp(alternative).test(path));
+  });
 }
 
 /**

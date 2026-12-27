@@ -71,3 +71,21 @@ test("pr body: issue への参照を本文の末尾に置く", (t) => {
   // サイクルの PR は1本で、マージするとサイクルが閉じるので、issue も閉じる
   assert.match(succeeds(directory, "pr", "body", "through", "001").trim(), /表示の文言[^]*\n\nCloses #12\n<!-- \/hikyaku:facts -->$/);
 });
+
+test("replaceFacts: 目印の片方だけが残っていれば、差し替えずに止める（間の人の文章を消さない）", () => {
+  const facts = `${FACTS_BEGIN}\n新しい事実\n${FACTS_END}`;
+  // 始まりだけ残った本文の末尾に足すと、次の差し替えが、残った始まりから新しい終わりまで（人の文を含む）を消す
+  assert.throws(() => replaceFacts(`${FACTS_BEGIN}\n古い事実\n\n人が足した文\n`, facts), /片方/);
+  assert.throws(() => replaceFacts(`古い事実\n${FACTS_END}\n\n人が足した文\n`, facts), /片方/);
+  assert.throws(() => replaceFacts(`${FACTS_END}\n人が足した文\n${FACTS_BEGIN}\n`, facts), /片方/, "終わりが始まりより前にしか無い");
+});
+
+test("pr body: --dry-run では git の除外に足さない", (t) => {
+  const directory = workspace(t, true);
+  const exclude = spawnSync("git", ["rev-parse", "--git-path", "info/exclude"], { cwd: directory, encoding: "utf8" }).stdout.trim();
+  const lines = () => spawnSync("cat", [exclude], { cwd: directory, encoding: "utf8" }).stdout.split("\n").filter((line) => line === "/.tmp/hikyaku-pr-*.md");
+  succeeds(directory, "pr", "body", "through", "001", "--dry-run");
+  assert.equal(lines().length, 0);
+  succeeds(directory, "pr", "body", "through", "001");
+  assert.equal(lines().length, 1);
+});

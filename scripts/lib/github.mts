@@ -12,6 +12,16 @@ import { HikyakuError } from "./errors.mts";
 
 export const run = promisify(execFile);
 
+/** gh CLI が使えるか */
+export async function hasGh(cwd: string): Promise<boolean> {
+  try {
+    await run("gh", ["--version"], { cwd, timeout: 10_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * リモートの URL から GitHub の owner/repo を取り出す。github.com 以外なら undefined。
  * https://github.com/o/r(.git)・git@github.com:o/r(.git)・ssh://git@github.com/o/r(.git) に対応する

@@ -6,16 +6,20 @@ import { flagBoolean, flagString } from "../lib/args.mts";
 import { branchName, isPatchPhase, defaultTitleFor, phaseTitleLabel, renderPrTitle } from "../lib/branch.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { currentBranch, gitSync } from "../lib/git.mts";
+import { ghErrorText } from "../lib/gh-failure.mts";
 import { ghRest, prRef } from "../lib/github.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { requirePhase, scopeFor } from "../lib/stack.mts";
 import { composePrBody, FACTS_BEGIN, FACTS_END, replaceGenerated } from "./pr-body.mts";
 
-/** gh の失敗の stderr（gh api は API のエラーの本文を stderr に出す） */
-function errorText(error: unknown): string {
+/**
+ * API が Draft の PR に対応していないと返したか。原因は stderr にしか出ない。エラーの message には
+ * コマンド行（-F draft=true）が並ぶので、そちらを見ると認証切れや未 push まで Draft 非対応と取り違える
+ */
+function draftUnsupported(error: unknown): boolean {
   const stderr = typeof error === "object" && error !== null ? (error as { stderr?: unknown }).stderr : undefined;
-  return `${error instanceof Error ? error.message : String(error)}\n${typeof stderr === "string" ? stderr : ""}`;
+  return typeof stderr === "string" && /draft pull requests? (are|is) not (supported|available)/i.test(stderr);
 }
 
 function readBody(path: string | undefined): string {
@@ -40,19 +44,32 @@ function removeDraft(path: string | undefined, repoRoot: string): boolean {
 }
 
 /**
+ * 同じ向き（base ← このリポジトリの head）の PR の一覧。head は {owner}:<branch> で絞る。フォークから出た
+ * 同じ名前のブランチの PR を、自分の PR と取り違えないため（絞りが効かない応答に備えて、リポジトリの違う head も除く）
+ */
+async function pullsOf(cwd: string, state: "open" | "closed", base: string, head: string): Promise<any[]> {
+  const pulls = await ghRest(cwd, `repos/{owner}/{repo}/pulls?state=${state}&base=${encodeURIComponent(base)}&head={owner}:${encodeURIComponent(head)}&per_page=100`);
+  return (Array.isArray(pulls) ? pulls : []).filter((pull) => {
+    if (pull?.head?.ref !== head) return false;
+    const from = pull.head.repo?.full_name;
+    const into = pull.base?.repo?.full_name;
+    return typeof from !== "string" || typeof into !== "string" || from === into;
+  });
+}
+
+/**
  * 同じ向きのマージ済みの PR のうち、いまの HEAD を含むもの。ブランチ名は回をまたいで使い回されるので、
  * 名前だけでは決めない。確かめられなければ undefined（これまでどおり PR を作る側に進む）
  */
 async function mergedPull(cwd: string, base: string, head: string): Promise<any | undefined> {
-  let closed: any;
+  let closed: any[];
   try {
-    closed = await ghRest(cwd, `repos/{owner}/{repo}/pulls?state=closed&base=${encodeURIComponent(base)}&head={owner}:${encodeURIComponent(head)}&per_page=100`);
+    closed = await pullsOf(cwd, "closed", base, head);
   } catch {
     return undefined;
   }
-  return (Array.isArray(closed) ? closed : []).find(
+  return closed.find(
     (pull) =>
-      pull?.head?.ref === head &&
       typeof pull.merged_at === "string" &&
       typeof pull.head.sha === "string" &&
       gitSync(cwd, ["merge-base", "--is-ancestor", "HEAD", pull.head.sha]) !== undefined,
@@ -116,11 +133,11 @@ register({
 
     let open: any[];
     try {
-      open = await ghRest(cwd, `repos/{owner}/{repo}/pulls?state=open&base=${encodeURIComponent(base)}&per_page=100`);
+      open = await pullsOf(cwd, "open", base, head);
     } catch (error) {
-      throw new HikyakuError("開いている PR を gh api で確かめられませんでした", errorText(error).trim());
+      throw new HikyakuError("開いている PR を gh api で確かめられませんでした", ghErrorText(error));
     }
-    const existing = (Array.isArray(open) ? open : []).find((pull) => pull?.head?.ref === head);
+    const existing = open[0];
     if (existing !== undefined) {
       const draftRemoved = dryRun ? false : removeDraft(isPatchPhase(phase) ? undefined : bodyFile, cwd);
       const found = { pr: existing.number, url: existing.html_url, base, head, title: existing.title, draft: existing.draft === true, created: false, dryRun, draftRemoved };
@@ -150,14 +167,14 @@ register({
       created = await create(true);
     } catch (error) {
       // Draft に対応していないリポジトリ（プランや公開範囲による）では、Draft を外して作り直す
-      if (!/draft/i.test(errorText(error))) {
-        throw new HikyakuError("PR を作れませんでした", `${errorText(error).trim()}\nブランチを push したか、認証と権限を確かめてください。`);
+      if (!draftUnsupported(error)) {
+        throw new HikyakuError("PR を作れませんでした", `${ghErrorText(error)}\nブランチを push したか、認証と権限を確かめてください。`);
       }
       draft = false;
       try {
         created = await create(false);
       } catch (retry) {
-        throw new HikyakuError("PR を作れませんでした", errorText(retry).trim());
+        throw new HikyakuError("PR を作れませんでした", ghErrorText(retry));
       }
     }
     if (!Number.isInteger(created?.number) || typeof created?.html_url !== "string") {
@@ -205,7 +222,7 @@ register({
       try {
         await ghRest(process.cwd(), `repos/${ref.repo}/pulls/${ref.number}`, { method: "PATCH", fields: { body } });
       } catch (error) {
-        throw new HikyakuError(`PR ${pr} の本文を更新できませんでした`, errorText(error).trim());
+        throw new HikyakuError(`PR ${pr} の本文を更新できませんでした`, ghErrorText(error));
       }
     }
     emit({ pr: ref.number, updated: !dryRun, dryRun }, () =>
@@ -232,7 +249,7 @@ async function updateFacts(
     const pull = await ghRest(process.cwd(), `repos/${ref.repo}/pulls/${ref.number}`);
     current = typeof pull?.body === "string" ? pull.body : "";
   } catch (error) {
-    throw new HikyakuError(`PR ${pr} の本文を読めませんでした`, errorText(error).trim());
+    throw new HikyakuError(`PR ${pr} の本文を読めませんでした`, ghErrorText(error));
   }
   const body = replaceGenerated(current, composed);
   const changed = body !== current;
@@ -240,7 +257,7 @@ async function updateFacts(
     try {
       await ghRest(process.cwd(), `repos/${ref.repo}/pulls/${ref.number}`, { method: "PATCH", fields: { body } });
     } catch (error) {
-      throw new HikyakuError(`PR ${pr} の本文を更新できませんでした`, errorText(error).trim());
+      throw new HikyakuError(`PR ${pr} の本文を更新できませんでした`, ghErrorText(error));
     }
   }
   emit({ pr: ref.number, updated: !dryRun && changed, changed, dryRun, body }, () =>
