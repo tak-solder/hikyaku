@@ -113,10 +113,20 @@ export function readCriteria(repoRoot: string, unit: string, owners?: string[]):
 }
 
 /**
- * 満たさないまま出すと書かれた記録。--record に書かせる形（「未達。<決定の ID>: 理由」）と組で、先頭の `未達` だけを読む
- * （テスト名や理由に「未達」を含むだけの記録を未達と読まないため）。複数のビルドの記録は readCriteria が ` / ` でつなぐので、区切りごとに見る
+ * 満たさないまま出すと書かれた記録。バッククォートで囲んだ部分（テストのパスや名前）の外に「未達」があれば、どこにあっても未達と読む
+ * （「…で確認。ただし再試行は未達」のような記録を、決定なしで通さないため）。テスト名に「未達」を含むだけの記録は、囲んであれば未達と読まない
  */
-export const isUnmet = (text: string): boolean => text.split(" / ").some((part) => /^[\s*_`]*未達/.test(part));
+export const isUnmet = (text: string): boolean => /未達/.test(text.replace(/`[^`]*`/g, ""));
+
+/**
+ * --record に書かせる形（「未達。<決定の ID>: 理由」）から外れた未達の書き方。先頭でないところに「未達」があると、
+ * 満たしたのか満たしていないのかが読む人に分からないので、書くときに直させる
+ */
+export function unmetShapeProblems(records: BuildRecords): string[] {
+  return Object.entries(records.criteria)
+    .filter(([, text]) => isUnmet(text) && !/^[\s*_]*未達/.test(text))
+    .map(([id]) => `${id}: 「未達」が先頭以外にあります。満たしていないなら「未達。<決定の ID>: 理由」の形で書き、テストの名前などに含まれるだけなら、その部分をバッククォートで囲んでください`);
+}
 
 /** テストなどで確かめていないと書かれた行 */
 export const isOpen = (text: string): boolean => /未確認/.test(text) || isUnmet(text);

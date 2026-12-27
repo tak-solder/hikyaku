@@ -245,6 +245,23 @@ test("pr create: Draft に対応していなければ Draft を外して作り�
   assert.deepEqual(posts.map((call) => call.find((arg) => arg.startsWith("draft="))), ["draft=true", "draft=false"]);
 });
 
+test("pr create: Draft 非対応の文面が API のエラーの本文（stdout）にだけあっても、Draft を外して作り直す", (t) => {
+  const directory = workspace(t, true);
+  write(directory, "body.md", "本文\n");
+  onBranch(directory, "hikyaku/001-test/through");
+  // gh api は、API のエラーの本文を stdout に、要約だけを stderr に出すことがある
+  const gh = cloudGh(t, directory, {
+    "GET repos/{owner}/{repo}/pulls": { stdout: [] },
+    "POST repos/{owner}/{repo}/pulls": [
+      { stdout: { message: "Validation Failed", errors: [{ resource: "PullRequest", code: "custom", message: "Draft pull requests are not supported in this repository." }] }, stderr: "gh: Validation Failed (HTTP 422)", code: 1 },
+      { stdout: { number: 14, html_url: "https://github.com/o/r/pull/14", draft: false } },
+    ],
+  });
+  const inBody = gh.run("pr", "create", "through", "001", "--base", "main", "--body-file", "body.md", "--json");
+  assert.equal(inBody.status, 0, inBody.stderr);
+  assert.deepEqual([JSON.parse(inBody.stdout).pr, JSON.parse(inBody.stdout).draft], [14, false]);
+});
+
 test("pr create: いまの HEAD を含むマージ済みの PR があれば作らずに返し、同じ名前で切り直したブランチでは作る", (t) => {
   const directory = workspace(t, true);
   onBranch(directory, "hikyaku/001-test/through");

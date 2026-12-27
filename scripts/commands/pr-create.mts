@@ -14,12 +14,12 @@ import { requirePhase, resolvePrBase, scopeFor } from "../lib/scope.mts";
 import { composePrBody, FACTS_BEGIN, FACTS_END, replaceGenerated } from "./pr-body.mts";
 
 /**
- * API が Draft の PR に対応していないと返したか。原因は stderr にしか出ない。エラーの message には
- * コマンド行（-F draft=true）が並ぶので、そちらを見ると認証切れや未 push まで Draft 非対応と取り違える
+ * API が Draft の PR に対応していないと返したか。gh api は、API のエラーの本文（JSON）を stdout に、要約を stderr に出すので、
+ * 両方を見る。エラーの message にはコマンド行（-F draft=true）が並ぶので、そちらを見ると認証切れや未 push まで Draft 非対応と取り違える
  */
 function draftUnsupported(error: unknown): boolean {
-  const stderr = typeof error === "object" && error !== null ? (error as { stderr?: unknown }).stderr : undefined;
-  return typeof stderr === "string" && /draft pull requests? (are|is) not (supported|available)/i.test(stderr);
+  const fields = (typeof error === "object" && error !== null ? error : {}) as { stderr?: unknown; stdout?: unknown };
+  return [fields.stderr, fields.stdout].some((output) => typeof output === "string" && /draft pull requests? (are|is) not (supported|available)/i.test(output));
 }
 
 function readBody(path: string | undefined): string {

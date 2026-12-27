@@ -429,6 +429,10 @@ test("build criteria: ビルドごとに記録し、漏れと無いファイル�
   assert.match(cli(directory, "build", "criteria", "through", "001", "--check").stdout, /記録の無い基準があります: US-1\.2/);
   assert.equal(record("US-1.2: 未確認: 手元に無い", "--build", "B2").status, 0);
   assert.match(succeeds(directory, "build", "criteria", "through", "001", "--check"), /確かめていない: US-1\.2/);
+  const vague = record("US-1.2: `tests/a.test.ts` で確認。ただし再試行は未達", "--build", "B2");
+  assert.equal(vague.status, 1, "先頭でない「未達」は、満たしたのかが読めないので書かせない");
+  assert.match(vague.stderr, /US-1\.2: 「未達」が先頭以外にあります/);
+  assert.equal(record("US-1.2: `tests/a.test.ts` の `未達のときは拒む`", "--build", "B2", "--dry-run").status, 0, "囲んだテスト名の「未達」は読まない");
   assert.equal(record("US-1.2: 未達。through.1-aaaa: 後でよい").status, 0, "メインの行はビルドの記録より優先する");
 
   assert.match(cli(directory, "pr", "body", "through", "001", "--draft").stderr, /下書き.*がありません/);
@@ -558,8 +562,17 @@ test("build input: 控えがあるのに始めた実行を確かめられない�
   assert.match(make("--tests", "npm test").stderr, /控え.*答え[\s\S]*--resume[\s\S]*--continuing/);
   assert.equal(saved(), answered, "答えを消さない");
 
-  // ビルドがコミットしたあと
+  // 控えを作っただけで起動せず、設計を直してコミットしたあと（ビルドの記録が無い）は、今のコミットから作り直せる
   write(directory, ".tmp/hikyaku-build-001-test.json", JSON.stringify({ args: started.args, answers: {} }));
+  write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n\n直した\n");
+  record();
+  const remade = make("--tests", "npm test");
+  assert.equal(remade.status, 0, remade.stderr);
+  assert.notEqual((JSON.parse(remade.stdout) as { args: BuildInput }).args.base, started.args.base, "基準は今のコミット（設計の文書をレビューの差分に入れない）");
+
+  // ビルドがコミットしたあと（作業役の記録がある）
+  write(directory, ".tmp/hikyaku-build-001-test.json", JSON.stringify({ args: started.args, answers: {} }));
+  assert.equal(cliInput(directory, "違えた点: 列の順を変えた", {}, "build", "criteria", "through", "001", "--record").status, 0);
   write(directory, "src/a.ts", "export const a = 1;\n");
   record();
   assert.match(make("--tests", "npm test").stderr, new RegExp(`控え.*${started.args.base.slice(0, 7)}[\\s\\S]*--resume[\\s\\S]*--continuing`));
@@ -575,16 +588,16 @@ test("build: サイクルと patch のほかのフェーズには、v4 の言葉
   assert.doesNotMatch(refused, /builder|フェーズごとの経路/);
 });
 
-test("draftTableProblem: 未達と読むのは、確認の欄の先頭が「未達」の行だけ。案内には実際のフェーズ名を出す", () => {
+test("draftTableProblem: バッククォートの外に「未達」がある行を未達と読む（囲んだテスト名は読まない）。案内には実際のフェーズ名を出す", () => {
   const draft = (...rows: string[]) => ["ビルドの実行: Workflow（3 体）", "", "| 基準 | 何で確かめたか |", "|---|---|", ...rows].join("\n");
   const through = (row: string) => draftTableProblem(draft("| US-1.1 | t |", row), ["US-1.1", "US-1.2"], ["Q14"]);
-  for (const row of ["| US-1.2 | `tests/a.test.ts` の「未達の基準を拒む」 |", "| US-1.2 | 手で確かめた（以前は未達だった） |"]) assert.equal(through(row), undefined, row);
-  for (const row of ["| US-1.2 | 未達 |", "| US-1.2 | 未達。後でよい |", "| US-1.2 | **未達**: 後でよい |", "| US-1.2 | `tests/a.test.ts` の「x」 / 未達。B2 は作っていない |"]) assert.match(through(row) ?? "", /未達の基準に、ユーザーの決定がありません: US-1\.2/, row);
+  for (const row of ["| US-1.2 | `tests/a.test.ts` の `未達の基準を拒む` |", "| US-1.2 | `未達を拒む` を手で確かめた |"]) assert.equal(through(row), undefined, row);
+  for (const row of ["| US-1.2 | 未達 |", "| US-1.2 | 未達。後でよい |", "| US-1.2 | **未達**: 後でよい |", "| US-1.2 | `tests/a.test.ts` の「x」 / 未達。B2 は作っていない |", "| US-1.2 | `tests/a.test.ts` で確認。ただし再試行は未達 |"]) assert.match(through(row) ?? "", /未達の基準に、ユーザーの決定がありません: US-1\.2/, row);
   assert.equal(through("| US-1.2 | 未達。Q14: 後でよい |"), undefined);
   assert.equal(isUnmet("未確認: 手元に無い"), false);
 
   const patch = (text: string) => draftTableProblem(text, ["P-1.1"], undefined, "patch-202612-list-sort");
   assert.match(patch("ビルドの実行: Workflow（3 体）\n") ?? "", /build criteria patch-202612-list-sort --check.*pr body patch-202612-list-sort --draft/);
-  assert.equal(patch(draft("| P-1.1 | `tests/a.test.ts` の「未達を拒む」 |")), undefined);
+  assert.equal(patch(draft("| P-1.1 | `tests/a.test.ts` の `未達を拒む` |")), undefined);
   assert.match(patch(draft("| P-1.1 | 未達。出さない |")) ?? "", /合意した挙動を満たしていません: P-1\.1/);
 });

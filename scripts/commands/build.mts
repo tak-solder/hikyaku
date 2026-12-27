@@ -2,7 +2,7 @@
 
 import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
 import { isPatchPhase, type Phase } from "../lib/branch.mts";
-import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseRecordLines, readCriteria, readNotes, recordCriteria, unreported } from "../lib/criteria-record.mts";
+import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseRecordLines, readCriteria, readNotes, recordCriteria, unmetShapeProblems, unreported } from "../lib/criteria-record.mts";
 import { BUILD_RUN_EXCLUDE_LINE, buildRunFile, compactAnswers, findRunId, parseAnswers, readBuildRun, writeBuildRun, type BuildRun } from "../lib/build-run.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { gitSync } from "../lib/git.mts";
@@ -54,7 +54,7 @@ register({
     "  --answer      止まった理由への答えを控えに足し、再開で渡す answers（動きと番号だけ。本文は控えを作業役が読む）と Run ID を出す（\"B1:レビュー=fix:Q13 の答えに沿う\"）",
     "  --resume      起動したときの args と、ここまでの答えと、Run ID を出す（文脈の圧縮や中断のあとに、同じ入力で再開するため）",
     "",
-    "起動の入力は .tmp/ に控えます。始めたビルドの控えがあるとき（実行が見つかる・基準のコミットから進んでいる・答えがある）に作り直そうとすると、",
+    "起動の入力は .tmp/ に控えます。始めたビルドの控えがあるとき（実行が見つかる・基準のコミットから進んでいてビルドの記録がある・答えがある）に作り直そうとすると、",
     "最初からやり直しになるので止めます。--resume で再開するか、--continuing で作業ツリーの続きから始めます。",
     "",
     "エージェントの数の見込みは、ユーザーに示すだけで止まりません。多いほうの見込みが [agents] build_limit を超えるときだけ、",
@@ -96,10 +96,12 @@ register({
     if (running !== undefined) throw new HikyakuError(`このビルドは始めています（${running}）`, "続けるなら --resume の args と Run ID で再開してください。ビルドの分け方を変えて作業ツリーの続きから始めるなら --continuing を付けます。");
     // 始めの基準は今のコミット（企画と設計の文書を、レビューする差分に入れない）。続きからなら、前の実行のコミットも見る
     const head = gitSync(scope.config.repoRoot, ["rev-parse", "HEAD"])?.trim();
-    // 実行の記録を読めなくても（別のセッション・記録の形が変わった）、控えの基準からコミットが進んでいるか、答えがあれば、始めたビルドがある。
-    // 作り直すと、答えが消えて基準のコミットが変わり、再開できなくなる
+    // 実行の記録を読めなくても（別のセッション・記録の形が変わった）、答えがあるか、ビルドの作業役が基準ごとの確認を記録していれば、
+    // 始めたビルドがある。作り直すと、答えが消えて基準のコミットが変わり、再開できなくなる。
+    // 控えを作っただけで起動しなかったとき（起動を断った・設計を直してコミットした）は、記録も答えも無いので、今のコミットから作り直せる
+    const worked = readCriteria(repoRoot, unit).size + readNotes(repoRoot, unit).length > 0;
     const begun = saved === undefined || continuing ? [] : [
-      ...(saved.args.base === head ? [] : [`基準のコミット ${saved.args.base.slice(0, 7)} から進んでいる`]),
+      ...(saved.args.base === head || !worked ? [] : [`基準のコミット ${saved.args.base.slice(0, 7)} から進んでいて、ビルドの記録がある`]),
       ...(Object.keys(saved.answers).length === 0 ? [] : ["答えがある"]),
     ];
     if (begun.length > 0) {
@@ -149,7 +151,7 @@ register({
   writes: true,
   details: [
     "  --record   標準入力の `US-1.1: 何で確かめたか` の行を記録する（1基準1行。同じ基準は書き換え）。テストはパスをバッククォートで囲み、",
-    "             確かめていなければ「未確認: 理由」、満たさないまま出すなら「未達。<決定の ID>: 理由」と書く。",
+    "             確かめていなければ「未確認: 理由」、満たさないまま出すなら「未達。<決定の ID>: 理由」と書く（「未達」は先頭に。テストの名前に含まれるだけなら、バッククォートで囲む）。",
     "             --build B1 でそのビルドの記録、省くとメインのセッションの記録になり、ビルドの記録より優先する",
     "             `違えた点: …`（無ければ「なし」）と `直さなかった指摘: …` の行も受け付ける。書き足すだけで、前の行は消えない",
     "  --check    担当の基準（--build を省けば全基準）に記録があり、指しているファイルが在り、違えた点（なしを含む）が",
@@ -172,6 +174,8 @@ register({
     if (flagBoolean(args, "record")) {
       if (ids.length > 1) throw new HikyakuError("--record の --build は1つだけです");
       const entries = parseRecordLines(await readStdin(), defined);
+      const shapes = unmetShapeProblems(entries);
+      if (shapes.length > 0) throw new HikyakuError("未達の書き方を読めない記録があります", shapes.join("\n"));
       const recorded = [...Object.keys(entries.criteria), ...entries.notes];
       const dryRun = flagBoolean(args, "dry-run");
       if (!dryRun) {
