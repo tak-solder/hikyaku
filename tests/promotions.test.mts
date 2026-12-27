@@ -24,6 +24,21 @@ test("sectionItems: 同名の節をレベルを問わず拾い、続きの行を
   assert.deepEqual(sectionItems(source, "永続化すること"), ["`constraints` [高]: 1行目 の続き", "`workflow` [中]: 追記分"]);
 });
 
+test("sectionItems: 字下げ・記号・番号付き・段落・小見出しの下・末尾の # の違いで、節の中身を落とさない", () => {
+  const items = (body: string, heading = "## 運用する人の行動を変えること") => sectionItems(`# 設計差分\n\n${heading}\n\n${body}\n\n## 次の節\n\n- 読まない\n`, "運用する人の行動を変えること");
+  assert.deepEqual(items("  - 字下げした項目"), ["字下げした項目"]);
+  assert.deepEqual(items("+ プラス\n* アスタリスク"), ["プラス", "アスタリスク"]);
+  assert.deepEqual(items("1. 月に1回、再起動する\n2) 鍵を更新する"), ["月に1回、再起動する", "鍵を更新する"]);
+  assert.deepEqual(items("証明書を年に1回、\n手で更新する。\n\n忘れると接続できなくなる。"), ["証明書を年に1回、 手で更新する。", "忘れると接続できなくなる。"]);
+  assert.deepEqual(items("### 定期の作業\n\n- 再起動する\n\n### 更新の手順\n\n手で移行する"), ["再起動する", "手で移行する"]);
+  assert.deepEqual(items("- 再起動する", "## 運用する人の行動を変えること ##"), ["再起動する"]);
+  assert.deepEqual(items("- 再起動する", "## 運用する人の行動を変えること （いつ・誰が・何を。無ければ「なし」）"), ["再起動する"]);
+  assert.deepEqual(items("- 再起動する\n  - 毎月1日\n    続き\n- 鍵を更新する\n\n段落\n- 段落のあとの項目"), ["再起動する 毎月1日 続き", "鍵を更新する", "段落", "段落のあとの項目"]);
+  assert.deepEqual(items("~~~\n- 例\n```\n- まだ例\n~~~\n- 本文"), ["本文"]);
+  assert.deepEqual(items("<!-- 説明 -->\n| 作業 | 時期 |\n|---|---|\n| 再起動 | 毎月 |"), ["| 作業 | 時期 |", "| 再起動 | 毎月 |"]);
+  assert.deepEqual(sectionItems("## 運用する人の行動を変えることの補足\n\n- 別の節\n", "運用する人の行動を変えること"), []);
+});
+
 test("consentChanges: decisions・constraints の差分は、追加・変更・削除のすべてが同意の対象になる", () => {
   assert.deepEqual(
     consentChanges([

@@ -10,6 +10,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fenceMask, isNone } from "./markdown.mts";
 import { decideItem, nextItemId, openItem, readLedger, type DecideRecord, type LedgerItem, type OpenRecord } from "./ledger.mts";
 
 export interface AnsweredQuestion {
@@ -19,15 +20,20 @@ export interface AnsweredQuestion {
   answer: string;
   /** 受け入れたこと（`**失うもの**: …`）。あればリスクの受け入れとして記録する */
   loses?: string;
+  /** 問いの節の全文（見出し・問いの本文・答え）。答えに無い値を AI が補っていないかの照合（gate-brief.mts）が読む */
+  text: string;
 }
 
 const HEADING = /^#{2,4}\s+(Q\d+)\s*[:：.．]?\s*(.*)$/;
 const LABEL = /^\*\*(.+?)\*\*\s*[:：]\s*(.*)$/;
 
-/** questions.md の、答えのある問い。答えは次の見出しかラベルまで（箇条書きの続きを含む） */
+/**
+ * questions.md の、答えのある問い。答えは次の見出しかラベルまで（箇条書きの続きを含む。`**回答**:` の次の行から書いた答えも読む）。
+ * コードブロックの中の `#` の行とラベルは、見出しにもラベルにもしない（答えの途中で問いを切らない）
+ */
 export function parseQuestions(source: string): AnsweredQuestion[] {
   const found: AnsweredQuestion[] = [];
-  let current: { id: string; title: string; fields: Map<string, string[]> } | undefined;
+  let current: { id: string; title: string; fields: Map<string, string[]>; lines: string[] } | undefined;
   let field: string[] | undefined;
   const flush = (): void => {
     if (current === undefined) return;
@@ -35,25 +41,29 @@ export function parseQuestions(source: string): AnsweredQuestion[] {
     const answer = text("回答");
     const loses = text("失うもの");
     if (answer !== "" && !/^（?未回答/.test(answer)) {
-      found.push({ id: current.id, title: current.title, answer, ...(loses === "" || /^(なし|無し)[。.]?$/.test(loses) ? {} : { loses }) });
+      found.push({ id: current.id, title: current.title, answer, ...(loses === "" || isNone(loses) ? {} : { loses }), text: current.lines.join("\n").trim() });
     }
   };
-  for (const line of source.split(/\r?\n/)) {
-    const heading = HEADING.exec(line);
-    if (heading !== null || /^#{1,4}\s/.test(line)) {
+  const lines = source.split(/\r?\n/);
+  const mask = fenceMask(lines);
+  lines.forEach((line, index) => {
+    const fenced = mask[index] === true;
+    const heading = fenced ? null : HEADING.exec(line);
+    if (heading !== null || (!fenced && /^#{1,4}\s/.test(line))) {
       flush();
-      current = heading === null ? undefined : { id: heading[1] as string, title: (heading[2] as string).trim(), fields: new Map() };
+      current = heading === null ? undefined : { id: heading[1] as string, title: (heading[2] as string).trim(), fields: new Map(), lines: [line] };
       field = undefined;
-      continue;
+      return;
     }
-    const label = LABEL.exec(line.trim());
+    current?.lines.push(line);
+    const label = fenced ? null : LABEL.exec(line.trim());
     if (label !== null && current !== undefined) {
       field = [label[2] as string];
       current.fields.set(label[1] as string, field);
-      continue;
+      return;
     }
     field?.push(line);
-  }
+  });
   flush();
   return found;
 }

@@ -11,11 +11,13 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { ResolvedConfig } from "./config.mts";
 import { cycleAdrs, effectiveBoundaries, overlaps, repositoryFiles, touchedPaths } from "./risk.mts";
 import { GUESSED_PART, sourcedStories, SUPPLEMENTED, type SourcedCriterion } from "./traceability.mts";
-import { sectionItems } from "./promotions.mts";
+import { fenceMask, isNone } from "./markdown.mts";
+import { entryText, headingMatches, sectionEntries, type SectionEntry } from "./promotions.mts";
+import { parseQuestions } from "./question-answers.mts";
 
 /** 境界のパスと、それに当たった設計の文書のパス */
 export interface BoundaryHit {
@@ -147,10 +149,50 @@ export interface G4Texts {
 /** design-delta.md の、運用する人の行動を変えることの節（形は skills/cycle/references/design.md の雛形と組） */
 export const OPERATIONS_HEADING = "運用する人の行動を変えること";
 
+/** 節の項目に数えないもの。「なし」とだけ書いた項目と、雛形の説明の括弧書きだけの行 */
+function isBlankItem(entry: SectionEntry): boolean {
+  return entry.children.length === 0 && (isNone(entry.text) || /^（[^（）]*）$/.test(entry.text));
+}
+
+/** design-delta.md の節の項目（「なし」と括弧書きだけの行を除く）と、節の中の行 */
+function designEntries(text: string, heading: string): { entries: SectionEntry[]; lines: Set<number> } {
+  const { entries, lines } = sectionEntries(text, heading);
+  return { entries: entries.filter((entry) => !isBlankItem(entry)), lines };
+}
+
 /** 設計が運用する人の行動を変えること（定期の再起動・更新の手順・戻せなくなる点など）。無ければ空 */
 export function operationChanges(designDirectory: string): string[] {
-  return sectionItems(readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "", OPERATIONS_HEADING)
-    .filter((item) => !/^(なし|無し|該当なし)[。.]?$/.test(item) && !/^（[^（）]*）$/.test(item));
+  return designEntries(readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "", OPERATIONS_HEADING).entries.map(entryText);
+}
+
+/** 問いの番号（`Q6`）。前後が英数字のもの（`2026Q4`・`FAQ3`）は番号ではない */
+const QUESTION_REFERENCE = /(?<![A-Za-z0-9])Q\d+(?![A-Za-z0-9])/g;
+
+/** 設計の文書があるサイクルの、答えのある問いの番号（設計の文書は `<cycle>/design/`、問いは `<cycle>/planning/questions.md`） */
+function answeredIn(designDirectory: string): Set<string> {
+  return new Set(parseQuestions(readIfExists(join(dirname(designDirectory), "planning", "questions.md")) ?? "").map((question) => question.id));
+}
+
+/**
+ * 文がユーザーの答えを指しているか。問いの番号を1つ以上挙げ、そのすべてに questions.md の答えがあるときだけ指しているとする
+ * （番号を書いただけで、尋ねたことにしない）。missing は、答えの無い番号
+ */
+function cites(text: string, answered: Set<string>): { asked: boolean; missing: string[] } {
+  const cited = [...new Set(text.match(QUESTION_REFERENCE) ?? [])];
+  const missing = cited.filter((id) => !answered.has(id));
+  return { asked: cited.length > 0 && missing.length === 0, missing };
+}
+
+/** 尋ねていない項目の表示。答えの無い番号を挙げていれば、その旨を添える */
+function unaskedLabel(text: string, answered: Set<string>): string {
+  const { missing } = cites(text, answered);
+  return missing.length === 0 ? text : `${text}（${missing.join(", ")} の回答が questions.md に無い）`;
+}
+
+/** 項目の木の、根から葉までのどの道にも、答えを指す項目があるか（親が指していれば子も、子がすべて指していれば親も尋ねた扱い） */
+function askedThroughout(entry: SectionEntry, answered: Set<string>): boolean {
+  if (cites(entry.text, answered).asked) return true;
+  return entry.children.length > 0 && entry.children.every((child) => askedThroughout(child, answered));
 }
 
 /** design-delta.md の、受け入れる危険の節（形は skills/cycle/references/design.md の雛形と組） */
@@ -163,16 +205,23 @@ const RESIDUAL_RISK = /残る(危険|リスク)|受け入れる(危険|リスク
  */
 export function unaskedRisks(designDirectory: string): string[] {
   const text = readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "";
-  const listed = sectionItems(text, ACCEPTED_RISKS_HEADING).filter((item) => !/^(なし|無し|該当なし)[。.]?$/.test(item) && !/^（[^（）]*）$/.test(item));
-  const inline = text.split("\n").filter((line) => RESIDUAL_RISK.test(line) && !/^#/.test(line)).map((line) => line.trim().replace(/^[-*]\s+/, ""));
-  return [...new Set([...listed, ...inline])].filter((item) => !/Q\d+/.test(item));
+  const answered = answeredIn(designDirectory);
+  const { entries, lines } = designEntries(text, ACCEPTED_RISKS_HEADING);
+  const listed = entries.filter((entry) => !askedThroughout(entry, answered)).map(entryText);
+  // 節の中の行は、項目として読んでいる（入れ子の子が答えを指す項目を、行だけを見て尋ねていない扱いにしない）
+  const inline = text.split(/\r?\n/)
+    .filter((line, index) => !lines.has(index) && RESIDUAL_RISK.test(line) && !/^#/.test(line))
+    .map((line) => line.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, ""))
+    .filter((line) => !cites(line, answered).asked);
+  return [...new Set([...listed, ...inline])].map((item) => unaskedLabel(item, answered));
 }
 
 /** design-delta.md の、決めたことの節（形は skills/cycle/references/design.md の雛形と組） */
 export const DECISIONS_HEADING = "決めたこと";
 
-/** 行頭の印。箇条書きの記号と太字は読み飛ばす（`- ADR: …`・`  - **ADR**: …`） */
-const ADR_MARK = /^(?:[-*]\s+)?\**ADR\**\s*[:：]\s*/;
+/** 行頭の印。箇条書きの記号と太字は読み飛ばす（`- ADR: …`・`  - **ADR**: …`・`1. ADR: …`） */
+const LIST_MARK = /^(?:[-*+]|\d+[.)])\s+/;
+const ADR_MARK = /^(?:(?:[-*+]|\d+[.)])\s+)?\**ADR\**\s*[:：]\s*/;
 
 /**
  * 設計で行頭に `ADR:` と付けた判断のうち、ユーザーの答え（`Q3` など）を指していないもの。ADR に残す判断は、実装のあとの G10 で
@@ -182,25 +231,23 @@ const ADR_MARK = /^(?:[-*]\s+)?\**ADR\**\s*[:：]\s*/;
  */
 export function unaskedDecisions(designDirectory: string): string[] {
   const items: string[] = [];
+  const answered = answeredIn(designDirectory);
+  const lines = (readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "").split(/\r?\n/);
+  const mask = fenceMask(lines);
   let level: number | undefined;
-  let fenced = false;
-  for (const raw of (readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "").split("\n")) {
-    if (/^\s*(```|~~~)/.test(raw)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
+  lines.forEach((raw, index) => {
+    if (mask[index] === true) return;
     const head = /^(#{1,6})\s+(.*)$/.exec(raw.trimEnd());
     if (head) {
       const depth = (head[1] as string).length;
-      if ((head[2] as string).trim() === DECISIONS_HEADING) level = depth;
+      if (headingMatches(head[2] as string, DECISIONS_HEADING)) level = depth;
       else if (level !== undefined && depth <= level) level = undefined;
-      continue;
+      return;
     }
-    if (level === undefined) continue;
+    if (level === undefined) return;
     const line = raw.trim();
-    if (ADR_MARK.test(line) && !/Q\d+/.test(line)) items.push(line.replace(/^[-*]\s+/, ""));
-  }
+    if (ADR_MARK.test(line) && !cites(line, answered).asked) items.push(unaskedLabel(line.replace(LIST_MARK, ""), answered));
+  });
   return items;
 }
 
@@ -217,20 +264,9 @@ export interface G1Brief {
   marked: string[];
 }
 
-/** questions.md の、回答のある質問の番号（Q1 など）と、その問いと答えの全文 */
+/** questions.md の、回答のある質問の番号（Q1 など）と、その問いと答えの全文。読み方は parseQuestions が正 */
 function answeredQuestions(source: string): Map<string, string> {
-  const sections = new Map<string, string[]>();
-  const answered = new Set<string>();
-  let current: string | undefined;
-  for (const line of source.split("\n")) {
-    const heading = /^#{2,4}\s+(Q\d+)\b/.exec(line);
-    if (heading) current = heading[1] as string;
-    if (current === undefined) continue;
-    sections.set(current, [...(sections.get(current) ?? []), line]);
-    const answer = /^\*\*回答\*\*\s*[:：]\s*(.*)$/.exec(line.trim());
-    if (answer && (answer[1] as string).trim() !== "" && !/^（?未回答/.test((answer[1] as string).trim())) answered.add(current);
-  }
-  return new Map([...sections].filter(([id]) => answered.has(id)).map(([id, lines]) => [id, lines.join("\n")]));
+  return new Map(parseQuestions(source).map((question) => [question.id, question.text]));
 }
 
 /** 文の中の数字（値として読めるもの）。番号・識別子と、「1つ」「1件」のような数え方は除く */
@@ -267,7 +303,7 @@ export function g1Brief(planningDirectory: string): G1Brief {
       continue;
     }
     const guessed = GUESSED_PART.exec(criterion.source)?.[1];
-    const cited = [...new Set(criterion.source.match(/Q\d+/g) ?? [])];
+    const cited = [...new Set(criterion.source.match(QUESTION_REFERENCE) ?? [])];
     if (guessed === undefined && (criterion.source.includes(SUPPLEMENTED) || /推測|解釈/.test(criterion.source))) {
       brief.supplemented.push(criterion);
       continue;

@@ -416,7 +416,8 @@ test("G4: ユーザーの答えを指していない残る危険が設計にあ�
   assert.match(g4.approvalReason ?? "", /ユーザーに尋ねていない残る危険/);
   assert.match(succeeds(unasked, "gate", "brief", "G4", "through", "001"), /同時に登録すると片方が失われる/);
   const asked = workspace(t, { noOrigin: true });
-  assert.equal(designed(asked, { declared: WITHIN, delta: risk("同時に登録すると片方が失われる（Q3 で受け入れ）") }).step, "build");
+  const answered = { [`${CYCLE}/planning/questions.md`]: "### Q3: 同時の登録で片方が失われてよいか\n**回答**: 受け入れる\n" };
+  assert.equal(designed(asked, { declared: WITHIN, delta: risk("同時に登録すると片方が失われる（Q3 で受け入れ）"), files: answered }).step, "build");
 });
 
 // ---------------------------------------------------------------------------
