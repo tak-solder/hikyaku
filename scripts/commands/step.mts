@@ -26,11 +26,12 @@ import {
   type ProgressEvent,
   type StepResult,
 } from "../lib/progress.mts";
+import { legacyCycleMessage } from "../lib/phase.mts";
 import { register } from "../lib/registry.mts";
 import { recordGateConsent, syncAnswers, type RecordMeta } from "../lib/question-answers.mts";
 import { readStdin } from "../lib/stdin.mts";
 import { openCycle } from "../lib/workspace.mts";
-import { CURRENT_SESSION_VARIABLE, measureCurrent } from "../lib/session.mts";
+import { CURRENT_SESSION_VARIABLE, currentSessionId } from "../lib/session.mts";
 import { parseTokenAmount } from "../lib/tokens.mts";
 import { assertCurrentConfig } from "../lib/config.mts";
 import { checkEscalation, describeEscalationProblems } from "../lib/escalation.mts";
@@ -41,16 +42,16 @@ import {
   evaluate,
   hasEvidence,
   lintApproval,
+  lintManual,
   missingRequirement,
   type EvaluatedStep,
   type Evaluation,
 } from "../lib/steps/engine.mts";
-import { readLedger, readUnitLedger, unacceptedObjections } from "../lib/ledger.mts";
+import { readLedger, unacceptedObjections } from "../lib/ledger.mts";
 import {
   buildDirective,
   CLI,
   cycleArg,
-  legacyCycleMessage,
   nextCommand,
   open,
   renderDirective,
@@ -62,7 +63,6 @@ import { directiveOf, findUnits } from "../lib/steps/locate.mts";
 import { instructionPath, SKILL_STEPS } from "../lib/steps/index.mts";
 
 /** 1段階の手順書の上限（バイト）。メインの文脈に最後まで残り、往復のたびに読み直されるため */
-const MANUAL_LIMIT = 8_000;
 
 function emitDirective(directive: Directive, extra: Record<string, unknown> = {}, prefix = "", full = false): void {
   emit({ ...extra, directive }, () => `${prefix}${renderDirective(directive, { full })}`);
@@ -102,7 +102,7 @@ register({
   usage:
     "hikyaku step report <phase> <step> [<cycle>] --result done|skipped|approved|rejected|failed [--reason <理由>] [--input <答え>] [--peak <トークン数>] [--harm 高|中] [--paths <glob,...>] [--pr <URL|番号>] [--dry-run] [--json]",
   writes: true,
-  options: ["result", "reason", "input", "peak", "harm", "paths", "pr", "bp"],
+  options: ["result", "reason", "input", "peak", "harm", "paths", "pr"],
   maxOperands: 3,
   details: [
     "作業単位のディレクトリの progress.jsonl に1行追記します。報告できるのは現在地のステップと、",
@@ -245,15 +245,12 @@ function buildEvent(opened: Opened, evaluation: Evaluation, evaluated: Evaluated
   if (reason !== undefined) event.reason = reason;
   if (input !== undefined) event.input = input;
   if (definition.kind === "gate" && result === "approved") {
-    // 承認したあとに同意が要る変更が出たとき、確認として受けた承認では足りないと分かるように残す（reopens）
+    // その承認が同意だったか確認だったかを残す
     const consent = consentOf(definition, opened.ctx);
     event.approval = consent === false ? "confirm" : "consent";
     Object.assign(event, definition.records?.(opened.ctx) ?? {});
   }
 
-  if (args.flags.has("bp")) {
-    throw new HikyakuError("--bp は廃止しました", "見積もり直した予測ピークを --peak <トークン数>（380k など）で添えてください。");
-  }
   const peakRaw = flagString(args, "peak");
   if (peakRaw !== undefined) {
     if (definition.peak === undefined) throw new HikyakuError(`${definition.id} には --peak を添えられません`);
@@ -280,10 +277,8 @@ function buildEvent(opened: Opened, evaluation: Evaluation, evaluated: Evaluated
     throw new HikyakuError(`${definition.id} の done には --pr で作った PR の URL を添えてください`);
   }
 
-  const measured = measureCurrent(process.env);
-  if (measured.tokens !== undefined) event.context = measured.tokens;
-  else if (measured.reason !== undefined) event.contextUnavailable = measured.reason;
-  if (measured.sessionId !== undefined) event.session = measured.sessionId;
+  const session = currentSessionId(process.env);
+  if (session !== undefined) event.session = session;
   event.hikyaku = pluginVersion();
   return event;
 }
@@ -317,21 +312,14 @@ function readRiskDeclaration(definition: EvaluatedStep["definition"], result: St
 
 /**
  * すべてのゲートの承認の条件: そのステップで唱えた害が高の異議が片づいていること（US-1.4）。
- * ほかの作業単位の記録が壊れていれば、この単位の記録だけで確かめる（ほかの単位の決定が見えない分は
- * 片づいていない側に倒れる）。この単位の記録を読めなければ、確かめられないので受け付けない
+ * 記録を読めなければ、確かめられないので受け付けない
  */
 function assertObjectionsSettled(opened: Opened, step: string): void {
   const cycle = opened.ctx.cycle;
   if (cycle === undefined) return;
   let pending;
   try {
-    let ledger;
-    try {
-      ledger = readLedger(cycle.directory);
-    } catch {
-      ledger = readUnitLedger(cycle.directory, opened.phase);
-    }
-    pending = unacceptedObjections(ledger, opened.phase, step);
+    pending = unacceptedObjections(readLedger(cycle.directory), opened.phase, step);
   } catch (error) {
     throw new HikyakuError(
       `${step} の承認を受け付けません: 未決事項の記録を読めず、害が高の異議が片づいたかを確かめられません`,
@@ -387,8 +375,8 @@ register({
       }
       event.round = round;
     }
-    const measured = measureCurrent(process.env);
-    if (measured.sessionId !== undefined) event.session = measured.sessionId;
+    const session = currentSessionId(process.env);
+    if (session !== undefined) event.session = session;
     if (flagBoolean(args, "dry-run")) {
       emit({ dryRun: true, event }, () => `（dry-run）次の1行を追記します:\n${JSON.stringify(event)}`);
       return;
@@ -435,9 +423,8 @@ register({
     const event: ProgressEvent = { at: new Date().toISOString(), skill: opened.skill.skill, step: FEEDBACK_STEP, result: "done", reason: summary.trim() };
     const sources = splitList(flagString(args, "source") ?? "");
     if (sources.length > 0) event.sources = sources;
-    const measured = measureCurrent(process.env);
-    if (measured.tokens !== undefined) event.context = measured.tokens;
-    if (measured.sessionId !== undefined) event.session = measured.sessionId;
+    const session = currentSessionId(process.env);
+    if (session !== undefined) event.session = session;
     event.hikyaku = pluginVersion();
     const count = opened.ctx.events.filter((e) => e.skill === opened.skill.skill && e.step === FEEDBACK_STEP).length + 1;
     if (flagBoolean(args, "dry-run")) {
@@ -506,12 +493,13 @@ register({
   name: "step lint",
   summary: "ステップの定義と、スキルの指示ファイルの対応を検査する",
   usage: "hikyaku step lint [--json]",
+  options: [],
   details: [
     "プラグイン本体の開発用です。CI（check-scripts）が実行します。",
     "",
     "scripts/lib/steps/ の各ステップに skills/<skill>/steps/<id>.md があるか、",
     "定義に無い指示ファイルが残っていないかを検査します。段階ごとに手順書をまとめたスキル（サイクル・patch）では、",
-    "ステップごとの節と、1ファイルの大きさの上限を見ます。",
+    "ステップごとの節と、1ファイルの大きさ・SKILL.md と合わせた大きさの上限を見ます。",
     "gate が承認の種類（consent。確認なら false）を持つか、gate でないステップが consent / enabled を",
     "持っていないかも検査します。",
   ].join("\n"),
@@ -524,14 +512,10 @@ register({
       for (const id of new Set(duplicated)) problems.push(`${skill.skill}: ステップ ${id} が重複しています`);
       problems.push(...lintApproval(skill));
       if (skill.manual !== undefined) {
-        for (const id of ids) {
-          const file = skill.manual[id];
-          const path = join(pluginRoot(), "skills", file ?? "");
-          const text = file !== undefined && existsSync(path) ? readFileSync(path, "utf8") : "";
-          if (!text.split("\n").some((line) => line.trim() === `## ${id}`)) problems.push(`skills/${file ?? "?"} に ${id} の節（## ${id}）がありません`);
-          const size = Buffer.byteLength(text, "utf8");
-          if (size > MANUAL_LIMIT) problems.push(`skills/${file ?? "?"} が ${size} バイトです（1段階の手順書の上限は ${MANUAL_LIMIT}）`);
-        }
+        problems.push(...lintManual(skill, (file) => {
+          const path = join(pluginRoot(), "skills", file);
+          return existsSync(path) ? readFileSync(path, "utf8") : undefined;
+        }));
         continue;
       }
       for (const id of ids) {
@@ -555,6 +539,8 @@ register({
   name: "step where",
   summary: "サイクルのうち、手順の記録がある作業単位と、それぞれの次の1手を一覧する",
   usage: "hikyaku step where [<cycle>] [--root <path>] [--json]",
+  options: [],
+  maxOperands: 1,
   details: [
     "サイクルをどこから再開すればよいかを確かめるときに使います。",
     "",
@@ -562,7 +548,7 @@ register({
     "step next と同じ判定で次の1手を返します（期限が来た未決事項の注意は載せません）。",
     "",
     "記録はサイクルのブランチにコミットされるので、別のブランチで進めた手順は見えません。",
-    "v2 で作成したサイクルなら、記録を読まずに legacy に案内を返します。",
+    "v4 の手順で進められないサイクル（v2 までに作成した・v3 の経路で設計かビルドを始めた）なら、記録を読まずに legacy に案内を返します。",
   ].join("\n"),
   run: ({ args, operands }) => {
     const { config, context } = openCycle(args, operands[0]);
@@ -597,6 +583,8 @@ register({
   name: "step hook",
   summary: "Claude Code のフックから呼ばれる。stop: 手順の途中で止まろうとしたら、1回だけ続きを促す",
   usage: "hikyaku step hook stop",
+  options: [],
+  maxOperands: 1,
   details: [
     "プラグインの hooks/hooks.json が Stop フックとして呼びます。手で実行するものではありません。",
     "標準入力で Claude Code のフックの入力（JSON）を受け取ります。",

@@ -22,7 +22,7 @@ export interface DesignContext {
 }
 
 /** 設計が触れた重い領域のうち、申告（--paths）に当たっていないもの */
-export interface UndeclaredArea {
+interface UndeclaredArea {
   name: string;
   /** その領域に当たった、設計の文書が触れたパス */
   touched: string[];
@@ -32,7 +32,7 @@ export interface UndeclaredArea {
  * design の done の申告。記録の値の形が違えば欠けとして扱う（progress.jsonl の任意欄は読み込みで検査しないので、
  * 読む側で同意に倒す）
  */
-export function riskDeclaration(event: ProgressEvent): { harm?: Harm; paths?: string[] } {
+function riskDeclaration(event: ProgressEvent): { harm?: Harm; paths?: string[] } {
   const out: { harm?: Harm; paths?: string[] } = {};
   if (event.harm === "高" || event.harm === "中") out.harm = event.harm;
   const paths: unknown = event.paths;

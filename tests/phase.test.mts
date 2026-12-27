@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deriveState, isLegacyCycle, LEGACY_NOTICE, phaseLabel, suggestFor } from "../scripts/lib/phase.mts";
+import { deriveState, isLegacyCycle, LEGACY_NOTICE, legacyCycleMessage, phaseLabel, suggestFor } from "../scripts/lib/phase.mts";
 import { cycle, temporaryDirectory, write } from "./helpers.mts";
 
 test("段階: 企画・設計の文書の有無から段階と、次に作る文書を導く", (t) => {
@@ -60,4 +60,24 @@ test("段階: v4 のサイクルが残す記録（サイクル直下の progress
   }
   assert.equal(isLegacyCycle(directory), false);
   assert.equal(deriveState(directory, cycle()).phase, "planning");
+});
+
+test("段階: v4 の手順の記録があるサイクルは、build-01/ が紛れても v3 の経路とみなさない", (t) => {
+  const directory = temporaryDirectory(t);
+  write(directory, "build-01/plan.md");
+  assert.equal(isLegacyCycle(directory), true);
+  write(directory, "progress.jsonl", `${JSON.stringify({ at: "2026-01-01T00:00:00.000Z", skill: "through", step: "stories", result: "done" })}\n`);
+  assert.equal(isLegacyCycle(directory), false);
+});
+
+test("段階: v4 で進められないサイクルの案内は、作成時の版と v3 の経路の印の両方を見る", (t) => {
+  const directory = temporaryDirectory(t);
+  const context = (hikyaku: string) => ({ name: "001-test", directory, record: { hikyaku } });
+  assert.equal(legacyCycleMessage(undefined), undefined);
+  assert.equal(legacyCycleMessage(context("4.0.0")), undefined);
+  assert.equal(legacyCycleMessage(context("3.2.0")), undefined, "v3 で作って企画だけ終えたサイクルは進められる");
+  assert.match(legacyCycleMessage(context("2.9.2")) ?? "", /v2\.9\.2 で作成されています。v4 の手順では扱いません/);
+  assert.match(legacyCycleMessage(context("")) ?? "", /作成時の版が記録されていない版/);
+  write(directory, "tasklist.md");
+  assert.match(legacyCycleMessage(context("3.2.0")) ?? "", /v3 までの経路で設計かビルドを始めた.*v3 で終えてください/);
 });

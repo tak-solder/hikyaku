@@ -15,7 +15,7 @@ import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { isPatchPhase, isPhase, type Phase } from "../lib/branch.mts";
 import type { ResolvedConfig } from "../lib/config.mts";
-import { scopeFor } from "../lib/stack.mts";
+import { scopeFor } from "../lib/scope.mts";
 import { docRef, loadGuide, type DocEntry } from "../lib/docs.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { emit, table } from "../lib/output.mts";
@@ -40,7 +40,7 @@ interface Suggestion {
 /**
  * 指示の優先順。サイクルも patch も始めに context を呼ぶので、ここで届ける（#51）
  */
-export const PRECEDENCE =
+const PRECEDENCE =
   "指示の優先順: リポジトリ全体の指示（AGENTS.md・CLAUDE.md など）→ instructions.md → スキルの指示（SKILL.md と step が返す指示ファイル）。上位と食い違えば上位に従う";
 
 /** 作業単位ごとに読む永続ドキュメントの論理名と、その理由 */
@@ -84,6 +84,8 @@ register({
   name: "context",
   summary: "サイクルか patch で読むべきドキュメントの候補を返す",
   usage: "hikyaku context <through|patch-YYYYMM-slug> [<cycle>] [--root <path>] [--json]",
+  options: [],
+  maxOperands: 2,
   details: [
     "返すのは候補と、なぜ候補なのかだけです。どれが今回のスコープに関係するかは",
     "概要欄を見て判断してください。全部読む必要はありません。",

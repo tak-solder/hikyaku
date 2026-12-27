@@ -16,9 +16,9 @@ export function skipTargetOf(phase: string): ReviewerSkipTarget | undefined {
     : undefined;
 }
 
-export type ReviewerSource = "pr" | "none";
+type ReviewerSource = "pr" | "none";
 
-export interface ReviewerInput {
+interface ReviewerInput {
   phase: string;
   /** [pr] reviewers */
   reviewers: string[];
@@ -44,7 +44,7 @@ export interface ReviewerPlan {
 }
 
 /** @copilot は Copilot の login（copilot-pull-request-reviewer など）として現れる */
-export function sameReviewer(reviewer: string, login: string): boolean {
+function sameReviewer(reviewer: string, login: string): boolean {
   const a = reviewer.toLowerCase();
   const b = login.toLowerCase();
   if (a === "@copilot") return b.includes("copilot");

@@ -1,18 +1,30 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import type { OpenRecord } from "../scripts/lib/ledger.mts";
 import { FACTS_BEGIN, FACTS_END, replaceFacts } from "../scripts/commands/pr-body.mts";
 import { cli, succeeds, workspace, write } from "./helpers.mts";
 
-// pr body: PR 本文に貼る事実の節をまとめて出し、同意の決定が足りなければ止める
+// pr body: PR 本文に貼る事実の節をまとめて出す
 
-function openItem(directory: string, type: string, summary: string): string {
-  const output = succeeds(
-    directory, "ledger", "open", "through", "001", "--type", type, "--when", "merge", "--who", "user",
-    "--summary", summary, ...(type === "risk" ? ["--premises", "app.data", "--loses", "古いデータを返さない"] : []), "--json",
-  );
+const LEDGER = "docs/hikyaku/cycles/001-test/decisions.jsonl";
+
+function openItem(directory: string, summary: string, when = "merge"): string {
+  const output = succeeds(directory, "ledger", "open", "through", "001", "--when", when, "--summary", summary, "--json");
   return (JSON.parse(output) as { record: OpenRecord }).record.id;
+}
+
+const decide = (directory: string, id: string, decision: string) =>
+  succeeds(directory, "ledger", "decide", "through", id, "001", "--decision", decision, "--input", "決めた");
+
+/** 本文の、見出しから次の見出しまで */
+function sectionOf(body: string, heading: string): string {
+  const start = body.indexOf(heading);
+  if (start === -1) return "";
+  const end = body.indexOf("\n## ", start + heading.length);
+  return body.slice(start, end === -1 ? undefined : end);
 }
 
 test("pr body: 記録が無くても、差分の事実の節を目印で囲んで返す", (t) => {
@@ -45,29 +57,80 @@ test("replaceFacts: 目印の間だけを差し替え、目印が無ければ末
   assert.equal(replaceFacts("", facts), `${facts}\n`);
 });
 
-test("pr body: 同意の決定が足りなければ本文を出さずに止め、決定のあとは未決事項の節を出す", (t) => {
+test("pr body: 未決事項の節は、未解決の退け・マージの前に決める事項・期限を過ぎた事項のうち、中身のあるものだけを出す", (t) => {
   const directory = workspace(t, true);
-  const risk = openItem(directory, "risk", "キャッシュの無効化を遅らせる");
-  openItem(directory, "question", "表示の文言");
+  const sections = () => (JSON.parse(succeeds(directory, "pr", "body", "through", "001", "--json")) as { sections: { name: string }[] }).sections.map((section) => section.name);
+  assert.deepEqual(sections(), ["facts"], "記録が無ければ節を出さない");
+  const question = openItem(directory, "表示の文言");
+  const decided = openItem(directory, "決まった事項");
+  decide(directory, decided, "decided");
+  const rejected = openItem(directory, "退けた案", "now");
+  decide(directory, rejected, "rejected");
+  const resolved = openItem(directory, "作り直した案", "now");
+  decide(directory, resolved, "rejected");
+  decide(directory, resolved, "resolved");
+  // サイクルを締めるときに決める事項（記録の時刻を過去にして置く）
+  const overdue = "through.9-aaaa";
+  const record = { record: "open", at: "2026-01-01T00:00:00.000Z", id: overdue, unit: "through", type: "question", summary: "過ぎた問い", when: "close", who: "user" };
+  writeFileSync(join(directory, LEDGER), `${JSON.stringify(record)}\n`, { flag: "a" });
 
-  const refused = cli(directory, "pr", "body", "through", "001");
-  assert.equal(refused.status, 2);
-  assert.match(refused.stdout, new RegExp(`ユーザーの決定がありません（${risk.replace(".", "\\.")}）`));
-  assert.doesNotMatch(refused.stdout, /## 受け入れたリスク/);
+  let body = succeeds(directory, "pr", "body", "through", "001");
+  assert.deepEqual(sections(), ["facts", "ledger"]);
+  assert.match(sectionOf(body, "## 未解決の退け"), new RegExp(`- ${rejected.replace(".", "\\.")}: 退けた案`));
+  assert.doesNotMatch(sectionOf(body, "## 未解決の退け"), /作り直した案/);
+  const before = sectionOf(body, "## マージの前に決める事項");
+  assert.match(before, new RegExp(`- ${question.replace(".", "\\.")}: 表示の文言（決める人: ユーザー）`));
+  assert.doesNotMatch(before, /決まった事項|過ぎた問い/);
+  assert.doesNotMatch(body, /## 期限を過ぎた事項/, "締める前の close の事項は、まだ過ぎていない");
+  assert.ok(body.indexOf("## 未解決の退け") < body.indexOf("## マージの前に決める事項"));
 
-  succeeds(directory, "ledger", "decide", "through", risk, "001", "--decision", "consented", "--by", "user", "--input", "同意する");
-  const body = succeeds(directory, "pr", "body", "through", "001");
-  assert.match(body, /## 受け入れたリスク（マージの前の同意）/);
-  assert.match(body, /## マージの前に決める事項\n\n- .*表示の文言/);
-  // ledger pr-section と同じ中身
-  assert.ok(body.includes(succeeds(directory, "ledger", "pr-section", "through", "001").trim()));
+  // サイクルを閉じると、close の事項は期限を過ぎる
+  const cycles = join(directory, "docs/hikyaku/cycles.md");
+  writeFileSync(cycles, readFileSync(cycles, "utf8").replace("| test | active", "| test | closed"));
+  body = succeeds(directory, "pr", "body", "through", "001");
+  assert.match(sectionOf(body, "## 期限を過ぎた事項"), /- through\.9-aaaa: 過ぎた問い（いつ: close・決める人: ユーザー）/);
+});
+
+test("pr body: 以前の版の、マージの前の同意を待つ記録（merge@ の risk・異議）は、本文を止めず、節にも出さない", (t) => {
+  const directory = workspace(t, true);
+  const at = "2026-01-01T00:00:00.000Z";
+  const legacy = [
+    { record: "open", at, id: "through.1-aaaa", unit: "through", type: "risk", summary: "キャッシュの無効化を遅らせる", when: "merge@through", who: "user", premises: ["app.data"], loses: "古いデータを返さない" },
+    { record: "open", at, id: "through.2-bbbb", unit: "through", type: "objection", summary: "個人データをログに残す", when: "merge@through", who: "user", harm: "高", exceedsCeiling: true },
+    { record: "decide", at, id: "through.2-bbbb", unit: "through", decision: "consented", by: "user", input: "進める" },
+  ];
+  writeFileSync(join(directory, LEDGER), legacy.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  const result = cli(directory, "pr", "body", "through", "001");
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stdout, /受け入れたリスク|マージの前に決める事項|キャッシュの無効化|個人データ/);
+  // 決定の無いユーザーの事項としては、一覧に残る（G10 が尋ね、cycle close が止める）
+  const list = JSON.parse(succeeds(directory, "ledger", "list", "001", "--json")) as { open: { id: string }[] };
+  assert.deepEqual(list.open.map((item) => item.id), ["through.1-aaaa"]);
 });
 
 test("pr body: issue への参照を本文の末尾に置く", (t) => {
   const directory = workspace(t, true);
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n\n[external]\ntarget = "github"\n');
   succeeds(directory, "cycle", "link", "001", "--external", "https://github.com/o/r/issues/12");
-  openItem(directory, "question", "表示の文言");
+  openItem(directory, "表示の文言");
   // サイクルの PR は1本で、マージするとサイクルが閉じるので、issue も閉じる
   assert.match(succeeds(directory, "pr", "body", "through", "001").trim(), /表示の文言[^]*\n\nCloses #12\n<!-- \/hikyaku:facts -->$/);
+});
+
+test("replaceFacts: 目印の片方だけが残っていれば、差し替えずに止める（間の人の文章を消さない）", () => {
+  const facts = `${FACTS_BEGIN}\n新しい事実\n${FACTS_END}`;
+  // 始まりだけ残った本文の末尾に足すと、次の差し替えが、残った始まりから新しい終わりまで（人の文を含む）を消す
+  assert.throws(() => replaceFacts(`${FACTS_BEGIN}\n古い事実\n\n人が足した文\n`, facts), /片方/);
+  assert.throws(() => replaceFacts(`古い事実\n${FACTS_END}\n\n人が足した文\n`, facts), /片方/);
+  assert.throws(() => replaceFacts(`${FACTS_END}\n人が足した文\n${FACTS_BEGIN}\n`, facts), /片方/, "終わりが始まりより前にしか無い");
+});
+
+test("pr body: --dry-run では git の除外に足さない", (t) => {
+  const directory = workspace(t, true);
+  const exclude = spawnSync("git", ["rev-parse", "--git-path", "info/exclude"], { cwd: directory, encoding: "utf8" }).stdout.trim();
+  const lines = () => spawnSync("cat", [exclude], { cwd: directory, encoding: "utf8" }).stdout.split("\n").filter((line) => line === "/.tmp/hikyaku-pr-*.md");
+  succeeds(directory, "pr", "body", "through", "001", "--dry-run");
+  assert.equal(lines().length, 0);
+  succeeds(directory, "pr", "body", "through", "001");
+  assert.equal(lines().length, 1);
 });

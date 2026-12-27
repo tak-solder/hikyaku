@@ -13,6 +13,7 @@ register({
   name: "feedback export",
   summary: "Hikyaku へのフィードバックを、中身を含まない記録から書き出す",
   usage: "hikyaku feedback export [--root <path>] [--dry-run] [--json]",
+  options: [],
   writes: true,
   details: [
     `{HIKYAKU_ROOT}/${FEEDBACK_DIR}/{YYYYMMDD}.md に書き出します（同じ日に既にあれば {YYYYMMDD}-2.md など。`,

@@ -1,22 +1,18 @@
-/** external sync / ref — サイクルの GitHub issue の起票と、PR からの参照 */
+/** external sync — サイクルの GitHub issue の起票 */
 
-import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { promisify } from "node:util";
 import { flagBoolean } from "../lib/args.mts";
-import { isPhase, type Phase } from "../lib/branch.mts";
-import { assertCurrentConfig, checkExternalTarget, EXTERNAL_TARGETS, type ExternalTarget, type ResolvedConfig } from "../lib/config.mts";
+import { assertCurrentConfig, EXTERNAL_TARGETS, type ExternalTarget, type ResolvedConfig } from "../lib/config.mts";
 import { cyclesPath, loadCycles, renderCyclesFile } from "../lib/cycles.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { emit, warn } from "../lib/output.mts";
 import { repoRelative } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
-import { cycleRefLine, formatRef, refNumber } from "../lib/refs.mts";
+import { formatRef, refNumber } from "../lib/refs.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
 import { originUrl } from "../lib/git.mts";
-import { ghRest, githubRepositoryOf, isGraphqlUnavailable } from "../lib/github.mts";
-
-const run = promisify(execFile);
+import { ghFailure } from "../lib/gh-failure.mts";
+import { ghRest, githubRepositoryOf, hasGh, isGraphqlUnavailable, run } from "../lib/github.mts";
 
 const FOOTER = [
   "---",
@@ -74,16 +70,6 @@ async function projectionOf(config: ResolvedConfig, ctx: CycleContext): Promise<
   };
 }
 
-/** gh CLI が使えるか */
-async function hasGh(cwd: string): Promise<boolean> {
-  try {
-    await run("gh", ["--version"], { cwd, timeout: 10_000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function repoArgs(repo: string | undefined): string[] {
   return repo === undefined ? [] : ["--repo", repo];
 }
@@ -92,6 +78,8 @@ register({
   name: "external sync",
   summary: "サイクルの GitHub issue を作成・更新する（片方向投影）",
   usage: "hikyaku external sync [<target>] [<cycle>] [--root <path>] [--dry-run]",
+  options: [],
+  maxOperands: 2,
   writes: true,
   details: [
     "**マスターは常にファイル側です。** issue は可視化のためのビューにすぎず、",
@@ -102,7 +90,8 @@ register({
     "サイクルの手順が、サイクルを閉じる前（pr のステップ）に1回呼び、サイクルの PR がこの issue を参照します。",
     "",
     "参照は作成後に cycles.md の外部列へ自動で記録します。既に記録があれば、その issue の",
-    "タイトルと本文を更新します。",
+    "タイトルと本文を更新します。外部列に issue の番号を読めない値（GitHub 以外の URL やメモ）があれば、",
+    "上書きしないよう、作らずに知らせます（applied: false、reason が ref-unreadable）。",
     "",
     "target を省略すると .hikyaku.config の [external] target を使います。",
     "",
@@ -117,12 +106,11 @@ register({
   ].join("\n"),
   run: async ({ args, operands }) => {
     const explicit = operands[0];
-    if (explicit === "asana") checkExternalTarget(explicit, "target");
     const isTarget = explicit !== undefined && (EXTERNAL_TARGETS as readonly string[]).includes(explicit);
     const cycleKey = isTarget ? operands[1] : explicit;
 
     const { config, context: ctx } = openCycle(args, cycleKey);
-    // サイクル設定に廃止したキー（target = "asana" など）が残っていれば、ルートの設定に戻って起票しない
+    // サイクル設定に v2 以前の設定（target = "asana" など）が残っていれば、ルートの設定に戻って起票しない
     assertCurrentConfig(config);
     const target = (isTarget ? explicit : config.external.target) as ExternalTarget;
 
@@ -135,6 +123,21 @@ register({
 
     const projection = await projectionOf(config, ctx);
     const dryRun = flagBoolean(args, "dry-run");
+
+    // 外部列に人が書いた値（GitHub 以外の URL やメモ）を、新しい issue の参照で上書きしない
+    if (projection.existing.trim() !== "" && refNumber(projection.existing) === undefined) {
+      const message = `cycles.md の外部列の値（${projection.existing}）から issue の番号を読めないので、issue を作りません`;
+      warn(message);
+      emit({ target, cycle: ctx.name, applied: false, reason: "ref-unreadable", ref: projection.existing, projection }, () =>
+        [
+          `${ctx.name} → ${target}  skipped  ${message}`,
+          "この値を残すなら、何もしなくて構いません。issue を起票するなら、cycles.md の外部列を空にしてから、もう一度実行してください。",
+          "既にある issue を使うなら: hikyaku cycle link --external <issueのURL>",
+        ].join("\n"),
+      );
+      return;
+    }
+
     const gh = !dryRun && (await hasGh(config.repoRoot));
 
     if (!gh) {
@@ -164,6 +167,7 @@ register({
 
     let action: "created" | "updated";
     let ref = projection.existing;
+    let stage = "gh issue";
     try {
       const number = refNumber(projection.existing);
       // gh issue は GraphQL を使う。GraphQL が使えない環境（Claude Code のセッションなど）では REST で書く
@@ -171,6 +175,7 @@ register({
       const fields = { title: projection.title, body: projection.body };
       if (number === undefined) {
         try {
+          stage = "gh issue create";
           const { stdout } = await run(
             "gh",
             ["issue", "create", "--title", projection.title, "--body", projection.body, ...repoArgs(config.external.githubRepo)],
@@ -179,12 +184,18 @@ register({
           ref = formatRef(stdout.trim().split("\n").pop() ?? "", "issue");
         } catch (error) {
           if (!isGraphqlUnavailable(error)) throw error;
+          stage = "gh api issues";
           const created = await ghRest(config.repoRoot, `repos/${repo}/issues`, { method: "POST", fields });
-          ref = formatRef(String(created?.html_url ?? ""), "issue");
+          ref = formatRef(typeof created?.html_url === "string" ? created.html_url : "", "issue");
+        }
+        // 参照を読めない応答を「作った」として記録しない（外部列が空になり、次の実行でもう1つ作る）
+        if (refNumber(ref) === undefined) {
+          throw new HikyakuError("issue を作る呼び出しの応答から、issue の URL を読めません（GitHub の issue の一覧で、作られたかを確かめてください）");
         }
         action = "created";
       } else {
         try {
+          stage = "gh issue edit";
           await run(
             "gh",
             ["issue", "edit", number, "--title", projection.title, "--body", projection.body, ...repoArgs(config.external.githubRepo)],
@@ -192,14 +203,17 @@ register({
           );
         } catch (error) {
           if (!isGraphqlUnavailable(error)) throw error;
+          stage = "gh api issues";
           await ghRest(config.repoRoot, `repos/${repo}/issues/${number}`, { method: "PATCH", fields });
         }
         action = "updated";
       }
     } catch (error) {
-      const message = error instanceof Error ? (error.message.split("\n")[0] ?? error.message) : String(error);
-      warn(`サイクルの issue の起票に失敗しました: ${message}`);
-      emit({ target, cycle: ctx.name, applied: false, reason: "failed", action: "failed", ref: message }, () =>
+      // 原因は gh の stderr にある。エラーの1行目はコマンド行（issue の本文を含む）なので出さない
+      const failure = ghFailure(stage, error);
+      const message = failure.error;
+      warn(`サイクルの issue の起票に失敗しました（${failure.stage}）: ${message}`);
+      emit({ target, cycle: ctx.name, applied: false, reason: "failed", action: "failed", stage: failure.stage, ref: message }, () =>
         `${ctx.name} → github  failed  ${message}`,
       );
       return;
@@ -216,46 +230,5 @@ register({
     emit({ target, cycle: ctx.name, applied: true, action, ref }, () =>
       [`${ctx.name} → github  ${action}  ${ref}`, "", "参照は cycles.md の外部列に記録しました。"].join("\n"),
     );
-  },
-});
-
-register({
-  name: "external ref",
-  summary: "PR 本文に入れるサイクルの issue への参照行を生成する",
-  usage: "hikyaku external ref <phase> [<cycle>] [--root <path>]",
-  details: [
-    "サイクルの issue が記録されているとき、PR から issue へリンクするための1行を返します。",
-    "",
-    "  through（サイクル）  Closes #{サイクルの issue}（サイクルの PR は1本で、マージでサイクルも issue も閉じる）",
-    "  その他               Refs #{サイクルの issue}（閉じない）",
-    "",
-    "GitHub のクローズキーワードは `#12` か URL しか解釈しないため、Markdown リンク",
-    "ではなく素の番号で出します（リンクだけ張られて issue が閉じない事故を防ぐため）。",
-    "",
-    "参照がまだ記録されていない、または target が none の場合は空を返します。",
-    "PR 本文にリンクが無いこと自体は問題ではないので、エラーにはしません。",
-    "",
-    "**issue が閉じても完了判定には使いません。** 判定は常にリポジトリの記録（cycles.md の status と progress.jsonl）です。",
-  ].join("\n"),
-  run: ({ args, operands }) => {
-    const phaseRaw = operands[0];
-    if (phaseRaw === undefined || !isPhase(phaseRaw)) {
-      throw new HikyakuError(
-        "フェーズを指定してください",
-        "使用できる値: through | patch-YYYYMM-slug",
-      );
-    }
-    const phase: Phase = phaseRaw;
-    const { config, context: ctx } = openCycle(args, operands[1]);
-    assertCurrentConfig(config);
-
-    // ファイルへのローカルリンクのような、外部への参照でない値は出さない
-    const line = cycleRefLine(config.external.target, ctx.record.external, phase);
-    if (line === "") {
-      emit({ line: "", target: config.external.target }, () => "");
-      return;
-    }
-
-    emit({ line, target: config.external.target, phase, cycle: ctx.name }, () => line);
   },
 });

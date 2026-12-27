@@ -18,7 +18,7 @@ export type Phase =
   | `patch-${string}`;
 
 /** サイクルに属さないフェーズ。ブランチ名は {prefix}{sep}{phase} になる。init はワークスペースの初期化 */
-export const CYCLELESS_PHASES = ["init"] as const;
+const CYCLELESS_PHASES = ["init"] as const;
 
 /** through はサイクル（企画から CLOSE までを1つのセッションと1本の PR で行う）の作業単位 */
 export const FIXED_PHASES = ["init", "through"] as const;
@@ -36,7 +36,7 @@ export function isCyclelessPhase(phase: string): boolean {
  */
 const PATCH_PHASE = /^patch-(\d{4}(?:0[1-9]|1[0-2]))-([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 
-export interface PatchId {
+interface PatchId {
   /** YYYYMM */
   month: string;
   slug: string;

@@ -16,7 +16,7 @@ import { markdownSection } from "./traceability.mts";
 export const draftPath = (phase: string): string => `.tmp/hikyaku-pr-${phase}.md`;
 
 const ITEM = /^\s*[-*]\s+\[[ xX]\]\s+(P-\d+\.\d+)\s*[:：]/;
-export const AGREED_TEXT_HEADING = "同意する文面";
+const AGREED_TEXT_HEADING = "同意する文面";
 
 export function readDraft(repoRoot: string, phase: string): string | undefined {
   const path = join(repoRoot, draftPath(phase));

@@ -52,13 +52,13 @@ const CATEGORIES: Category[] = [
   },
 ];
 
-export interface SecuritySignal {
+interface SecuritySignal {
   title: string;
   /** 場所と当たった語（区分ごとに数件） */
   evidence: string[];
 }
 
-export interface SecurityJudgement {
+interface SecurityJudgement {
   /** 専任のレビューを起動するか */
   required: boolean;
   signals: SecuritySignal[];
@@ -69,6 +69,14 @@ export interface SecurityJudgement {
 
 const EVIDENCE_LIMIT = 3;
 const PROSE = /\.(md|mdx|rst|adoc)$/i;
+
+/**
+ * 一致の最初の語。一致の全体は出さない: `SELECT … FROM` のように間を任意の文字で埋める語は、
+ * 行の中身（秘密情報を含みうる）ごと一致する。最初の語は、どの語でも判定の語そのものになる
+ */
+function matchedWord(matched: string): string {
+  return (/[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)*/u.exec(matched)?.[0] ?? "").slice(0, 20);
+}
 
 /** 差分だけから当たる区分 */
 export function diffSignals(files: Pick<FactFile, "path" | "from" | "kind">[], hunks: FileHunks[]): SecuritySignal[] {
@@ -85,7 +93,7 @@ export function diffSignals(files: Pick<FactFile, "path" | "from" | "kind">[], h
       for (const line of hunk.lines) {
         const match = category.line?.exec(line.text) ?? (takesInput ? category.lineWithInput?.exec(line.text) : null);
         if (match === null || match === undefined) continue;
-        evidence.push(`${hunk.path}:${line.line}${line.side === "-" ? "（削除）" : ""} ${match[0].slice(0, 20).trim()}`);
+        evidence.push(`${hunk.path}:${line.line}${line.side === "-" ? "（削除）" : ""} ${matchedWord(match[0])}`.trimEnd());
         break; // 1ファイル1件で足りる
       }
     }

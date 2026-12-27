@@ -126,22 +126,16 @@ test("step report: 記録して次の1手を返す。--dry-run では書かな�
   assert.equal(event?.["step"], "stories");
   assert.equal(event?.["result"], "done");
   assert.equal(typeof event?.["hikyaku"], "string");
-  assert.match(String(event?.["contextUnavailable"]), /CLAUDE_CODE_SESSION_ID/, "計測できないときは推測せず、理由を残す");
+  assert.equal(event?.["session"], undefined, "セッションが分からなければ書かない");
 });
 
-test("step report: 報告した時点のセッションとコンテキストを記録する", (t) => {
+test("step report: 報告した時点のセッションを記録し、コンテキストは測らない", (t) => {
   const directory = started(t);
   write(directory, STORIES, STORIES_BODY);
-  const home = temporaryDirectory(t);
-  const line = (id: string, context: number) => JSON.stringify({
-    type: "assistant", sessionId: "s-1", cwd: "/repo", isSidechain: false, timestamp: "2026-10-23T00:00:00Z",
-    message: { id, model: "claude-opus-5-5", usage: { input_tokens: context, output_tokens: 10 } },
-  });
-  write(home, "projects/-repo/s-1.jsonl", `${line("a", 120_000)}\n${line("b", 420_000)}\n`);
-  reportWith(directory, { CLAUDE_CONFIG_DIR: home, CLAUDE_CODE_SESSION_ID: "s-1" }, "stories", "--result", "done");
+  reportWith(directory, { CLAUDE_CODE_SESSION_ID: "s-1" }, "stories", "--result", "done");
   const last = events(directory).at(-1);
-  assert.equal(last?.["context"], 420_000);
   assert.equal(last?.["session"], "s-1");
+  assert.equal(last?.["context"], undefined);
   assert.equal(last?.["contextUnavailable"], undefined);
 });
 
@@ -323,16 +317,14 @@ test("step lint: gate に escalates を付けた定義を問題として返す",
   assert.deepEqual(problems, ["synthetic: ゲート G は escalates を持てません（failed を報告しないため）"]);
 });
 
-test("step lint: 承認の種類の無い gate と、gate でないステップの consent・reworks を問題として返す", () => {
+test("step lint: 承認の種類の無い gate と、gate でないステップの consent を問題として返す", () => {
   const problems = lintApproval({ skill: "synthetic", steps: [
     { id: "a", kind: "run", title: "t", consent: false },
     { id: "G", kind: "gate", title: "t" },
-    { id: "H", kind: "gate", title: "t", consent: false, reworks: "missing" },
   ] });
-  assert.equal(problems.length, 3, problems.join("\n"));
+  assert.equal(problems.length, 2, problems.join("\n"));
   assert.match(problems[0] ?? "", /a は gate でないのに consent を持っています/);
   assert.match(problems[1] ?? "", /ゲート G が承認の種類（consent）を持っていません/);
-  assert.match(problems[2] ?? "", /ゲート H の reworks（missing）が、それより前の run ステップではありません/);
 });
 
 test("step: 予測ピークが必須のステップの done には --peak が要り、記録に残る", (t) => {
@@ -345,9 +337,6 @@ test("step: 予測ピークが必須のステップの done には --peak が要
   const missing = reportDesign();
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /--peak/);
-  const retired = reportDesign("--bp", "3");
-  assert.equal(retired.status, 1);
-  assert.match(retired.stderr, /--bp は廃止/);
   const invalid = reportDesign("--peak", "big");
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /トークン数で指定/);

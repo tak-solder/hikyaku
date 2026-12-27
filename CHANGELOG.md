@@ -40,6 +40,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **init**: 既存文書の振り分けを、組み込みの読み取り専用のエージェントに任せる。登録する設計ドキュメントが無いリポジトリでは、確認を1回にまとめる
 - **`constraints`**: 実装の方式そのものは昇格させない（別の方式に作り替えても守る決まりに限る。方式は `overview`）
 - **範囲を削る・先送りする提案**: 「今回やり切る」案を、所要と危険つきで並べる
+- **すべてのコマンド**: 知らないオプションと余分な位置引数を拒む（以前は、宣言の無いコマンドが打ち間違いを黙って無視した）
+- **設計の同意（G4）の判定**: 「運用する人の行動を変えること」「受け入れる危険」を、箇条書きの書き方（字下げ・番号付き・小見出しの下・段落だけ）によらず読む。設計が挙げた `Q<番号>` は、`questions.md` に答えがあるときだけ尋ねた扱いにする（`2026Q4` や `FAQ3` は番号と読まない）
+- **受け入れ基準の行**: 番号を太字にした行（`- [ ] **US-1.2**: …`）も基準として読む。`US-N.M` を含むチェックボックスの行が基準として読めないときは、stories の完了を拒む
+- **`build input`**: 始めたビルドの控えがあるとき（基準のコミットから進んでいてビルドの記録があるか、答えがある）、実行の記録を読めなくても作り直さずに止まり、`--resume` か `--continuing` を案内する
+- **`external sync`**: 外部列に番号を読めない値があると、issue を作らずに `reason: "ref-unreadable"` を返す。失敗の理由は gh の出力から取り、`stage` を付ける
+- **`pr body --draft`・`pr update-body --facts`**: 事実の節の目印が片方だけ残っている本文は、差し替えずに止まる
+- **セキュリティ専任レビューの根拠**: 一致した行の先頭ではなく、一致の最初の語だけを出す（行の中身が写らないように）
+- **`init` の除外設定の検査**: サイクルの文書と記録を実際に除外する行だけを、ファイルと行番号つきで示す
+- **`cycle new`・`cycle close` の日付**: UTC ではなくローカルの日付を記録する
+- **`step lint`**: 手順書の大きさの報告をファイルごとに1回にし、SKILL.md と合わせた上限も検査する
+- **`progress.jsonl`**: セッションの文脈の実測（`context`・`contextUnavailable`）を書かない（読む処理が無かった）
+- **ビルドの2回目のレビュー**: 残すと害が成果物に残る指摘（`userRisk`）は、重要度によらず `:レビュー` の停止に入る。残すには、答えに同意の在処が要る
+- **patch のビルド**: 危険が残る指摘を受け入れる答えに、同意の在処（合意の「同意する文面」か、constraints・ADR の「受け入れたこと」）が要る。合意に無い危険は、P1 を取り直して文面に足す
+- **`pr create`**: `--base` を省ける（既定は `pr base` と同じ値）。サイクル・patch・init の手順から、`pr base` の値を写す1手を外した
+- **`ledger decide`**: `--input`（ユーザーの答え）が必須。`--by` は省ける
+- **ゲートの承認**: 決定の記録を読めなければ、常に承認を拒む（以前は、自分の作業単位のファイルだけを読んで通すことがあった）
+- **v2 以前の設定と置き場**（`doc_root`・`issue_backend`・`bp_max`・`[bp_actual]`・`[context]` の旧キー・Asana・`{HIKYAKU_ROOT}/.hikyaku.config`・`bp-guide/`）: キーごとの移行手順ではなく、「先に v3 に更新する」という1つの案内で止まる。`config validate --json` では kind `retired` の1件にまとまる（`legacy` は無い）
+- **版の検査（開発用の CI）**: `workflows/` の変更でも、`plugin.json` の `version` の更新を求める
 
 ### Removed
 
@@ -47,14 +65,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **conductor**: `/hikyaku:conductor` と、監督・子セッション（`claude -p`）でサイクルを進める経路。`hikyaku conductor …` の全コマンド、設定 `[conductor]`
 - **プロファイル**: `profile`・`--profile` と、確認のゲート（G2・G3・G6・G7・G8）、設定 `*_gate`・`*_review`（`security_review` は残る）・`retrospective`・`validate`
 - **Codex でのレビューと `[review]`**: `review resolve` / `run` / `action` / `findings` と、`[review]` の `provider`・`max_rounds`・`auto_fix`・`timeout`・モデルの指定、環境変数 `HIKYAKU_REVIEW_PROVIDER`。`[review.security] triggers` は残る
-- **事後同意**: `[consent] deferred`、`[app] merge_gate`、`ledger object --defer`、`step report --loses`
+- **事後同意**: `[consent] deferred`、`[app] merge_gate`、`ledger object --defer`、`step report --loses`、`ledger consent-list`、PR 本文の「受け入れたリスク（マージの前の同意）」の節。pr のステップと `pr body` は、`merge@…` の risk・異議の決定を確かめない
 - **安全でない分割とスタック**: `[data_integrity]`、`pr base`・`branch verify` の `stackedOn`
 - **スパイクのサイクル**: `cycle new --spike`、`spike record`
 - **予測ピークの見積もりのガイド**: `/hikyaku:token-guide`、`tokens guide` / `stamp` / `estimate` / `history` / `session`、`{HIKYAKU_ROOT}/token-guide/`、`[context] estimate_ratio`・`merge_ratio`
 - **振り返りと、記録から候補を集める仕組み**: `promotions`、`rules candidates`、`[rules]`、`[metrics]`、`feedback export` の upstream の節
 - **サイクルに属す patch**: `patch start` / `patch resolve` の `--cycle`、patch の同意ゲートと `handoff.md`
 - **エージェント**: `doc-reviewer`・`code-architect`・`cycle-scanner`・`implementer`・`doc-triager`、設定 `[agents] cycle_scanner`
-- **CLI**: `next`、`tasklist`、`gate brief G8`、`ledger return-draft`・`ledger conductor-answer`・`ledger answers`、`ledger pr-section` と `ledger consent-list` の `--all`、`pr ready --for-merge`、`step` の `--skill`・`--findings`・`--adopted`、`start plan|architect|build-NN|close`、グローバルオプション `--cwd`、`doctor` の settings の ask / deny の照合
+- **CLI**: `next`、`tasklist`、`gate brief G8`、`ledger return-draft`・`ledger conductor-answer`・`ledger answers`、`pr ready --for-merge`、`step` の `--skill`・`--findings`・`--adopted`、`start plan|architect|build-NN|close`、グローバルオプション `--cwd`、`doctor` の settings の ask / deny の照合
+- **CLI（使われていなかったもの）**: `docs scaffold`、`patch resolve`（`patch start --dry-run` が同じ値を返す）、`--no-fetch`（何もしていなかった）、`step report --bp` の廃止の案内、`start through --json` の `fit.notices`（常に空）
+- **手順から呼ばれないコマンド**: `ledger pr-section`・`ledger premises`（同じ節は `pr body` が出す。宣言の変更は `validate --base <ref>` でも見られる）、`ledger show`（`ledger list --all` か `decisions.jsonl` を読む）、`pr title`（`pr create` が付ける）、`session title`（`start through`・`patch start` が返す）、`external ref`（`pr body` が入れる）、`revisits`（`start through` が示す）
+- **`ledger open`・`ledger decide` の、手順が使わない値**: `ledger open` の `--type risk|objection|provisional`・`--who ai:<フェーズ>`・`--when phase:<フェーズ>`・`--when` の `@<作業単位>`・`--premises`・`--loses`・`--harm`・`--ask`、`ledger decide` の `--by ai:<フェーズ>`・`--reason`。記録できるのは、ユーザーが決める未決の事項だけ。以前の版の記録は読める
+- **`areas dormant` と設定 `[areas]`**: v4 の手順のどこからも呼ばれていなかった
+- **JSON の重複した欄**: `pr base` の `baseBranch`、`branch verify` の `startPoint`・`prBase`、`start through` の `branch.prBase`、`patch start` の `baseBranch`（どれも、残した欄と同じ値）
+- **v2 以前の設定の読み替えとキーごとの案内**: `doc_root` を `hikyaku_root` として読み替えない。Asana 専用の案内も無い
 
 ### Fixed
 
@@ -63,6 +87,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **`ledger decide`**: 1つの答えで決まる未決の事項を、ID をカンマで並べて1回で記録できる
 - **設定ファイル**: 同じテーブル（`[pr]` など）を2回書いたらエラーにする
 - **`pr create`**: いまの HEAD を含む PR がマージ済みなら、作らずに返す
+- **`pr create`**: 認証切れや未 push の失敗でも Draft を外して作り直していた。作り直すのは、API が Draft 非対応を返したときだけにした。フォークから出た同名ブランチの PR を、既存の PR と取り違えない。失敗時の案内に PR の本文を含むコマンド行を出さない
+- **ビルドの Workflow**: 検証が落ちたあとの直しで残った判断が、報告から消えていた。変えたファイルの無いビルドで、検証役が作業ツリー全体をコミットしうる指示になっていた。並行するビルドの再開で、答えを受けた報告が欠け、返し終えた報告が繰り返されていた
+- **`cycle close`・`cycle link`・`cycle depends`**: cycles.md に同じ ID の行が2つあると、別のサイクルの行まで書き換えていた。`validate` が ID の重複を報告する
+- **`--keep-branch`・`--facts`**: 後ろの位置引数を値として食べていた
+- **`step next`・`step report`**: v3 の経路で設計かビルドを始めたサイクルで止まらなかった（止めていたのは `start through` だけ）
+- **`validate`**: 依存を slug やディレクトリ名で書いた循環を見逃していた
+- **境界と重い領域の照合**: 設計が `src/a.ts:40` や `src/(group)/page.tsx` の形で書いたパスを拾わなかった
+- **G1 の提示**: `**回答**:` の次の行から答えを書いた問いを、未回答と示していた
+- **`docs review`**: constraints のコードブロックの中の `##` を項目と読み、同じ見出しの項目の本文を取り違えていた
+- **基準ごとの確認の「未達」**: バッククォートで囲んだテスト名に「未達」を含むだけの行を、未達と読んでいた。囲んでいない「未達」は、どこにあっても未達と読む。`build criteria --record` は、先頭以外に「未達」を書いた記録を拒む
+- **設定ファイル**: 範囲外の Unicode エスケープ（`"\UFFFFFFFF"`）でスタックトレースが出ていた
+- **`cycle new` が書く cycles.md の「依存」の説明**: v3 の判定のままだった
 
 ### Migration
 
@@ -73,6 +109,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **設定ファイルに同じテーブルが2回あると、エラーで止まります。** `hikyaku config validate` が行を示すので、1つにまとめてください
 - **Workflow の許可**: 初めてのビルドで、Claude Code が `hikyaku:build` の起動の許可を求めます。`permissions.allow` に `Workflow(hikyaku:build)` を足すと尋ねられません。使えない環境では自動で Agent ツールに切り替わります
 - **CLI を自分のスクリプトから呼んでいる場合**は、無くなったコマンドとオプションを [移行ガイド](docs/migration/v3-to-v4.md#無くなったコマンド) で確かめてください
+- **設計が `Q<番号>` を挙げているのに、その答えが `questions.md` に無いサイクル**は、次の design の報告で G4（設計の同意）が返ります。答えを `questions.md` に書くか、G4 で同意してください
+- **受け入れ基準の番号をバッククォートや角括弧で囲んでいる、番号付きリストで書いているサイクル**は、stories の完了が拒まれます。`- [ ] US-1.2: …` の形に直してください
+- **cycles.md の外部列に、GitHub の issue 以外の値を手で入れているサイクル**は、`external sync` が issue を作らなくなります。issue を作るなら、列を空にしてください
+- **ビルドを別のセッションで続けるとき**は、`build input` に `--continuing` を付けてください。始め直すなら `.tmp/hikyaku-build-<unit>.json` を消します
+- **v2 以前から v4 へは、直接は更新できません。** 先に v3 に更新して移行を終えてください（[v2 → v3](docs/migration/v2-to-v3.md)）
+- **`[areas] dormant_days` は、残っていても止まりません。** 警告が出るので、ルートの設定は `hikyaku config migrate` で消してください
+- **以前の版で、マージの前の同意に回したリスク（`merge@…`）で決定の無いもの**は、PR の節には出ず、G10 で尋ねられます
+- **進行中のビルド**は、再開すると、2回目のレビューの危険と patch の受け入れで新しく止まることがあります
 
 ## [3.3.4]
 

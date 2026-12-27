@@ -8,6 +8,8 @@
  * パターンは既定値を持ち、[diff] で置き換えられる（足し合わせない）。
  */
 
+import { globToRegExp } from "./glob.mts";
+
 /** 数えない生成物の既定パターン */
 export const DEFAULT_DIFF_EXCLUDE: string[] = [
   // ロックファイル
@@ -142,26 +144,7 @@ export interface DiffPatterns {
  * ディレクトリ、`*` は `/` をまたがない任意の文字列、`?` は `/` 以外の1文字。
  */
 export function pathPatternToRegExp(pattern: string): RegExp {
-  let source = "";
-  for (let index = 0; index < pattern.length; index += 1) {
-    const char = pattern[index] as string;
-    if (char === "*" && pattern[index + 1] === "*") {
-      if (pattern[index + 2] === "/") {
-        source += "(?:.*/)?";
-        index += 2;
-      } else {
-        source += ".*";
-        index += 1;
-      }
-    } else if (char === "*") {
-      source += "[^/]*";
-    } else if (char === "?") {
-      source += "[^/]";
-    } else {
-      source += char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-    }
-  }
-  return new RegExp(`^${source}$`);
+  return globToRegExp(pattern, "path");
 }
 
 export function matchesPathPattern(pattern: string, path: string): boolean {

@@ -6,6 +6,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import {
+  consentDecided,
   readLedger,
   unacceptedObjections,
   type DecideRecord,
@@ -64,6 +65,23 @@ test("unacceptedObjections: ユーザー以外の決定では片づかず、最�
 
 test("unacceptedObjections: ユーザーが選択を改めた decided で片づく（解釈）", () => {
   assert.deepEqual(ids(unacceptedObjections(ledgerOf([open("a"), [decide("a", { decision: "decided" })]]), "through", "G4")), []);
+});
+
+test("consentDecided: ユーザーの consented / decided / resolved を決定として数え、高の異議は受け入れの言葉の無い consented を数えない", () => {
+  const judged = (o: OpenRecord, ...ds: DecideRecord[]) => consentDecided({ open: o, decisions: ds, latest: ds[ds.length - 1] });
+  const question = open("q", { type: "question", harm: undefined, premises: undefined });
+  assert.equal(judged(question), false);
+  for (const decision of ["consented", "decided", "resolved"] as const) assert.equal(judged(question, decide("q", { decision })), true, decision);
+  assert.equal(judged(question, decide("q", { decision: "rejected" })), false, "rejected は数えない");
+  assert.equal(judged(question, decide("q"), decide("q", { decision: "rejected", at: "2026-11-16T02:00:00.000Z" })), false, "最新の決定で判定する");
+  assert.equal(judged(question, decide("q", { by: "ai:through" })), false, "以前の記録の AI の決定は、ユーザーの決定でない");
+  const high = open("h");
+  assert.equal(judged(high, decide("h")), false);
+  assert.equal(judged(high, decide("h", { accepts: "  " })), false);
+  assert.equal(judged(high, decide("h", { accepts: "古いデータが返ることを受け入れる" })), true);
+  assert.equal(judged(high, decide("h", { decision: "decided" })), true);
+  assert.equal(judged(high, decide("h", { decision: "resolved" })), true, "作り直したあとの resolved");
+  assert.equal(judged(open("m", { harm: "中" }), decide("m")), true);
 });
 
 test("unacceptedObjections: 中の異議・別のステップ・別の作業単位・objection 以外は数えず、上限を超える中は数える", () => {
@@ -132,6 +150,18 @@ function openId(directory: string, ...args: string[]): string {
   return (JSON.parse(succeeds(directory, "ledger", "open", ...args, "--json")) as { record: OpenRecord }).record.id;
 }
 
+/**
+ * 決定の無い異議を、記録の形で置く（ledger object は決定と対でしか書かない。中断した回や以前の版の記録に残る形）。
+ * step は現在のステップ
+ */
+function pendingObjection(directory: string, harm: "高" | "中", summary: string): string {
+  const step = (JSON.parse(succeeds(directory, "step", "next", "through", "001", "--json")) as { directive: { step: string } }).directive.step;
+  const id = `through.${90 + Math.floor(Math.random() * 9)}-${Math.random().toString(16).slice(2, 6).padEnd(4, "0")}`;
+  const record = open(id, { at: new Date().toISOString(), step, harm, summary });
+  writeFileSync(join(directory, LEDGER), `${JSON.stringify(record)}\n`, { flag: "a" });
+  return id;
+}
+
 test("ledger object: 異議と決定を同じ作業単位に対で書き、step は現在のステップ。中は --accepts・--premises が要らない", (t) => {
   const directory = atG1(t);
   succeeds(directory, ...OBJECT, "--harm", "中", "--decision", "consented", "--input", "そのままでよい");
@@ -141,11 +171,7 @@ test("ledger object: 異議と決定を同じ作業単位に対で書き、step 
     ["open", "objection", "now", "user", "G1", '[app] data = "personal"', "ログからの漏えいを防げない", "中"],
   );
   assert.deepEqual([d?.["record"], d?.["id"], d?.["decision"], d?.["by"], d?.["input"]], ["decide", o?.["id"], "consented", "user", "そのままでよい"]);
-  // ledger list・show で追える（US-1.5・US-1.6）
-  const shown = succeeds(directory, "ledger", "show", String(o?.["id"]), "001");
-  assert.match(shown, /根拠 +\[app\] data = "personal"/);
-  assert.match(shown, /失うもの +ログからの漏えいを防げない/);
-  assert.match(shown, /決定 .* consented（ユーザー・through）/);
+  // ledger list で追える（US-1.5・US-1.6）
   assert.match(succeeds(directory, "ledger", "list", "001", "--all"), /ログに個人データを残す: そのままでよい/);
 });
 
@@ -194,9 +220,7 @@ test("ledger object: 語彙外・必須の欠落を拒否し、--dry-run は書�
 
 test("step report: 高の異議が片づくまでゲートの approved を拒否し、consented + accepts で受け付ける", (t) => {
   const directory = atG1(t);
-  // 高の異議は前提なしでは記録できない
-  assert.equal(cli(directory, "ledger", "open", "through", "001", "--type", "objection", "--harm", "高", "--when", "now", "--who", "user", "--summary", "s").status, 1);
-  const id = openId(directory, "through", "001", "--type", "objection", "--harm", "高", "--when", "now", "--who", "user", "--summary", "s", "--premises", "app.data");
+  const id = pendingObjection(directory, "高", "s");
   const refused = cli(directory, ...APPROVE);
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, new RegExp(`害が高の異議が片づいていません（${id}）`));
@@ -213,32 +237,24 @@ test("step report: 高の異議が片づくまでゲートの approved を拒否
 test("step report: decided（解釈）・中・別のステップの異議はゲートを止めない", (t) => {
   const directory = workspace(t, true);
   // stories の最中に記録した高の異議は G1 を止めない
-  openId(directory, "through", "001", "--type", "objection", "--harm", "高", "--when", "now", "--who", "user", "--summary", "別のステップ", "--premises", "app.data");
+  pendingObjection(directory, "高", "別のステップ");
   assert.equal(jsonl(directory, LEDGER)[0]?.["step"], "stories");
   write(directory, `${CYCLE}/planning/user-stories.md`, STORIES);
   report(directory, "stories", "--result", "done");
-  openId(directory, "through", "001", "--type", "objection", "--harm", "中", "--when", "now", "--who", "user", "--summary", "中");
+  pendingObjection(directory, "中", "中");
   succeeds(directory, ...OBJECT, "--harm", "高", "--decision", "decided", "--input", "改める");
   assert.equal(report(directory, "G1", "--result", "approved", "--input", "OK").step, "design");
 });
 
-test("step report: ほかの作業単位の記録が壊れていても、この単位の記録だけで高の異議を確かめる", (t) => {
+test("step report: 以前の作業単位の記録が壊れていたら、ゲートの approved を拒否する（記録を直すまで、ほかのコマンドも読めない）", (t) => {
   const directory = atG1(t);
-  const id = openId(directory, "through", "001", "--type", "objection", "--harm", "高", "--when", "now", "--who", "user", "--summary", "G1", "--premises", "app.data");
-  assert.equal(jsonl(directory, LEDGER)[0]?.["step"], "G1");
-  // 以前の作業単位（planning/）の記録が壊れている
   write(directory, `${CYCLE}/planning/decisions.jsonl`, '{"record":"open",\n');
   const broken = cli(directory, ...APPROVE);
   assert.equal(broken.status, 1);
-  assert.match(broken.stderr, /害が高の異議が片づいていません/);
-  // ledger のコマンドは壊れた記録で止まるので、決定は記録を直してから書く。そのあと壊れても、この単位の決定で片づく
-  assert.notEqual(cli(directory, "ledger", "decide", "through", id, "001", "--decision", "consented", "--by", "user", "--input", "進める", "--accepts", "受け入れる").status, 0);
+  assert.match(broken.stderr, /未決事項の記録を読めず、害が高の異議が片づいたかを確かめられません/);
+  assert.equal(next(directory).step, "G1", "承認は記録されていない");
   rmSync(join(directory, CYCLE, "planning", "decisions.jsonl"));
-  succeeds(directory, "ledger", "decide", "through", id, "001", "--decision", "consented", "--by", "user", "--input", "進める", "--accepts", "受け入れる");
-  write(directory, `${CYCLE}/planning/decisions.jsonl`, '{"record":"open",\n');
-  // 異議の検査は通り、承認が記録される（承認を decisions.jsonl に写す段は、壊れた記録を読んで失敗するので、終了コードは見ない）
-  assert.doesNotMatch(cli(directory, ...APPROVE).stderr, /異議/);
-  assert.equal(next(directory).step, "design");
+  assert.equal(report(directory, "G1", "--result", "approved", "--input", "OK").step, "design");
 });
 
 test("step report: この単位の記録が壊れていたら、ゲートの approved を拒否する（安全側）", (t) => {
@@ -307,7 +323,7 @@ test("directive: 節を指して登録した constraints は、アンカーを�
 
 test("directive: サイクルに属さない patch の P1 には異議の指示が載らない（解釈）", (t) => {
   const directory = workspace(t);
-  const resolved = JSON.parse(succeeds(directory, "patch", "resolve", "fix-typo", "--json")) as { phase: string; unitDirectory: string };
+  const resolved = JSON.parse(succeeds(directory, "patch", "start", "fix-typo", "--keep-branch", "--dry-run", "--json")) as { phase: string; unitDirectory: string };
   write(directory, `.tmp/hikyaku-pr-${resolved.phase}.md`, "- [ ] P-1.1: x\n");
   const step = (id: string, ...extra: string[]) => {
     const result = cli(directory, "step", "report", resolved.phase, id, "--result", "done", ...extra, "--json");
@@ -329,7 +345,7 @@ test("記録する側: run の最中とゲートの提示中に記録すると�
   report(directory, "stories", "--result", "done");
   openId(directory, "through", "001", "--type", "question", "--who", "user", "--when", "now", "--summary", "合意の前に決める");
   report(directory, "G1", "--result", "approved", "--input", "OK");
-  openId(directory, "through", "001", "--type", "provisional", "--who", "user", "--when", "merge", "--summary", "確度: 要確認");
+  openId(directory, "through", "001", "--when", "merge", "--summary", "確度: 要確認");
   // G1 の承認そのもの（step report が写す consent の事項）は除く
   const items = jsonl(directory, LEDGER).filter((line) => line["record"] === "open" && line["type"] !== "consent");
   assert.deepEqual(items.map((item) => [item["unit"], item["step"], item["when"]]), [

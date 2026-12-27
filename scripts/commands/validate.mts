@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { flagString } from "../lib/args.mts";
 import { loadConfig } from "../lib/config.mts";
-import { cycleDir, cycleDirName, dependencyTarget, loadCycles } from "../lib/cycles.mts";
+import { cycleDir, cycleDirName, dependencyLoops, dependencyTarget, duplicateCycleIds, loadCycles } from "../lib/cycles.mts";
 import { loadGuide, RENAMED_FILES, validateGuide } from "../lib/docs.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { emit } from "../lib/output.mts";
@@ -42,7 +42,7 @@ register({
     "検証する内容:",
     "  - 読み込まれなくなった旧名のファイルが残っていないか",
     "  - document-guide.md のパスが実在するか（docs validate と同じ）",
-    "  - cycles.md の依存先サイクルが存在するか、循環していないか",
+    "  - cycles.md の依存先サイクルが存在するか、循環していないか、同じ ID のサイクルが無いか",
     "  - 各サイクルのディレクトリが存在するか",
     "  - 進行中のサイクルの設定に、廃止したキーが残っていないか",
     "",
@@ -57,7 +57,7 @@ register({
     "  - decisions・constraints の「受け入れたこと」の節にあって、箇条書きでない行と、",
     "    （拠り所: …）の中身が参照の書式に合わない行",
     "  - --base <ref> を付けると、その ref から変わった宣言（[app]・[[app.areas]]）と、",
-    "    それを拠り所にした受け入れ（hikyaku ledger premises --changed-from <ref> と同じ）",
+    "    それを拠り所にした受け入れ（未決事項の記録と、ADR・constraints の「受け入れたこと」の行）",
   ].join("\n"),
   options: ["base"],
   maxOperands: 1,
@@ -130,7 +130,16 @@ register({
       problems.push(...cycleConfigProblems(config.hikyakuRoot, directory, name, record.status === "active"));
     }
 
-    for (const cycle of findCycleDependencyLoops(records)) {
+    // 並行するサイクルが同じ ID を取り、マージの衝突を両方残して解くと起きる。ID での指定がどちらを指すか決まらない
+    for (const id of duplicateCycleIds(records)) {
+      const names = records.filter((record) => record.id === id).map(cycleDirName);
+      problems.push({
+        scope: "cycles",
+        message: `ID ${id} のサイクルが複数あります（${names.join("・")}）。後から作ったほうの ID を、cycles.md の行・ディレクトリ名・ブランチ名で付け直してください`,
+      });
+    }
+
+    for (const cycle of dependencyLoops(records)) {
       problems.push({
         scope: "cycles",
         message: `サイクル間の依存に循環があります: ${cycle.join(" → ")}`,
@@ -197,32 +206,4 @@ function cycleConfigProblems(hikyakuRoot: string, directory: string, name: strin
     return [{ scope: `${name}/.hikyaku.config`, message: error.message }];
   }
   return active ? cycleConfig.retired.map((error) => ({ scope: `${name}/.hikyaku.config`, message: error.message })) : [];
-}
-
-function findCycleDependencyLoops(
-  records: { id: string; dependsOn: string[] }[],
-): string[][] {
-  const edges = new Map(records.map((record) => [record.id, record.dependsOn]));
-  const state = new Map<string, "visiting" | "done">();
-  const found: string[][] = [];
-  const stack: string[] = [];
-
-  const visit = (id: string): void => {
-    const current = state.get(id);
-    if (current === "done") return;
-    if (current === "visiting") {
-      found.push([...stack.slice(stack.indexOf(id)), id]);
-      return;
-    }
-    state.set(id, "visiting");
-    stack.push(id);
-    for (const next of edges.get(id) ?? []) {
-      if (edges.has(next)) visit(next);
-    }
-    stack.pop();
-    state.set(id, "done");
-  };
-
-  for (const record of records) visit(record.id);
-  return found;
 }

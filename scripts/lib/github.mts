@@ -12,6 +12,16 @@ import { HikyakuError } from "./errors.mts";
 
 export const run = promisify(execFile);
 
+/** gh CLI が使えるか */
+export async function hasGh(cwd: string): Promise<boolean> {
+  try {
+    await run("gh", ["--version"], { cwd, timeout: 10_000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * リモートの URL から GitHub の owner/repo を取り出す。github.com 以外なら undefined。
  * https://github.com/o/r(.git)・git@github.com:o/r(.git)・ssh://git@github.com/o/r(.git) に対応する
@@ -80,13 +90,13 @@ export function parsePrReviewState(raw: unknown): {
 }
 
 /** 依頼先。User・Bot・Mannequin は login、Team は slug を持つ */
-export interface RequestedReviewer {
+interface RequestedReviewer {
   __typename?: string;
   login?: string;
   slug?: string;
 }
 
-export interface PrGraphql {
+interface PrGraphql {
   reviewRequests: RequestedReviewer[];
 }
 
@@ -154,7 +164,7 @@ export function isGraphqlUnavailable(error: unknown): boolean {
 }
 
 /** PR の番号か URL。URL ならそのリポジトリ、番号なら gh が解決する既定のリポジトリ（{owner}/{repo}） */
-export interface PrRef {
+interface PrRef {
   repo: string;
   number: number;
 }

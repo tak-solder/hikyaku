@@ -16,14 +16,17 @@ import {
   cycleDir,
   cycleDirName,
   cyclesPath,
+  dependencyLoop,
   dependencyTarget,
   findCycleByKey,
   loadCycles,
   nextCycleId,
   normalizeSlug,
   renderCyclesFile,
+  sameCycle,
   type CycleRecord,
 } from "../lib/cycles.mts";
+import { localDate } from "../lib/dates.mts";
 import { HikyakuError } from "../lib/errors.mts";
 import { listRemoteBranches } from "../lib/git.mts";
 import { localPath, readLocalState, writeLocalState } from "../lib/local.mts";
@@ -34,10 +37,6 @@ import { pluginVersion } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
 import { closingUserItems, cycleTimeline, itemJson, itemLine, readLedger, summarize, whoLabel, type LedgerSummary } from "../lib/ledger.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
-
-function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 function findCycle(records: CycleRecord[], key: string): CycleRecord {
   const found = findCycleByKey(records, key);
@@ -50,7 +49,7 @@ function findCycle(records: CycleRecord[], key: string): CycleRecord {
   return found;
 }
 
-/** create-cycle 時に決めた値。サイクルの .hikyaku.config に書き出す */
+/** cycle new のときに決めた値。サイクルの .hikyaku.config に書き出す */
 interface Decided {
   baseBranch: string | undefined;
   branchPrefix: string | undefined;
@@ -76,12 +75,6 @@ function readDecided(args: ParsedArgs): Decided {
   }
 
   const rawTarget = flagString(args, "external");
-  if (args.flags.has("external-project")) {
-    throw new HikyakuError(
-      "--external-project は v3 で廃止しました",
-      `Asana への投影は廃止しました。使用できる --external の値: ${EXTERNAL_TARGETS.join(" | ")}`,
-    );
-  }
   const target = rawTarget === undefined ? undefined : checkExternalTarget(rawTarget, "--external");
 
   return {
@@ -246,7 +239,7 @@ register({
       ticket: flagString(args, "ticket") ?? "",
       external: "",
       dependsOn,
-      started: today(),
+      started: localDate(),
       finished: "",
       summary: flagString(args, "summary") ?? "",
     };
@@ -320,6 +313,8 @@ register({
   name: "cycle use",
   summary: "このチェックアウトで作業するサイクルを記録する",
   usage: "hikyaku cycle use <id|slug> [--root <path>] [--dry-run]",
+  options: [],
+  maxOperands: 1,
   writes: true,
   details: [
     "{HIKYAKU_ROOT}/.hikyaku.local に記録します。git 管理対象外なので、",
@@ -379,13 +374,15 @@ register({
   name: "cycle link",
   summary: "GitHub に起票したサイクルの issue の参照を記録する",
   usage: "hikyaku cycle link [<cycle>] --external <url> [--dry-run]",
+  options: ["external"],
+  maxOperands: 1,
   writes: true,
   details: [
     "cycles.md の外部列を埋めます。gh CLI が使える場合は external sync が自動で",
     "記録するので、このコマンドを直接使うのは GitHub MCP でスキル側が起票した場合です。",
     "",
     "参照は `[#12](URL)` に整えて記録します。表記が揃っていないと表が横に伸びて",
-    "読めなくなるためで、判定に使う値ではありません（完了判定は常に各ビルドの完了の記録）。",
+    "読めなくなるためで、判定に使う値ではありません。",
     "",
     "外部システムはあくまで可視化のためのビューです。ここに記録された参照を",
     "読み取りや完了判定に使うことはありません。",
@@ -400,7 +397,7 @@ register({
     const records = loadCycles(config.hikyakuRoot);
     const formatted = formatRef(external, "issue");
     const next = records.map((record) =>
-      record.id === ctx.record.id ? { ...record, external: formatted } : record,
+      sameCycle(record, ctx.record) ? { ...record, external: formatted } : record,
     );
     const dryRun = flagBoolean(args, "dry-run");
 
@@ -419,6 +416,7 @@ register({
   name: "cycle list",
   summary: "サイクルの一覧と導出した状態を表示する",
   usage: "hikyaku cycle list [--active] [--root <path>] [--json]",
+  options: ["active"],
   details: [
     "--active を付けると進行中のサイクルだけを表示します。",
     "並行サイクルの検出はここを起点に行います。",
@@ -472,6 +470,8 @@ register({
   name: "cycle status",
   summary: "1つのサイクルの状態と、中断していればその再開点を表示する",
   usage: "hikyaku cycle status <id|slug> [--root <path>] [--json]",
+  options: [],
+  maxOperands: 1,
   details: [
     "段階（planning / designing / building）は文書の有無から導きます。手順の中の現在地は step where が返します。",
     "",
@@ -577,7 +577,9 @@ function versionNote(version: string): string {
 register({
   name: "cycle close",
   summary: "サイクルを closed にし、完了日を記録する",
-  usage: "hikyaku cycle close <id|slug> [--summary <text>] [--dry-run]",
+  usage: "hikyaku cycle close <id|slug> [--status closed|abandoned] [--summary <text>] [--dry-run]",
+  options: ["status", "summary"],
+  maxOperands: 1,
   writes: true,
   details: [
     "永続ドキュメントを書き終えたサイクルを closed にします。cycles.md の status と完了日を更新するだけです。",
@@ -616,7 +618,7 @@ register({
     const updated: CycleRecord = {
       ...record,
       status,
-      finished: today(),
+      finished: localDate(),
       summary: flagString(args, "summary") ?? record.summary,
     };
     const dryRun = flagBoolean(args, "dry-run");
@@ -630,7 +632,7 @@ register({
 
     if (dryRun) return;
 
-    const next = records.map((r) => (r.id === record.id ? updated : r));
+    const next = records.map((r) => (sameCycle(r, record) ? updated : r));
     writeFileSync(cyclesPath(config.hikyakuRoot), renderCyclesFile(next), "utf8");
   },
 });
@@ -639,6 +641,8 @@ register({
   name: "cycle depends",
   summary: "サイクルの依存（cycles.md の依存列）を足す・外す",
   usage: "hikyaku cycle depends <id|slug> [--on <cycle,...>] [--remove <cycle,...>] [--dry-run] [--json]",
+  options: ["on", "remove"],
+  maxOperands: 1,
   writes: true,
   details: [
     "サイクルをまたぐ依存を cycles.md の「依存」列に記録します。依存先は ID・slug・ディレクトリ名で指定できます。",
@@ -668,7 +672,7 @@ register({
     const resolvedId = (value: string): string => dependencyTarget(records, value)?.id ?? value;
     const dependsOn = [...record.dependsOn.filter((value) => !remove.includes(resolvedId(value)))];
     for (const id of add) if (!dependsOn.some((value) => resolvedId(value) === id)) dependsOn.push(id);
-    const loop = dependencyLoop(records.map((r) => (r.id === record.id ? { ...r, dependsOn } : r)), record.id);
+    const loop = dependencyLoop(records.map((r) => (sameCycle(r, record) ? { ...r, dependsOn } : r)), record.id);
     if (loop !== undefined) {
       throw new HikyakuError(`依存が循環します: ${loop.join(" → ")}`);
     }
@@ -687,28 +691,6 @@ register({
       return lines.join("\n");
     });
     if (dryRun) return;
-    writeFileSync(cyclesPath(config.hikyakuRoot), renderCyclesFile(records.map((r) => (r.id === record.id ? updated : r))), "utf8");
+    writeFileSync(cyclesPath(config.hikyakuRoot), renderCyclesFile(records.map((r) => (sameCycle(r, record) ? updated : r))), "utf8");
   },
 });
-
-/** start から依存を辿って start に戻る経路（循環）。無ければ undefined */
-function dependencyLoop(records: CycleRecord[], start: string): string[] | undefined {
-  // 依存列の値は ID 以外でも書かれうるので、解決した ID で辿る
-  const byId = new Map(records.map((record) => [record.id, record.dependsOn.map((value) => dependencyTarget(records, value)?.id ?? value)]));
-  const visit = (id: string, path: string[], seen: Set<string>): string[] | undefined => {
-    for (const next of byId.get(id) ?? []) {
-      if (next === start) return [...path, next];
-      if (seen.has(next)) continue;
-      seen.add(next);
-      const found = visit(next, [...path, next], seen);
-      if (found !== undefined) return found;
-    }
-    return undefined;
-  };
-  return visit(start, [start], new Set());
-}
-
-/** 他コマンドから使う: 進行中サイクルの一覧 */
-export function activeCycles(hikyakuRoot: string): CycleRecord[] {
-  return loadCycles(hikyakuRoot).filter((record) => record.status === "active");
-}

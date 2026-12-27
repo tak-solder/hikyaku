@@ -9,7 +9,7 @@ import { emit } from "../lib/output.mts";
 import { deriveState, phaseLabel } from "../lib/phase.mts";
 import { register } from "../lib/registry.mts";
 import { dueRevisits, revisitLine, type Revisit } from "../lib/revisits.mts";
-import { requirePhase, verifyBranch, type BranchCheck } from "../lib/stack.mts";
+import { requirePhase, verifyBranch, type BranchCheck } from "../lib/scope.mts";
 import { cycleFit } from "../lib/through.mts";
 import { describeSource, openCycle } from "../lib/workspace.mts";
 
@@ -27,6 +27,8 @@ register({
   name: "start",
   summary: "サイクルを進める冒頭の準備（作業サイクルの記録・ブランチ・状態・セッション名）をまとめて行う",
   usage: "hikyaku start through [<cycle>] [--keep-branch] [--build-title <text>] [--dry-run] [--root <path>] [--json]",
+  options: ["keep-branch", "build-title"],
+  maxOperands: 2,
   writes: true,
   details: [
     "/hikyaku:cycle の冒頭で、次を順に行います。",
@@ -35,7 +37,7 @@ register({
     "  2. ブランチを命名規則と突き合わせる（branch verify）。切る元のブランチ（デフォルトブランチ）に",
     "     居れば、期待する名前のブランチを作って切り替える",
     "  3. サイクルを進められるかを判定する",
-    "  4. セッション名を作る（session title）",
+    "  4. セッション名を作る（[session] title のテンプレート。空なら変更しない）",
     "",
     "結果の outcome が、次にすることです。",
     "",
@@ -48,7 +50,7 @@ register({
     "付けずに実行し直してください。実行環境が割り当てたブランチと、別の作業のブランチに紛れ込んだ",
     "状態は外から区別できないので、スクリプトは決めません。",
     "",
-    "企画の段階では、期日の過ぎた・近い再評価条件（hikyaku revisits と同じ）も示します。",
+    "企画の段階では、ADR と constraints の再評価条件のうち、期日（`（期日: YYYY-MM-DD）` か `（期日: YYYY-MM）`）の過ぎたもの・近いものも示します。",
     "",
     "サイクルを決められないとき（候補が複数・未初期化・サイクルが未作成）は、config と同じエラーで終わります。",
     "--dry-run では、記録とブランチの作成をせずに、何をするかだけを返します。",
@@ -74,8 +76,7 @@ register({
         status: branch,
         expected: check.expected,
         actual: check.actual ?? null,
-        startPoint: check.startPoint ?? null,
-        prBase: check.prBase ?? null,
+        startPoint: check.base ?? null,
       },
     });
     const header = () => [`サイクル: ${cycle}（${describeSource(context.source)}）`, branchLine(check, branch, dryRun)];
@@ -127,7 +128,6 @@ register({
       },
       () => {
         const lines = [...header(), `状態: ${phaseLabel(state)}`];
-        for (const notice of fit.notices) lines.push(`注意: ${notice}`);
         if (revisits.length > 0) lines.push("期日の過ぎた・近い再評価条件（このサイクルで扱うかをユーザーに尋ねる）:", ...revisits.map((revisit) => `  - ${revisitLine(revisit)}`));
         if (revisitProblem !== undefined) lines.push(`! 再評価条件の期日を読めませんでした: ${revisitProblem}`);
         lines.push(

@@ -71,10 +71,7 @@ export function testEnvironment(): NodeJS.ProcessEnv {
   for (const key of Object.keys(env)) {
     if (key.startsWith("GIT_") && key !== "GIT_CONFIG_GLOBAL" && key !== "GIT_CONFIG_NOSYSTEM") delete env[key];
   }
-  // 開発者のシェルのレビュー設定をテストに持ち込まない
-  delete env["HIKYAKU_REVIEW_PROVIDER"];
-  delete env["CLAUDE_CODE_REMOTE"];
-  // 実行中のセッションの記録を tokens session に読ませない
+  // 実行中のセッションの記録を CLI に読ませない（文脈の計測、セッションごとの記録）
   for (const key of ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR"]) {
     delete env[key];
   }
@@ -98,7 +95,7 @@ export function cli(directory: string, ...args: string[]) {
   return cliWith(directory, {}, ...args);
 }
 
-/** 環境変数を足して CLI を実行する（tokens session の記録の場所を一時ディレクトリへ向ける等） */
+/** 環境変数を足して CLI を実行する（セッションの記録の場所を一時ディレクトリへ向ける等） */
 export function cliWith(directory: string, extraEnv: NodeJS.ProcessEnv, ...args: string[]) {
   return spawnCli(directory, extraEnv, args);
 }

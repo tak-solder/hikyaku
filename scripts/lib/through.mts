@@ -13,9 +13,10 @@ import { join, relative } from "node:path";
 import { draftPath } from "./patch-agreement.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { cycleDir, cycleDirName, dependencyTarget, loadCycles } from "./cycles.mts";
-import { definedCriteria } from "./traceability.mts";
+import { isUnmet } from "./criteria-record.mts";
+import { definedCriteria, unreadCriteria } from "./traceability.mts";
 import { consentDecided, readLedger } from "./ledger.mts";
-import { isLegacyCycle, LEGACY_NOTICE } from "./phase.mts";
+import { legacyCycleMessage } from "./phase.mts";
 import { readProgress, RESTART, type ProgressEvent } from "./progress.mts";
 import { overlaps, repositoryFiles, touchedPaths } from "./risk.mts";
 import { formatK } from "./tokens.mts";
@@ -47,24 +48,22 @@ export function plannedBefore(cycleDirectory: string): boolean {
   return lastResult(eventsOf(join(cycleDirectory, "planning"), "planner"), "G1") === "approved";
 }
 
-export interface CycleFit {
+interface CycleFit {
   fit: boolean;
   /** 進められない理由。空なら進められる */
   reasons: string[];
-  /** ユーザーに伝えること */
-  notices: string[];
 }
 
 /** 始める前の判定。もう始めている（再開）なら、始められるかは問い直さない */
 export function cycleFit(config: ResolvedConfig, cycle: CycleContext): CycleFit {
   const reasons: string[] = [];
-  const notices: string[] = [];
   const events = throughEvents(cycle.directory);
   if (cycle.record.status !== "active" && !(cycle.record.status === "closed" && throughUnpublished(events))) {
-    return { fit: false, reasons: [`サイクルは ${cycle.record.status} です`], notices };
+    return { fit: false, reasons: [`サイクルは ${cycle.record.status} です`] };
   }
-  if (isLegacyCycle(cycle.directory)) return { fit: false, reasons: [LEGACY_NOTICE], notices };
-  if (events.length > 0) return { fit: true, reasons, notices };
+  const legacy = legacyCycleMessage(cycle);
+  if (legacy !== undefined) return { fit: false, reasons: [legacy] };
+  if (events.length > 0) return { fit: true, reasons };
 
   // 依存列は ID のほか、ディレクトリ名や slug でも書かれうる（cycle status と同じく、解決した ID で比べる）
   const records = loadCycles(config.hikyakuRoot);
@@ -73,7 +72,7 @@ export function cycleFit(config: ResolvedConfig, cycle: CycleContext): CycleFit 
   if (waits.length > 0) reasons.push(`依存しているサイクルが終わっていません（${waits.map(cycleDirName).join(", ")}）`);
   // メインの文脈の大きさは見ない。[context] limit はビルド1つを受け持つサブエージェントの上限で、メインの上限ではない。
   // メインが足りなくなっても、新しいセッションで続きから再開できる
-  return { fit: reasons.length === 0, reasons, notices };
+  return { fit: reasons.length === 0, reasons };
 }
 
 /** 設計のあとの判定 */
@@ -114,8 +113,13 @@ function documentPaths(directory: string): string[] {
 /** user-stories.md に、基準ごとの確認の表と突き合わせられる番号があるか */
 export function storiesProblem(cycle: CycleContext): string | undefined {
   const path = join(cycle.directory, "planning", "user-stories.md");
-  if (!existsSync(path) || definedCriteria(readFileSync(path, "utf8")).length > 0) return undefined;
-  return "planning/user-stories.md に受け入れ基準の行（`- [ ] US-1.1: …（出所: …）`）がありません";
+  if (!existsSync(path)) return undefined;
+  const stories = readFileSync(path, "utf8");
+  const shape = "`- [ ] US-1.1: …（出所: …）`";
+  if (definedCriteria(stories).length === 0) return `planning/user-stories.md に受け入れ基準の行（${shape}）がありません`;
+  const unread = unreadCriteria(stories);
+  if (unread.length === 0) return undefined;
+  return `planning/user-stories.md に、受け入れ基準として読めない行があります（${shape} の形に直す。基準でなければチェックボックスを外す）:\n${unread.map((line) => `  ${line}`).join("\n")}`;
 }
 
 /** 通し実行がサイクルに残す文書（サイクルのディレクトリからの相対パス）。ほかは PR の本文か、永続化の候補に入れる */
@@ -147,7 +151,7 @@ export function extraDocumentsProblem(cycle: CycleContext): string | undefined {
 }
 
 /** PR の本文の下書き（リポジトリルートからの相対パス） */
-export const THROUGH_DRAFT = draftPath("through");
+const THROUGH_DRAFT = draftPath("through");
 
 /**
  * PR の本文の「受け入れ基準ごとの確認」の表の検査。user-stories.md のどの基準にも行があり、`未達` の行には
@@ -162,17 +166,18 @@ export function acceptanceProblem(config: ResolvedConfig, cycle: CycleContext): 
 
 /**
  * 下書きの表の検査の本体（patch も使う）。decided は、未達の受け入れとして書ける決定の ID と問いの番号。undefined なら未達のまま出せない
- * （patch は合意を取り直す）
+ * （patch は合意を取り直す）。unit は、案内のコマンドに出すフェーズ名。未達の行の形は criteria-record.mts の isUnmet と組
  */
-export function draftTableProblem(draft: string, criteria: string[], decided: string[] | undefined): string | undefined {
+export function draftTableProblem(draft: string, criteria: string[], decided: string[] | undefined, unit = "through"): string | undefined {
   if (!/^ビルドの実行: (Workflow|Agent ツール)/m.test(draft)) return "下書きに「ビルドの実行: Workflow（…）」か「ビルドの実行: Agent ツール（…）」の行がありません";
-  const unit = decided === undefined ? "<phase>" : "through";
   const rows = draft.split("\n").filter((line) => line.trim().startsWith("|"));
+  // 1列目（基準の番号）の後ろが、確認の欄。欄の中の縦棒は pr body が `\|` にしている
+  const checkedBy = (row: string): string => row.trim().replace(/^\|[^|]*\|/, "").replace(/\|\s*$/, "");
   const rowsOf = (id: string): string[] => rows.filter((row) => (row.split("|")[1] ?? "").split(/[^A-Za-z0-9.-]+/).includes(id));
   if (rows.length < 3) return `下書きに「受け入れ基準ごとの確認」の表がありません。build criteria ${unit} --check で記録を確かめ、pr body ${unit} --draft で入れてください`;
   const missing = criteria.filter((id) => rowsOf(id).length === 0);
   if (missing.length > 0) return `下書きの「受け入れ基準ごとの確認」の表に行の無い基準があります: ${missing.join(", ")}`;
-  const unmet = criteria.filter((id) => rowsOf(id).some((row) => row.includes("未達") && !(decided ?? []).some((item) => new RegExp(`(?<![\\w-])${item.replaceAll(".", "\\.")}(?![\\w-])`).test(row))));
+  const unmet = criteria.filter((id) => rowsOf(id).some((row) => isUnmet(checkedBy(row)) && !(decided ?? []).some((item) => new RegExp(`(?<![\\w-])${item.replaceAll(".", "\\.")}(?![\\w-])`).test(row))));
   if (unmet.length === 0) return undefined;
   return decided === undefined
     ? `合意した挙動を満たしていません: ${unmet.join(", ")}。直すか、下書きの合意を変えて scope を done で報告し直し、P1 で合意を取り直してください`

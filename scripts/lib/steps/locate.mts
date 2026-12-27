@@ -116,7 +116,7 @@ export function findUnits(hikyakuRoot: string, scope: Scope): FoundUnit[] {
   return units;
 }
 
-export interface SessionPosition {
+interface SessionPosition {
   unit: FoundUnit;
   /** セッションの最後の記録 */
   event: ProgressEvent;
@@ -147,7 +147,7 @@ export function openUnit(unit: FoundUnit, options: { root?: string } = {}): Open
   return open(parseArgs(argv), unit.phase, unit.cycle);
 }
 
-/** 作業単位の次の1手（区切りでのコンテキストは測らない） */
+/** 作業単位の次の1手 */
 export function directiveOf(
   unit: FoundUnit,
   options: { root?: string; positionOnly?: boolean } = {},
@@ -163,5 +163,5 @@ export function directiveOf(
  */
 function positioned(opened: Opened, positionOnly: boolean): Directive {
   const view: Opened = positionOnly ? { ...opened, ctx: { ...opened.ctx, positionOnly: true } } : opened;
-  return buildDirective(view, evaluate(view.skill, view.ctx), { measure: false, notices: false });
+  return buildDirective(view, evaluate(view.skill, view.ctx), { notices: false });
 }

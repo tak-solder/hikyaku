@@ -15,8 +15,8 @@
  * ルート設定の ask に並べたキーは、サイクルを作るときに尋ねる（→ ASK_KEYS）。
  * 値そのものは既定の提示として残るので、「config は推奨、作成時に明示的に決める」形になる。
  *
- * 廃止した設定（プロファイル・[review] など）は、読む前に config-migrate.mts の withoutRetired が取り除き、
- * 止めずに警告する（ignored）。
+ * 以前の版の設定の扱いは config-migrate.mts に置く。v4 で廃止した設定（プロファイル・[review] など）は、読む前に
+ * withoutRetired が取り除き、止めずに警告する（ignored）。v2 以前の設定と置き場は、先に v3 に更新するよう案内して止める。
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -30,7 +30,7 @@ import {
   DEFAULT_TEST_DECLARATIONS,
 } from "./diff-stats.mts";
 import type { BranchNaming } from "./branch.mts";
-import { withoutRetired } from "./config-migrate.mts";
+import { legacyError, legacyPlaces, withoutLegacy, withoutRetired } from "./config-migrate.mts";
 import { HikyakuError } from "./errors.mts";
 import { repoRoot } from "./paths.mts";
 import { parseToml, TomlError, type TomlTable, type TomlValue } from "./toml.mts";
@@ -39,40 +39,39 @@ export type SecurityReviewMode = "off" | "recommended" | "on";
 export const EXTERNAL_TARGETS = ["none", "github"] as const;
 export type ExternalTarget = (typeof EXTERNAL_TARGETS)[number];
 
-/** [external] target・--external に値が渡されたときの検査。Asana は廃止を伝える */
+/** --external に値が渡されたときの検査 */
 export function checkExternalTarget(value: string, where: string): ExternalTarget {
   const hint = `使用できる値: ${EXTERNAL_TARGETS.join(" | ")}`;
-  if (value === "asana") throw new HikyakuError(`${where}: Asana への投影は v3 で廃止しました`, hint);
   if (!(EXTERNAL_TARGETS as readonly string[]).includes(value)) throw new HikyakuError(`${where} の値が不正です: ${value}`, hint);
   return value as ExternalTarget;
 }
 
 /** [user] 承認するユーザーについての宣言 */
-export interface UserConfig {
+interface UserConfig {
   /** コードや技術の選択を判断できるか（既定 true）。false なら、問いとゲートの提示を平易な言葉で行うよう案内する */
   engineer: boolean;
 }
 
 /** [agents] */
-export interface AgentsConfig {
+interface AgentsConfig {
   /** サイクルと patch のビルドで、使いうるエージェントがこの数を超えるなら始める前に尋ねる。undefined は上限なし */
   buildLimit: number | undefined;
 }
 
 /** セキュリティ専任のレビューを足すかを AI が見るときの、既定の判定基準。config で丸ごと置き換えられる */
-export const DEFAULT_SECURITY_TRIGGERS = `- 個人情報・秘密情報を扱う（氏名/住所/連絡先/生年月日、パスワード、トークン、APIキー）
+const DEFAULT_SECURITY_TRIGGERS = `- 個人情報・秘密情報を扱う（氏名/住所/連絡先/生年月日、パスワード、トークン、APIキー）
 - 認証・認可（ログイン、セッション、権限判定、アクセス制御）
 - 決済（支払い、カード情報、請求、返金）`;
 
-export const DEFAULT_PR_TITLE = "[hikyaku] {cycle}: {phase} {title}";
+const DEFAULT_PR_TITLE = "[hikyaku] {cycle}: {phase} {title}";
 
 /** レビュアーのアサインをオフにできる単位。PR を作るスキルに対応する（through はサイクル） */
 export const REVIEWER_SKIP_TARGETS = ["init", "through", "patch"] as const;
 export type ReviewerSkipTarget = (typeof REVIEWER_SKIP_TARGETS)[number];
 /** セッション名の既定。空文字にするとセッション名を変更しない */
-export const DEFAULT_SESSION_TITLE = "{cycle} {phase} {title}";
-export const DEFAULT_BRANCH_PREFIX = "hikyaku";
-export const DEFAULT_BRANCH_SEPARATOR = "/";
+const DEFAULT_SESSION_TITLE = "{cycle} {phase} {title}";
+const DEFAULT_BRANCH_PREFIX = "hikyaku";
+const DEFAULT_BRANCH_SEPARATOR = "/";
 
 const DEFAULT_NAMING: BranchNaming = {
   prefix: DEFAULT_BRANCH_PREFIX,
@@ -125,8 +124,6 @@ export interface ResolvedConfig {
   diff: DiffPatterns;
   /** [context] — ビルド1つを受け持つサブエージェントの文脈の上限 */
   context: ContextLimits;
-  /** [areas] — 領域が休眠しているとみなす期間 */
-  areas: AreasConfig;
   agents: AgentsConfig;
   user: UserConfig;
   /**
@@ -138,8 +135,8 @@ export interface ResolvedConfig {
   /** 読み込んだ設定ファイルのパス（デバッグ用） */
   sources: string[];
   /**
-   * サイクル設定に残っている v3 で廃止したキーと、閉じたサイクルの設定の知らないキー（closedCycle）のエラー。
-   * 読むだけの操作では無視し、v3 の作業に使うときに assertCurrentConfig で止める
+   * サイクル設定に残っている v2 以前の設定（config-migrate.mts の legacyError）と、閉じたサイクルの設定の知らないキー
+   * （closedCycle）のエラー。読むだけの操作では無視し、作業に使うときに assertCurrentConfig で止める
    */
   retired: HikyakuError[];
   /** 読み飛ばした、効かない設定（config-migrate.mts の廃止した設定）。止めずに警告する */
@@ -150,26 +147,19 @@ export interface ResolvedConfig {
  * [context] — ビルド1つを受け持つサブエージェントの文脈の上限。設計の報告に添える見込み（--peak）がこれを超えたら、
  * ビルドを分け直すまで先へ進めない。どこまでを1体に任せるかは品質と費用の方針なので、ユーザーが決める
  */
-export interface ContextLimits {
+interface ContextLimits {
   limit: number;
 }
 
-export const DEFAULT_CONTEXT_LIMITS: ContextLimits = { limit: 600_000 };
-
-export interface AreasConfig {
-  /** 最終変更からこの日数を超えた領域を休眠とみなす */
-  dormantDays: number;
-}
-
-export const DEFAULT_AREAS: AreasConfig = { dormantDays: 180 };
+const DEFAULT_CONTEXT_LIMITS: ContextLimits = { limit: 600_000 };
 
 /** アプリケーションの状況の3軸（ADR risk-ceiling-table）。並びは軽い段から重い段 */
 export const EXPOSURES = ["personal", "internal", "public"] as const;
 export const DATA_WEIGHTS = ["none", "internal", "personal-or-secret"] as const;
 export const IMPACTS = ["low", "medium", "high"] as const;
-export type Exposure = (typeof EXPOSURES)[number];
-export type DataWeight = (typeof DATA_WEIGHTS)[number];
-export type Impact = (typeof IMPACTS)[number];
+type Exposure = (typeof EXPOSURES)[number];
+type DataWeight = (typeof DATA_WEIGHTS)[number];
+type Impact = (typeof IMPACTS)[number];
 
 export interface AppAxes {
   exposure: Exposure;
@@ -202,7 +192,7 @@ export interface Boundaries {
   internal: string[];
 }
 
-export interface LoadOptions {
+interface LoadOptions {
   /** --root で明示指定された HIKYAKU_ROOT */
   root?: string | undefined;
   /** サイクル固有設定を重ねる場合、そのサイクルのディレクトリ */
@@ -250,8 +240,8 @@ function get<T extends TomlValue>(table: TomlTable | undefined, key: string): T 
 //
 // ここに置かないもの: キー同士の関係（[app] の3軸がそろっているか、
 // [[app.areas]] の name の重複など）は読み込み関数に、
-// どちらの設定ファイルに書けるかは cycleOverrideErrors / cycleOnlyErrors に、廃止したキーは
-// retiredKeyErrors に置く。廃止したキーは移行先を案内するので、知らないキーとしては扱わない
+// どちらの設定ファイルに書けるかは cycleOverrideErrors / cycleOnlyErrors に、以前の版の設定は
+// config-migrate.mts に置く（検査の前に取り除くので、知らないキーとしては扱わない）
 // ---------------------------------------------------------------------------
 
 interface ValueProblem {
@@ -354,7 +344,6 @@ const REVIEWERS = stringList((value) =>
     : undefined,
 );
 
-const POSITIVE_INTEGER = integerAtLeast(1, "は正の整数で指定してください");
 
 const TOKEN_COUNT = valueSpec((value) =>
   parseTokenCount(value) === undefined
@@ -413,8 +402,6 @@ function configSchema(): TableSpec {
 function buildConfigSchema(): TableSpec {
   return tableSpec({
     hikyaku_root: STRING,
-    /** v1 の名前。hikyaku_root として読み替える */
-    doc_root: STRING,
     base_branch: STRING,
     ask: ASK,
     security_review: oneOf(["off", "recommended", "on"]),
@@ -434,7 +421,6 @@ function buildConfigSchema(): TableSpec {
       assertion_markers: PATTERNS,
     }),
     context: tableSpec({ limit: TOKEN_COUNT }),
-    areas: tableSpec({ dormant_days: POSITIVE_INTEGER }),
     user: tableSpec({ engineer: BOOLEAN }),
     agents: tableSpec({
       build_limit: integerAtLeast(1, "は 1 以上で指定してください。上限を設けないなら、キーごと消してください"),
@@ -443,7 +429,7 @@ function buildConfigSchema(): TableSpec {
 }
 
 /** 宣言に照らした問題1件 */
-export interface SchemaProblem {
+interface SchemaProblem {
   /** 問題のキーの位置。トップレベルからのキー名の並びで、テーブル配列の中は添字 */
   path: (string | number)[];
   /** unknown = 宣言に無いキー / invalid = 型の誤り・範囲外 */
@@ -504,7 +490,7 @@ function unknownKeyHint(key: string, spec: TableSpec): string {
 }
 
 /** 綴りの近いキー名。大文字小文字とハイフン・アンダースコアの違いは同じとみなす */
-export function nearestKey(key: string, names: string[]): string | undefined {
+function nearestKey(key: string, names: string[]): string | undefined {
   const normalize = (name: string): string => name.toLowerCase().replaceAll("-", "_");
   const limit = key.length >= 6 ? 2 : 1;
   let best: { name: string; distance: number } | undefined;
@@ -597,21 +583,6 @@ function loadFile(path: string): TomlTable | undefined {
   }
 }
 
-/** v1 で廃止したキー（issue_backend）の、移行を促すエラー */
-function legacyKeyErrors(table: TomlTable, path: string): HikyakuError[] {
-  if (table["issue_backend"] === undefined) return [];
-  return [
-    new HikyakuError(
-      `${path}: issue_backend は v2.0.0 で廃止されました`,
-      [
-        "[external] target = \"github\" などへ移行してください。",
-        "完了判定が GitHub のライブ照会から tasklist.md の PR 列に変わるため、",
-        "挙動が変わります。黙って読み替えることはしません。",
-      ].join("\n"),
-    ),
-  ];
-}
-
 /** 2つのテーブルをキー単位でマージする（ネストしたテーブルは再帰的に） */
 function mergeTables(base: TomlTable, override: TomlTable): TomlTable {
   const out: TomlTable = { ...base };
@@ -651,7 +622,7 @@ function readDiffPatterns(table: TomlTable | undefined): DiffPatterns {
  * トークン数の指定。整数（250000）か、k / m の単位を付けた文字列（"250k"・"1.2m"）で書ける。
  * 引用符の無い 250k は TOML として不正なので、単位を付けるときは文字列にする
  */
-export function parseTokenCount(value: unknown): number | undefined {
+function parseTokenCount(value: unknown): number | undefined {
   if (typeof value === "number") return Number.isInteger(value) && value > 0 ? value : undefined;
   if (typeof value !== "string") return undefined;
   const match = /^\s*(\d+(?:\.\d+)?)\s*([kKmM]?)\s*$/.exec(value);
@@ -666,81 +637,13 @@ function readContextLimits(table: TomlTable | undefined): ContextLimits {
   return { limit: parseTokenCount(table?.["limit"]) ?? DEFAULT_CONTEXT_LIMITS.limit };
 }
 
-function readAreasConfig(table: TomlTable | undefined): AreasConfig {
-  return { dormantDays: get<number>(table, "dormant_days") ?? DEFAULT_AREAS.dormantDays };
-}
-
-/** v3 以降で廃止したキー */
-const RETIRED_KEYS = ["bp_max", "bp_actual"] as const;
-
-/** v3 で廃止した [context] のキー（limit と割合に置き換えた） */
-const RETIRED_CONTEXT_KEYS = ["merge_below", "split_above", "approval", "implement", "review"] as const;
-
-/**
- * v3 で廃止したキーの、移行先を示すエラー。黙って無視すると「設定したのに効かない」になるので、
- * v3 の作業に使う設定からは必ず止める（ルート設定は読んだ時点、サイクル設定は assertCurrentConfig で）
- */
-function retiredKeyErrors(table: TomlTable, where: string): HikyakuError[] {
-  const errors: HikyakuError[] = [];
-  if (table["bp_max"] !== undefined) {
-    errors.push(new HikyakuError(
-      `${where}: bp_max は v3 で廃止しました`,
-      [
-        "ビルドの大きさは BP ではなく、ビルド1つを受け持つサブエージェントの文脈の見込み（トークン）で判定します。",
-        '上限は [context] limit（既定 "600k"）で、見込みが超えたらビルドを分け直します。',
-        "bp_max を削除してください（docs/migration/v2-to-v3.md）。",
-      ].join("\n"),
-    ));
-  }
-  if (table["bp_actual"] !== undefined) {
-    errors.push(new HikyakuError(
-      `${where}: [bp_actual] は [diff] に改名しました`,
-      "exclude / tests の書き方は同じです。テーブル名を [diff] に変えてください。",
-    ));
-  }
-  const context = table["context"];
-  const retiredContext = isTable(context) ? RETIRED_CONTEXT_KEYS.filter((key) => context[key] !== undefined) : [];
-  if (retiredContext.length > 0) {
-    errors.push(new HikyakuError(
-      `${where}: [context] ${retiredContext.join(" / ")} は v3 で廃止しました`,
-      [
-        "[context] は上限（limit、既定 \"600k\"）だけを決める形になりました。",
-        "split_above を変えていたなら limit に書き換え、ほかのキーは削除してください（docs/migration/v2-to-v3.md）。",
-      ].join("\n"),
-    ));
-  }
-  const external = table["external"];
-  if (isTable(external) && (external["target"] === "asana" || external["asana_project_gid"] !== undefined)) {
-    errors.push(new HikyakuError(
-      `${where}: Asana への投影は v3 で廃止しました`,
-      [
-        "外部システムへの投影は、サイクルごとの GitHub issue の作成とクローズだけになりました。",
-        `[external] target を ${EXTERNAL_TARGETS.map((target) => `"${target}"`).join(" か ")} にし、asana_project_gid を削除してください（docs/migration/v2-to-v3.md）。`,
-      ].join("\n"),
-    ));
-  }
-  return errors;
-}
-
 function isTable(value: unknown): value is TomlTable {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** 廃止したキーを取り除く。閉じたサイクルの設定に残っていても、読むだけの操作は止めない */
-function stripRetiredKeys(table: TomlTable): void {
-  for (const key of RETIRED_KEYS) delete table[key];
-  const context = table["context"];
-  if (isTable(context)) for (const key of RETIRED_CONTEXT_KEYS) delete context[key];
-  const external = table["external"];
-  if (isTable(external)) {
-    if (external["target"] === "asana") delete external["target"];
-    delete external["asana_project_gid"];
-  }
-}
-
 /**
- * サイクル設定に残った廃止キーを、v3 の作業（step の手順・予測ピークの見積もり・tasklist の書き込み）に
- * 使う前に止める。読むだけの操作（cycle list / status、validate の閉じたサイクル）では止めない。
+ * サイクル設定に残った v2 以前の設定を、作業（step の手順・issue の起票）に使う前に止める。
+ * 読むだけの操作（cycle list / status、validate の閉じたサイクル）では止めない。
  * 閉じた v2 のサイクルの設定には bp_max が残っていてよく、それで全体の操作が止まらないようにするため
  */
 export function assertCurrentConfig(config: ResolvedConfig): void {
@@ -845,7 +748,8 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
   const repoConfigPath = join(root, ".hikyaku.config");
   const loaded = loadFile(repoConfigPath);
   const current = loaded === undefined ? undefined : withoutRetired(loaded);
-  const repoConfig = current?.table;
+  const rootLegacy = current === undefined ? undefined : withoutLegacy(current.table);
+  const repoConfig = rootLegacy?.table;
   const ignored = (current?.removed ?? []).map((name) => `${repoConfigPath}: ${name}`);
   if (repoConfig) {
     sources.push(repoConfigPath);
@@ -860,18 +764,14 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
     );
   }
   if (repoConfig) {
-    // ルート設定は全サイクルに効くので、読んだ時点で止める
-    const [misplaced] = [
-      ...legacyKeyErrors(repoConfig, repoConfigPath),
-      ...retiredKeyErrors(repoConfig, repoConfigPath),
-    ];
-    if (misplaced !== undefined) throw misplaced;
+    // ルート設定は全サイクルに効くので、v2 以前の設定が残っていれば読んだ時点で止める
+    if (rootLegacy !== undefined && rootLegacy.found.length > 0) throw legacyError(rootLegacy.found, repoConfigPath);
     assertConfigFile(schemaProblems(repoConfig, configSchema(), "", []), repoConfigPath);
   }
   const askDeclared = readAskKeys(repoConfig);
 
-  // HIKYAKU_ROOT: --root → config の hikyaku_root（旧 doc_root）
-  const configured = get<string>(repoConfig, "hikyaku_root") ?? get<string>(repoConfig, "doc_root");
+  // HIKYAKU_ROOT: --root → config の hikyaku_root
+  const configured = get<string>(repoConfig, "hikyaku_root");
   const candidate = options.root ?? configured;
 
   if (candidate === undefined) {
@@ -890,7 +790,7 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
   const hikyakuRoot = resolve(root, candidate);
 
   // リポジトリルート自身は HIKYAKU_ROOT にできない。ルートの .hikyaku.config と
-  // ワークスペースの .hikyaku.config が同じファイルになり、以下の古い設定の検出が
+  // ワークスペースの .hikyaku.config が同じファイルになり、以下の v2 以前の置き場の検出が
   // 自分自身を弾く。cycles/ や document-guide.md をルート直下に散らかす形にもなる
   if (hikyakuRoot === root) {
     throw new HikyakuError(
@@ -899,18 +799,9 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
     );
   }
 
-  // v2.0 の初期実装が生成していた中間層。読まなくなったので、置いたままだと
-  // 「設定したつもりの値が効かない」状態になる。黙って無視せず対処を促す
-  const staleWorkspaceConfig = join(hikyakuRoot, ".hikyaku.config");
-  if (existsSync(staleWorkspaceConfig)) {
-    throw new HikyakuError(
-      `${staleWorkspaceConfig} は読み込まれません`,
-      [
-        "設定を置ける場所はリポジトリルートとサイクルディレクトリの2箇所です。",
-        "内容をリポジトリルートの .hikyaku.config へ移してから、このファイルを削除してください。",
-      ].join("\n"),
-    );
-  }
+  // v2 以前の置き場（中間層の設定）。読まなくなったので、置いたままだと「設定したつもりの値が効かない」状態になる
+  const stale = legacyPlaces(hikyakuRoot).filter((place) => place.blocks).map((place) => place.path);
+  if (stale.length > 0) throw legacyError(stale);
 
   let merged: TomlTable = repoConfig ?? {};
   // 宣言されたキーのうち、そのサイクルがまだ答えていないもの。
@@ -921,14 +812,12 @@ export function loadConfig(options: LoadOptions = {}): ResolvedConfig {
     const cycleConfigPath = join(options.cycleDir, ".hikyaku.config");
     const cycleLoaded = loadFile(cycleConfigPath);
     if (cycleLoaded) {
-      const { table: cycleConfig, removed } = withoutRetired(cycleLoaded);
+      const { table: withLegacy, removed } = withoutRetired(cycleLoaded);
       ignored.push(...removed.map((name) => `${cycleConfigPath}: ${name}`));
       sources.push(cycleConfigPath);
-      const [legacyError] = legacyKeyErrors(cycleConfig, cycleConfigPath);
-      if (legacyError !== undefined) throw legacyError;
-      // 閉じた v2 のサイクルにも残りうるので、ここでは止めずに記録し、v3 の作業に使うときに止める
-      retired = retiredKeyErrors(cycleConfig, cycleConfigPath);
-      stripRetiredKeys(cycleConfig);
+      // v2 以前の設定は、閉じた v2 のサイクルにも残りうるので、ここでは止めずに記録し、作業に使うときに止める
+      const { table: cycleConfig, found } = withoutLegacy(withLegacy);
+      if (found.length > 0) retired = [legacyError(found, cycleConfigPath)];
       const [overrideError] = cycleOverrideErrors(cycleConfig, cycleConfigPath);
       if (overrideError !== undefined) throw overrideError;
       const problems = schemaProblems(cycleConfig, configSchema(), "", []);
@@ -953,11 +842,11 @@ export const IGNORED_HINT = "hikyaku config migrate で消せます（ルート�
 /** 設定ファイル1つの問題 */
 export interface ConfigFileProblem {
   /**
-   * parse = TOML として読めない / retired = 廃止したキー / placement = その設定ファイルには書けないキー /
-   * ignored = 読み飛ばす、効かない設定（廃止した [conductor]） / unknown = 宣言に無いキー / invalid = 型の誤り・範囲外
+   * parse = TOML として読めない / retired = v2 以前の設定（先に v3 に更新するよう案内する。閉じたサイクルでは読み飛ばす） /
+   * placement = その設定ファイルには書けないキー / ignored = 読み飛ばす、効かない設定（v4 で廃止した [conductor] など） /
+   * unknown = 宣言に無いキー / invalid = 型の誤り・範囲外
    */
-  /** legacy は v1 で廃止したキー（読み込みは閉じたサイクルでも止まる）。retired は v3 で廃止したキー（閉じたサイクルでは読み飛ばす） */
-  kind: "parse" | "legacy" | "retired" | "ignored" | "placement" | "unknown" | "invalid";
+  kind: "parse" | "retired" | "ignored" | "placement" | "unknown" | "invalid";
   /** 設定ファイルのパスを除いた文言 */
   message: string;
   hint: string | undefined;
@@ -984,16 +873,14 @@ export function inspectConfigFile(path: string, scope: "root" | "cycle"): { tabl
     message: withoutPath(error.message),
     hint: error.hint,
   });
+  // 以前の版の設定は案内で示すので、知らないキーとしては重ねない
+  const { table: withLegacy, removed } = withoutRetired(structuredClone(table));
+  const { table: current, found } = withoutLegacy(withLegacy);
   const problems: ConfigFileProblem[] = [
-    ...legacyKeyErrors(table, path).map(of("legacy")),
-    ...retiredKeyErrors(table, path).map(of("retired")),
+    ...(found.length === 0 ? [] : [legacyError(found, path)]).map(of("retired")),
     ...(scope === "root" ? [] : cycleOverrideErrors(table, path)).map(of("placement")),
+    ...removed.map((name): ConfigFileProblem => ({ kind: "ignored", message: `${name} は廃止したので効きません`, hint: IGNORED_HINT })),
   ];
-  // 廃止したキーは移行先の案内で示したので、知らないキーとしては重ねない
-  const { table: current, removed } = withoutRetired(structuredClone(table));
-  problems.push(...removed.map((name): ConfigFileProblem => ({ kind: "ignored", message: `${name} は廃止したので効きません`, hint: IGNORED_HINT })));
-  stripRetiredKeys(current);
-  delete current["issue_backend"];
   for (const problem of schemaProblems(current, configSchema(), "", [])) {
     problems.push({ kind: problem.kind, message: problem.message, hint: problem.hint });
   }
@@ -1061,7 +948,6 @@ function finalize(
     boundaries: readBoundaries(readTable(merged, "boundaries")),
     diff: readDiffPatterns(readTable(merged, "diff")),
     context: contextLimits,
-    areas: readAreasConfig(readTable(merged, "areas")),
     user: { engineer },
     agents: { buildLimit: get<number>(readTable(merged, "agents"), "build_limit") },
     askAtCreate,

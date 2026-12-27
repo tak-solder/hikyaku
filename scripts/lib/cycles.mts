@@ -15,9 +15,9 @@ import { findTableByHeaders, renderTable } from "./markdown.mts";
 
 /** 保存する状態は3値だけ。フェーズは導出するので持たない */
 export type CycleStatus = "active" | "closed" | "abandoned";
-export const CYCLE_STATUSES: CycleStatus[] = ["active", "closed", "abandoned"];
+const CYCLE_STATUSES: CycleStatus[] = ["active", "closed", "abandoned"];
 
-export const CYCLES_HEADERS = [
+const CYCLES_HEADERS = [
   "ID",
   "slug",
   "status",
@@ -106,6 +106,57 @@ export function dependencyTarget(records: CycleRecord[], value: string): CycleRe
   } catch {
     return undefined;
   }
+}
+
+/**
+ * 同じサイクルの行か。ID だけで比べない: 並行するサイクルが同じ ID を取り、マージの衝突を両方残して解くと、
+ * cycles.md に同じ ID の行が2つ並ぶ（validate が報告する）。ID で書き戻すと、別のサイクルの行まで上書きする
+ */
+export function sameCycle(a: Pick<CycleRecord, "id" | "slug">, b: Pick<CycleRecord, "id" | "slug">): boolean {
+  return cycleDirName(a) === cycleDirName(b);
+}
+
+/** 2つ以上の行にある ID（cycles.md の並び順） */
+export function duplicateCycleIds(records: CycleRecord[]): string[] {
+  const ids = records.map((record) => record.id);
+  return [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))];
+}
+
+/** 依存列の値は ID 以外（ディレクトリ名・slug）でも書かれうるので、解決した ID で辿る */
+function dependencyEdges(records: CycleRecord[]): Map<string, string[]> {
+  return new Map(records.map((record) => [record.id, record.dependsOn.map((value) => dependencyTarget(records, value)?.id ?? value)]));
+}
+
+function loopFrom(edges: Map<string, string[]>, start: string): string[] | undefined {
+  const visit = (id: string, path: string[], seen: Set<string>): string[] | undefined => {
+    for (const next of edges.get(id) ?? []) {
+      if (next === start) return [...path, next];
+      if (seen.has(next)) continue;
+      seen.add(next);
+      const found = visit(next, [...path, next], seen);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  };
+  return visit(start, [start], new Set());
+}
+
+/** start から依存を辿って start に戻る経路（循環）。無ければ undefined */
+export function dependencyLoop(records: CycleRecord[], start: string): string[] | undefined {
+  return loopFrom(dependencyEdges(records), start);
+}
+
+/** 依存の循環のすべて。同じサイクルの組を通る循環は1つにまとめる。自分自身への依存は別に報告するので含めない */
+export function dependencyLoops(records: CycleRecord[]): string[][] {
+  const edges = dependencyEdges(records);
+  const found = new Map<string, string[]>();
+  for (const id of edges.keys()) {
+    const loop = loopFrom(edges, id);
+    if (loop === undefined || loop.length <= 2) continue;
+    const key = [...new Set(loop)].sort().join(",");
+    if (!found.has(key)) found.set(key, loop);
+  }
+  return [...found.values()];
 }
 
 const EMPTY_CELLS = new Set(["", "—", "-"]);
@@ -205,7 +256,7 @@ export function renderCyclesFile(records: CycleRecord[]): string {
     "| `hikyaku` | 作成時の Hikyaku バージョン。ディレクトリ構造の解釈に使う。以後更新しない |",
     "| `チケット` | このサイクルの発端になった外部チケット（人が作ったもの） |",
     "| `外部` | Hikyaku が起票したサイクルの GitHub issue。可視化のためのビューで、判定には使わない |",
-    "| `依存` | 依存するサイクルの ID。依存が満たされた = 依存先が `closed` か、依存先の全ビルドの完了の記録がこのツリーの履歴に在る |",
+    "| `依存` | 依存するサイクルの ID。依存先が `active` の間は、このサイクルを始められない（`closed` か `abandoned` になれば始められる） |",
     "",
     renderTable(CYCLES_HEADERS, sorted.map(toRow)),
     "",

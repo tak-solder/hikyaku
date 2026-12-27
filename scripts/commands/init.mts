@@ -4,14 +4,16 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { flagBoolean, flagString } from "../lib/args.mts";
 import { ASK_KEYS, EXTERNAL_TARGETS } from "../lib/config.mts";
+import { legacyError, legacyPlaces, withoutLegacy } from "../lib/config-migrate.mts";
 import { LOCAL_FILE } from "../lib/local.mts";
 import { cyclesPath, renderCyclesFile } from "../lib/cycles.mts";
-import { guidePath } from "../lib/docs.mts";
+import { guidePath, renderGuideScaffold } from "../lib/docs.mts";
 import { HikyakuError } from "../lib/errors.mts";
+import { gitSync } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
 import { repoRelative, repoRoot } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
-import { renderGuideScaffold } from "./docs.mts";
+import { parseToml, type TomlTable } from "../lib/toml.mts";
 
 interface PlannedFile {
   path: string;
@@ -29,6 +31,8 @@ register({
   name: "init",
   summary: "HIKYAKU_ROOT の雛形（設定・cycles.md・document-guide.md）を生成する",
   usage: "hikyaku init --root <path> [--dry-run] [--json]",
+  options: [],
+  maxOperands: 1,
   writes: true,
   details: [
     "生成するファイル（既存のものは決して上書きしません）:",
@@ -45,9 +49,9 @@ register({
     "設定を置ける場所はリポジトリルートとサイクルディレクトリの2箇所だけです。",
     "{HIKYAKU_ROOT}/.hikyaku.config は作りません（読み込まれません）。",
     "",
-    ".gitignore が除外するのは .hikyaku.local と feedback/ の2行だけです。サイクル文書はすべて",
-    "コミット対象にします。close-cycle が別セッションで retrospective.md を素材として",
-    "読むため、まとめて除外すると読めなくなります。"
+    ".gitignore が除外するのは .hikyaku.local と feedback/ の2行だけです。サイクルの文書と記録は",
+    "すべてコミット対象にします。引き継ぎをコミットした文書と記録で行うためで、除外する設定",
+    "（リポジトリのほかの .gitignore を含む）が見つかれば、その行を示します。"
   ].join("\n"),
   run: ({ args, operands }) => {
     const root = repoRoot();
@@ -75,9 +79,8 @@ register({
 
     const repoConfigPath = join(root, ".hikyaku.config");
     const repoConfigIssues = [
-      ...inspectRepoConfig(repoConfigPath, rel),
-      ...inspectStaleWorkspaceConfig(hikyakuRoot),
-      ...inspectGitignore(join(hikyakuRoot, ".gitignore")),
+      ...inspectRepoConfig(repoConfigPath, rel, hikyakuRoot),
+      ...inspectIgnored(root, rel),
     ];
 
     const planned: PlannedFile[] = [
@@ -184,74 +187,80 @@ function planGitignore(path: string): PlannedFile {
   return { path, content: `${source}${separator}\n${renderGitignore(missing)}`, status: "append" };
 }
 
+/** サイクルと patch が残す文書と記録（HIKYAKU_ROOT からの相対パス。名前は例） */
+const KEPT_SAMPLES = [
+  "cycles.md",
+  "document-guide.md",
+  "cycles/001-example/planning/user-stories.md",
+  "cycles/001-example/planning/questions.md",
+  "cycles/001-example/design/design-delta.md",
+  "cycles/001-example/design/contracts.md",
+  "cycles/001-example/progress.jsonl",
+  "cycles/001-example/decisions.jsonl",
+  "patches/202601/example/progress.jsonl",
+  "patches/202601/example/decisions.jsonl",
+];
+
 /**
- * v1 が生成した .gitignore の除外設定を検出する。
+ * サイクルの文書と記録を git の管理から外す除外設定を見つける。
  *
- * v1 は retrospective.md / test-spec.md / design-questions.md を除外していた。
- * v2 では close-cycle が別セッションで retrospective.md を昇格素材として読むため、
- * 除外されたままだと学びが永久に昇格しない。init は既存行を消さないので、報告する。
+ * 引き継ぎはコミットした文書と記録で行うので、除外されていると、別のセッションやマシンから続きを再開できない。
+ * init は既存の行を消さないので、報告する。行の文字列では判定せず（`build-output/` のような関係のない行を拾わないように）、
+ * 残す文書の例を git check-ignore に渡して、実際に外れるものだけを挙げる
  */
-function inspectGitignore(path: string): string[] {
-  if (!existsSync(path)) return [];
-  const stale = ["retrospective.md", "test-spec.md", "design-questions.md", "build-", "questions.md"];
-  const lines = readFileSync(path, "utf8")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("#") && line !== LOCAL_FILE)
-    .filter((line) => stale.some((entry) => line.includes(entry)));
-  if (lines.length === 0) return [];
-  return [
-    `${path}: v1 の除外設定が残っています（${lines.join(", ")}）。` +
-      "v2 ではサイクル文書をすべてコミット対象にします。とくに retrospective.md を" +
-      "除外したままだと close-cycle が昇格素材として読めません。削除を検討してください",
-  ];
+function inspectIgnored(root: string, rel: string): string[] {
+  const paths = KEPT_SAMPLES.map((sample) => `${rel}/${sample}`);
+  // 1件も当たらなければ終了コード 1（gitSync は undefined を返す）
+  const output = gitSync(root, ["check-ignore", "--no-index", "-v", ...paths]);
+  if (output === undefined) return [];
+  const found = new Map<string, string>();
+  for (const line of output.split("\n")) {
+    const match = /^(.*):(\d+):([^\t]*)\t(.*)$/.exec(line);
+    if (!match) continue;
+    const [, source, number, pattern, path] = match as unknown as [string, string, string, string, string];
+    // 否定のパターン（!）に当たったものは、除外されていない
+    if (pattern.startsWith("!")) continue;
+    const key = `${source}:${number} の「${pattern}」`;
+    if (!found.has(key)) found.set(key, path);
+  }
+  return [...found].map(
+    ([where, path]) =>
+      `${where}が、サイクルの文書と記録（${path} など）を git の管理から外します。` +
+      "引き継ぎはコミットした文書と記録で行うので、除外したままだと別のセッションから続きを再開できません。この行の削除を検討してください",
+  );
 }
 
 /**
  * 既存のリポジトリルート設定を検査する。
  *
  * init は既存ファイルを決して上書きしないため、既に .hikyaku.config がある場合は
- * hikyaku_root が記録されないまま終わる。黙って進むと、設定が古い doc_root を
- * 指したままになり、以降のコマンドが別のパスを見にいく。必要な対応を明示する。
+ * hikyaku_root が記録されないまま終わる。黙って進むと、以降のコマンドが別のパスを見にいく。必要な対応を明示する。
+ * v2 以前の設定と置き場（config-migrate.mts）が残っていれば、先に v3 に更新するよう案内する
  */
-function inspectRepoConfig(path: string, expectedRoot: string): string[] {
-  if (!existsSync(path)) return [];
-  const source = readFileSync(path, "utf8");
+function inspectRepoConfig(path: string, expectedRoot: string, hikyakuRoot: string): string[] {
   const issues: string[] = [];
-
-  const declared = /^\s*hikyaku_root\s*=\s*["']([^"']*)["']/m.exec(source)?.[1];
-  const legacy = /^\s*doc_root\s*=\s*["']([^"']*)["']/m.exec(source)?.[1];
-
-  if (declared === undefined && legacy !== undefined) {
-    issues.push(
-      `doc_root = "${legacy}" は v1 のキーです。hikyaku_root = "${expectedRoot}" にリネームしてください`,
-    );
-  } else if (declared === undefined) {
-    issues.push(`hikyaku_root = "${expectedRoot}" を追記してください`);
-  } else if (declared !== expectedRoot) {
-    issues.push(
-      `hikyaku_root が "${declared}" ですが、今回指定されたのは "${expectedRoot}" です。どちらが正しいか確認してください`,
-    );
+  const describe = (error: HikyakuError): string => [error.message, error.hint].filter(Boolean).join("。");
+  if (existsSync(path)) {
+    let table: TomlTable = {};
+    try {
+      table = parseToml(readFileSync(path, "utf8"));
+    } catch {
+      issues.push(`${path} を TOML として読めません。hikyaku config validate で確かめてください`);
+    }
+    const found = withoutLegacy(table).found;
+    if (found.length > 0) issues.push(describe(legacyError(found, path)));
+    const declared = table["hikyaku_root"];
+    if (declared === undefined) {
+      issues.push(`hikyaku_root = "${expectedRoot}" を追記してください`);
+    } else if (declared !== expectedRoot) {
+      issues.push(
+        `hikyaku_root が "${String(declared)}" ですが、今回指定されたのは "${expectedRoot}" です。どちらが正しいか確認してください`,
+      );
+    }
   }
-
-  if (/^\s*issue_backend\s*=/m.test(source)) {
-    issues.push(
-      "issue_backend は廃止されました。[external] target へ移行してください（完了判定が変わるため自動変換しません）",
-    );
-  }
+  const places = legacyPlaces(hikyakuRoot).map((place) => place.path);
+  if (places.length > 0) issues.push(describe(legacyError(places)));
   return issues;
-}
-
-/**
- * v2.0 の初期実装が生成していた中間層の設定を検出する。
- * 読み込まれなくなったので、置いたままだと設定が黙って無視される。
- */
-function inspectStaleWorkspaceConfig(hikyakuRoot: string): string[] {
-  const path = join(hikyakuRoot, ".hikyaku.config");
-  if (!existsSync(path)) return [];
-  return [
-    `${path} は読み込まれません。内容をリポジトリルートの .hikyaku.config へ移して削除してください`,
-  ];
 }
 
 /**
@@ -324,8 +333,8 @@ function renderRepoConfig(hikyakuRoot: string): string {
  * HIKYAKU_ROOT の .gitignore。
  *
  * 除外するのは作業の栞（.hikyaku.local）とフィードバックの書き出し（feedback/）だけ。包括パターンは書かない。
- * サイクル文書はすべてコミット対象で、とくに retrospective.md は close-cycle が
- * 別セッションから昇格素材として読むため、除外すると読めなくなる。
+ * サイクルの文書と記録はすべてコミット対象。引き継ぎをコミットした文書と記録で行うので、除外すると
+ * 別のセッションから続きを再開できなくなる。
  */
 function renderGitignore(entries: IgnoredEntry[] = IGNORED_ENTRIES): string {
   return entries.flatMap((entry) => [`# ${entry.comment}`, entry.line, ""]).join("\n");

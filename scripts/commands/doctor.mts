@@ -2,10 +2,11 @@
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { flagString } from "../lib/args.mts";
 import { IGNORED_HINT, loadConfig, type ResolvedConfig } from "../lib/config.mts";
+import { legacyError, legacyPlaces } from "../lib/config-migrate.mts";
 import { ValidationError } from "../lib/errors.mts";
 import { isTracked } from "../lib/git.mts";
 import { LOCAL_FILE, localPath } from "../lib/local.mts";
@@ -60,7 +61,7 @@ async function checkGit(): Promise<Check> {
       status: "warn",
       detail:
         `origin に到達できません: ${message}\n` +
-        "    着手中ブランチの検出ができなくなりますが、着手可能・待機の判定には影響しません。",
+        "    着手中ブランチの検出ができなくなりますが、手順の判定には影響しません。",
     };
   }
 }
@@ -69,14 +70,15 @@ register({
   name: "doctor",
   summary: "Node のバージョン・設定・ワークスペースの健全性を確認する",
   usage: "hikyaku doctor [--root <path>] [--json]",
+  options: [],
   details: [
     "確認する項目:",
     "  - Node.js が v22.18.0 以上か（型剥がしがフラグ無しで動くか）",
-    "  - リポジトリルートの .hikyaku.config があり、解析でき、廃止キーが残っていないか",
+    "  - リポジトリルートの .hikyaku.config があり、解析でき、v2 以前の設定が残っていないか",
     "  - HIKYAKU_ROOT が解決でき、必須ファイルが揃っているか",
-    "  - v2 の BP 基準表（bp-guide/）が残っていないか（v3 では読まれない）",
+    "  - v2 以前の置き場（bp-guide/）が残っていないか（読まない。先に v3 に更新して移行を終える）",
     "  - .hikyaku.local が git 管理下に入っていないか（他人の栞を掴む事故になる）",
-    "  - 廃止した [conductor] の設定が残っていないか（効かないので警告のみ）",
+    "  - v4 で廃止した設定（[conductor] など）が残っていないか（効かないので警告のみ）",
     "  - origin に到達できるか（着手中ブランチの検出に使う）",
     "",
     "問題が見つかった場合は終了コード 2 で終了します。",
@@ -154,14 +156,11 @@ register({
               },
         );
       }
-      // v2 の BP 基準表。v3 は読まないので、残っていると「調整したのに効かない」と誤解される
-      if (existsSync(join(hikyakuRoot, "bp-guide"))) {
-        checks.push({
-          name: "bp-guide/",
-          status: "warn",
-          detail:
-            "v2 の BP 基準表です。いまの版は読まないので、削除してください（docs/migration/v2-to-v3.md）",
-        });
+      // 読み込みを止めない v2 以前の置き場（BP 基準表）。読まないので、残っていると「調整したのに効かない」と誤解される
+      const stale = legacyPlaces(hikyakuRoot).filter((place) => !place.blocks).map((place) => relative(hikyakuRoot, place.path));
+      if (stale.length > 0) {
+        const guidance = legacyError(stale);
+        checks.push({ name: "v2 以前の置き場", status: "warn", detail: `${guidance.message}。いまの版は読みません。${guidance.hint ?? ""}` });
       }
     }
 

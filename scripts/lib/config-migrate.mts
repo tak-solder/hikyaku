@@ -1,11 +1,17 @@
 /**
- * 廃止した設定を、読み込みで読み飛ばし、リポジトリルートの設定ファイルから消す。
+ * 以前の版の設定の扱い（ここ1か所に置く）。
  *
- * 廃止したもの（以前の版の設定を読むための処理は、ここ1か所に置く）:
+ * 1. v3 の設定のうち v4 で廃止したものは、読み込みで読み飛ばし（withoutRetired）、リポジトリルートの設定ファイルから
+ *    消す（removeRetired）。
+ * 2. v2 以前の設定と置き場（下の LEGACY_*）は、読み替えも読み飛ばしもせず、先に v3 に更新するよう1つの案内で止める
+ *    （withoutLegacy・legacyPlaces・legacyError）。v4 は v2 以前からの直接の更新を扱わない。
+ *
+ * v4 で廃止したもの:
  *   - [conductor]（v4 で廃止した監督の経路）
  *   - profile と、確認のゲート・中間レビュー・振り返り・validate のキー（承認は同意だけになった）
  *   - [review] のプロバイダ・回数・モデル（残るのは [review.security] triggers だけ）
  *   - [data_integrity]・[consent]・[metrics]・[rules]、[context] の割合、[agents] cycle_scanner
+ *   - [areas]（areas dormant と一緒に廃止。[[app.areas]] は別物で、現役）
  *   - [pr] reviewers_skip の、無くなった作業の種類
  *
  * ユーザーの設定ファイルなので、書き換えは最小にする。TOML を組み直さず、該当するテーブルと行だけを消し、
@@ -13,10 +19,12 @@
  * 確かめてから返す。
  */
 
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { HikyakuError } from "./errors.mts";
 import { parseToml, type TomlTable, type TomlValue } from "./toml.mts";
 
-export interface MigrationResult {
+interface MigrationResult {
   /** 消すものが無ければ false（書き込む必要が無い） */
   changed: boolean;
   /** 消すもの（表示用） */
@@ -28,7 +36,7 @@ export interface MigrationResult {
 const HEADER = /^\s*\[\[?\s*([A-Za-z0-9_.\- ]+?)\s*\]\]?\s*(#.*)?$/;
 
 /** テーブルごと廃止したもの */
-const RETIRED_TABLES = ["conductor", "data_integrity", "consent", "metrics", "rules"];
+const RETIRED_TABLES = ["conductor", "data_integrity", "consent", "metrics", "rules", "areas"];
 /** トップレベルの廃止したキー */
 const RETIRED_KEYS = [
   "profile", "codebase_survey_gate", "design_choice_gate", "architecture_gate", "plan_gate", "promotion_gate",
@@ -190,4 +198,70 @@ export function removeRetired(content: string): MigrationResult {
     );
   }
   return { changed: true, removed: before.removed, content: result };
+}
+
+// ---------------------------------------------------------------------------
+// v2 以前の設定と置き場
+
+/** v2 以前のトップレベルのキーとテーブル（doc_root・issue_backend は v1、bp_max・[bp_actual] は v2） */
+const LEGACY_KEYS = ["doc_root", "issue_backend", "bp_max", "bp_actual"];
+/** v2 以前の、テーブルの中のキー（[context] は v2 の目安と帯、[external] は Asana への投影） */
+const LEGACY_SUBKEYS: Record<string, string[]> = {
+  context: ["merge_below", "split_above", "approval", "implement", "review"],
+  external: ["asana_project_gid"],
+};
+/** いまもあるキーの、v2 以前の値 */
+const LEGACY_VALUES = [{ table: "external", key: "target", value: "asana" }];
+/**
+ * ワークスペース（HIKYAKU_ROOT）に残る v2 以前の置き場。blocks は、残っていると設定の読み込みを止めるか
+ * （中間層の設定は、書いた値が効かないので止める。BP 基準表は読まれないだけなので doctor が知らせる）
+ */
+const LEGACY_PLACES = [
+  { name: ".hikyaku.config", blocks: true },
+  { name: "bp-guide", blocks: false },
+];
+
+/** v2 以前の設定を除いた表（元の表は変えない）と、見つけたものの名前 */
+export function withoutLegacy(table: TomlTable): { table: TomlTable; found: string[] } {
+  const rest: TomlTable = structuredClone(table);
+  const found: string[] = [];
+  for (const key of LEGACY_KEYS) {
+    const value = rest[key];
+    if (value === undefined) continue;
+    delete rest[key];
+    found.push(isTable(value) ? `[${key}]` : key);
+  }
+  for (const [name, keys] of Object.entries(LEGACY_SUBKEYS)) {
+    const value = rest[name];
+    if (!isTable(value)) continue;
+    const present = keys.filter((key) => value[key] !== undefined);
+    for (const key of present) delete value[key];
+    if (present.length > 0) found.push(`[${name}] ${present.join(" / ")}`);
+  }
+  for (const { table: name, key, value } of LEGACY_VALUES) {
+    const inner = rest[name];
+    if (!isTable(inner) || inner[key] !== value) continue;
+    delete inner[key];
+    found.push(`[${name}] ${key} = "${value}"`);
+  }
+  return { table: rest, found };
+}
+
+/** ワークスペースに残っている v2 以前の置き場（パスと、読み込みを止めるか） */
+export function legacyPlaces(hikyakuRoot: string): { path: string; blocks: boolean }[] {
+  return LEGACY_PLACES.map(({ name, blocks }) => ({ path: join(hikyakuRoot, name), blocks })).filter((place) => existsSync(place.path));
+}
+
+/**
+ * v2 以前の設定・置き場が残っているときの、ただ1つの案内。キーごとの移行手順は v2 → v3 の移行ガイドにあり、
+ * v4 はそれを持たない。where は設定ファイルのパス（置き場なら省く）
+ */
+export function legacyError(found: string[], where?: string): HikyakuError {
+  return new HikyakuError(
+    `${where === undefined ? "" : `${where}: `}v2 以前の設定（${found.join("、")}）が残っています`,
+    [
+      "v4 は v2 以前からの直接の更新を扱いません。先に v3 に更新して移行を終えてから、v4 に更新してください",
+      "（docs/migration/v2-to-v3.md、docs/migration/v3-to-v4.md）。",
+    ].join("\n"),
+  );
 }

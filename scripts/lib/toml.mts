@@ -139,8 +139,13 @@ export function parseToml(source: string): TomlTable {
           if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length !== width) {
             fail(`不正な Unicode エスケープです: \\${esc}${hex}`);
           }
+          const code = Number.parseInt(hex, 16);
+          // Unicode のスカラー値だけを受け付ける（範囲の外は String.fromCodePoint が RangeError を投げ、サロゲートは不正な文字列になる）
+          if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+            fail(`Unicode エスケープが文字の範囲の外です: \\${esc}${hex}`);
+          }
           for (let i = 0; i < width; i += 1) advance();
-          out += String.fromCodePoint(Number.parseInt(hex, 16));
+          out += String.fromCodePoint(code);
         } else {
           fail(`不明なエスケープシーケンスです: \\${esc}`);
         }

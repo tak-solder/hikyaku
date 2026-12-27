@@ -7,12 +7,14 @@ import { fetchPrGraphql, ghRest, isGraphqlUnavailable, parsePrReviewState, parse
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
 import { planReviewers, planWithoutPr, type ReviewerPlan } from "../lib/reviewers.mts";
-import { requirePhase, scopeFor } from "../lib/stack.mts";
+import { requirePhase, scopeFor } from "../lib/scope.mts";
 
 register({
   name: "pr request-reviewers",
   summary: "設定（[pr] reviewers）に従って、作成した PR にレビュアーをアサインする",
   usage: "hikyaku pr request-reviewers <phase> [<cycle>] --pr <number|url> [--dry-run] [--root <path>] [--json]",
+  options: ["pr"],
+  maxOperands: 2,
   details: [
     "PR を作成した直後に、各スキルが呼びます。設定が空、またはこのフェーズのアサインが",
     "オフ（[pr] reviewers_skip）なら、gh を呼ばずに何もしません。",

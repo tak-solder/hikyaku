@@ -21,20 +21,23 @@ import { dirname, join, relative } from "node:path";
 import type { ResolvedConfig } from "./config.mts";
 import { HikyakuError } from "./errors.mts";
 import { gitSync } from "./git.mts";
+import { fenceMask } from "./markdown.mts";
 import { documentFiles, isSuperseded } from "./premises.mts";
 import { overlaps, touchedPaths } from "./risk.mts";
 import { markdownSection } from "./traceability.mts";
 
 export const DOC_REVIEW_EXCLUDE_LINE = "/.tmp/hikyaku-docs-review-*.json";
-export const DOC_ACTIONS = ["直す", "置き換える", "そのまま"] as const;
-export type DocAction = (typeof DOC_ACTIONS)[number];
+const DOC_ACTIONS = ["直す", "置き換える", "そのまま"] as const;
+type DocAction = (typeof DOC_ACTIONS)[number];
 
-export interface DocCandidate {
-  /** 文書のパスと、constraints なら項目の見出し（`docs/constraints.md#保存`）。記録と照合の鍵 */
+interface DocCandidate {
+  /** 文書のパスと、constraints なら項目の見出し（`docs/constraints.md#保存`。同じ見出しの2つ目からは `#2` を付ける）。記録と照合の鍵 */
   key: string;
   path: string;
   /** constraints の項目の見出し。ADR は文書1つで1件なので undefined */
   heading?: string;
+  /** 同じ見出しの項目が2つ以上あるときの、何番目か（0 始まり。1つ目と、以前の記録には無い） */
+  occurrence?: number;
   title: string;
   /** 決定・制約の文面（ADR は「決定」の節） */
   statement: string;
@@ -50,7 +53,7 @@ export interface DocCandidate {
   before: string;
 }
 
-export interface DocDecision { action: DocAction; reason: string }
+interface DocDecision { action: DocAction; reason: string }
 
 export interface DocReview {
   candidates: DocCandidate[];
@@ -94,7 +97,7 @@ const PREMISE_KINDS: readonly [string, RegExp][] = [
 ];
 
 /** 今回のユーザーの答え。id は問いの番号 */
-export interface PremiseAnswer { id: string; text: string }
+interface PremiseAnswer { id: string; text: string }
 
 /** 文書の前提と、今回の答えが両方触れている種類。答えの出どころの書き添え（ユーザーの回答、日付）は前提の中身ではないので除く */
 export function premiseHits(premise: string, answers: PremiseAnswer[]): string[] {
@@ -124,17 +127,49 @@ function field(text: string, name: string): string {
   return [(lines[start] as string).replace(/^.*?[:：]\s*/, ""), ...(end === -1 ? rest : rest.slice(0, end)).map((line) => line.trim())].join("\n").trim();
 }
 
-interface Entry { path: string; heading?: string; title: string; text: string }
+interface Entry { path: string; heading?: string; occurrence?: number; title: string; text: string }
 
-/** 見直す単位。ADR は文書1つ、constraints は ## の項目1つ（見出しの無い文書は1つにまとめる） */
-export function docEntries(path: string, source: string, name: "decisions" | "constraints"): Entry[] {
-  const title = /^#\s+(.+)$/m.exec(source)?.[1]?.trim() ?? path;
-  const headings = [...source.matchAll(/^##\s+(.+?)\s*$/gm)].map((match) => match[1] as string);
-  if (name === "decisions" || headings.length === 0) return [{ path, title, text: source }];
-  return headings.map((heading) => ({ path, heading, title: heading, text: markdownSection(source, heading) ?? "" }));
+/** 文書の `##` の項目（見出しと、次の `#`・`##` の手前までの本文）。コードブロックの中の `##` は見出しにしない */
+function items(source: string): { heading: string; text: string }[] {
+  const lines = source.split("\n");
+  const fenced = fenceMask(lines);
+  const heads = lines.flatMap((line, index) => {
+    const match = fenced[index] === true ? null : /^(#{1,2})\s+(.+?)\s*$/.exec(line);
+    return match === null ? [] : [{ index, level: (match[1] as string).length, heading: match[2] as string }];
+  });
+  return heads.flatMap((head, at) => (head.level !== 2 ? [] : [{ heading: head.heading, text: lines.slice(head.index + 1, heads[at + 1]?.index ?? lines.length).join("\n").trim() }]));
 }
 
-export interface ReviewInput {
+/** 同じ見出しの項目のうちの何番目か（0 始まり）で引いた本文。無ければ undefined */
+function itemText(source: string, heading: string, occurrence: number): string | undefined {
+  return items(source).filter((item) => item.heading === heading)[occurrence]?.text;
+}
+
+/**
+ * 見直す単位。ADR は文書1つ、constraints は ## の項目1つ（見出しの無い文書は1つにまとめる）。
+ * 同じ見出しの項目が2つ以上あれば、2つ目からは何番目か（occurrence）を持たせ、それぞれの本文を読む
+ */
+export function docEntries(path: string, source: string, name: "decisions" | "constraints"): Entry[] {
+  const lines = source.split("\n");
+  const fenced = fenceMask(lines);
+  const title = lines.flatMap((line, index) => (fenced[index] === true ? [] : [/^#\s+(.+)$/.exec(line)?.[1]?.trim() ?? ""])).find((text) => text !== "") ?? path;
+  const found = items(source);
+  if (name === "decisions" || found.length === 0) return [{ path, title, text: source }];
+  const seen = new Map<string, number>();
+  return found.map(({ heading, text }) => {
+    const occurrence = seen.get(heading) ?? 0;
+    seen.set(heading, occurrence + 1);
+    return { path, heading, ...(occurrence === 0 ? {} : { occurrence }), title: heading, text };
+  });
+}
+
+/** 決定の key。1つ目の項目は以前の記録と同じ `path#見出し`、同じ見出しの2つ目からは `path#見出し#2` */
+function entryKey(entry: Entry): string {
+  if (entry.heading === undefined) return entry.path;
+  return entry.occurrence === undefined ? `${entry.path}#${entry.heading}` : `${entry.path}#${entry.heading}#${entry.occurrence + 1}`;
+}
+
+interface ReviewInput {
   /** 今回変わったファイル（文書と Hikyaku の記録を除く） */
   changed: string[];
   /** 今回の設計の文章 */
@@ -173,7 +208,7 @@ export function docCandidates(config: ResolvedConfig, input: ReviewInput): DocCa
         ];
         if (hits.length === 0) continue;
         found.push({
-          key: entry.heading === undefined ? path : `${path}#${entry.heading}`, path, ...(entry.heading === undefined ? {} : { heading: entry.heading }),
+          key: entryKey(entry), path, ...(entry.heading === undefined ? {} : { heading: entry.heading }), ...(entry.occurrence === undefined ? {} : { occurrence: entry.occurrence }),
           title: entry.title, statement, premises, condition,
           hits, conditionHit: terms.length >= 2 || kinds.length > 0, sentences: code ? statementSentences(statement) : [], before: entry.text,
         });
@@ -231,7 +266,7 @@ function currentText(config: ResolvedConfig, candidate: DocCandidate): string | 
   const file = join(config.repoRoot, candidate.path);
   if (!existsSync(file)) return undefined;
   const source = readFileSync(file, "utf8");
-  return candidate.heading === undefined ? source : markdownSection(source, candidate.heading);
+  return candidate.heading === undefined ? source : itemText(source, candidate.heading, candidate.occurrence ?? 0);
 }
 
 /**

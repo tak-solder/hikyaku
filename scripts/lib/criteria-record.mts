@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HikyakuError } from "./errors.mts";
+import { isNone } from "./markdown.mts";
 
 export const CRITERIA_EXCLUDE_LINE = "/.tmp/hikyaku-criteria-*.json";
 /** 記録を書いた側。ビルドの番号か、メインのセッション */
@@ -20,7 +21,7 @@ const prefix = (unit: string): string => `hikyaku-criteria-${unit}-`;
 
 type Entries = Record<string, string>;
 
-export interface BuildRecords {
+interface BuildRecords {
   criteria: Entries;
   /** `違えた点: …`・`直さなかった指摘: …` の行。「なし」は入れない */
   notes: string[];
@@ -47,7 +48,7 @@ export function parseRecordLines(source: string, defined: string[]): BuildRecord
     const note = NOTE.exec(line);
     if (note !== null) {
       if (note[1] === "違えた点") records.noted = true;
-      if (!/^(なし|無し)[。.]?$/.test((note[2] as string).trim())) records.notes.push(`${note[1]}: ${note[2]}`);
+      if (!isNone(note[2] as string)) records.notes.push(`${note[1]}: ${note[2]}`);
       continue;
     }
     const match = /^(?:[-*]\s+)?((?:US|P)-\d+\.\d+)\s*[:：]\s*(.+)$/.exec(line);
@@ -111,8 +112,24 @@ export function readCriteria(repoRoot: string, unit: string, owners?: string[]):
   return result;
 }
 
+/**
+ * 満たさないまま出すと書かれた記録。バッククォートで囲んだ部分（テストのパスや名前）の外に「未達」があれば、どこにあっても未達と読む
+ * （「…で確認。ただし再試行は未達」のような記録を、決定なしで通さないため）。テスト名に「未達」を含むだけの記録は、囲んであれば未達と読まない
+ */
+export const isUnmet = (text: string): boolean => /未達/.test(text.replace(/`[^`]*`/g, ""));
+
+/**
+ * --record に書かせる形（「未達。<決定の ID>: 理由」）から外れた未達の書き方。先頭でないところに「未達」があると、
+ * 満たしたのか満たしていないのかが読む人に分からないので、書くときに直させる
+ */
+export function unmetShapeProblems(records: BuildRecords): string[] {
+  return Object.entries(records.criteria)
+    .filter(([, text]) => isUnmet(text) && !/^[\s*_]*未達/.test(text))
+    .map(([id]) => `${id}: 「未達」が先頭以外にあります。満たしていないなら「未達。<決定の ID>: 理由」の形で書き、テストの名前などに含まれるだけなら、その部分をバッククォートで囲んでください`);
+}
+
 /** テストなどで確かめていないと書かれた行 */
-export const isOpen = (text: string): boolean => /未確認|未達/.test(text);
+export const isOpen = (text: string): boolean => /未確認/.test(text) || isUnmet(text);
 
 /** 記録の無い基準と、指しているファイルが無い記録 */
 export function criteriaProblems(repoRoot: string, expected: string[], records: Map<string, string>): string[] {

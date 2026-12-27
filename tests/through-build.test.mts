@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { cli, cliInput, cliWith, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 import { CRITERIA_BEGIN, CRITERIA_END, replaceGenerated } from "../scripts/commands/pr-body.mts";
+import { CONSENT_PLACES, compactAnswers } from "../scripts/lib/build-run.mts";
+import { isUnmet } from "../scripts/lib/criteria-record.mts";
+import { draftTableProblem } from "../scripts/lib/through.mts";
 import { estimateAgents, parseBuilds, planWaves, type BuildInput } from "../scripts/lib/through-build.mts";
 
 const SOURCE = readFileSync(fileURLToPath(new URL("../workflows/build.js", import.meta.url)), "utf8");
@@ -45,6 +48,8 @@ const input = (extra: Partial<BuildInput> = {}): BuildInput => ({
   unit: "001-test", answersFile: ".tmp/answers.json", commands: { criteria: "HK build criteria through 001-test", facts: "HK diff facts through 001-test" }, base: "c0c0c0c", tests: "npm test", docs: { stories: "s.md", design: ["d.md"], rules: [] }, builds: [build("B1")], waves: [["B1"]], ...extra,
 });
 const labels = (calls: Call[]) => calls.map((call) => call.label);
+/** サイクルの入力（questions.md がある）。既定の input() の s.md は、patch と同じく questions.md が無い */
+const stories = { stories: "c/planning/user-stories.md", design: [], rules: [] };
 
 test("build workflow: 指摘が無ければ 実装 → 検証 → レビュー の3体で終わる", async () => {
   const { result, calls } = await workflow(input(), standard);
@@ -132,16 +137,15 @@ test("build workflow: 残すと害が残る指摘を直さなかったら、重�
   }
   for (const consent of ["", "design-delta.md の「残る危険」", "README に注意がある"]) assert.equal((await cited(consent)).finished, false, consent);
 
-  const accepted = await workflow({ ...input(), answers: { "B1:直し": "accept Q8" } }, reply(["F1"]));
+  const accepted = await workflow({ ...input({ docs: stories }), answers: { "B1:直し": "accept Q8" } }, reply(["F1"]));
   assert.equal(accepted.result.finished, true);
   assert.match(accepted.result.remarks.join(), /constraints の「受け入れたこと」に書く/);
-  const fixed = await workflow({ ...input(), answers: { "B1:直し": "fix Q8" } }, reply(["F1"]));
+  const fixed = await workflow({ ...input(), answers: { "B1:直し": "fix 受け入れたこと" } }, reply(["F1"]));
   assert.deepEqual(fixed.calls.slice(0, stopped.calls.length).map((call) => call.label), labels(stopped.calls));
   assert.deepEqual(labels(fixed.calls).slice(-2), ["直し B1", "検証 B1"], "答えに沿った直しも検証を通す");
 });
 
 const risk = (extra: object = {}) => ({ ...review("低").findings[0], what: "外から届く", userRisk: true, ...extra });
-const stories = { stories: "c/planning/user-stories.md", design: [], rules: [] };
 
 test("build workflow: 同じ指摘の判断と危険は1回で止まり、危険を残す答えには同意の番号が要る", async () => {
   const reply: Reply = (call) => (call.label.startsWith("レビュー") ? { findings: [risk()], unmet: [] } : call.label.startsWith("直し") ? work({ unfixed: ["F1"], decisions: [{ ...decision, finding: "F1" }] }) : standard(call));
@@ -164,6 +168,64 @@ test("build workflow: 同じ指摘の判断と危険は1回で止まり、危険
   let fixes = 0;
   const cured = await workflow({ ...start, answers: { "B1:直し": "fix" } }, (call) => (call.label.startsWith("直し") && (fixes += 1) > 1 ? work() : reply(call)));
   assert.equal(cured.result.finished, true);
+});
+
+test("build workflow: 2回目のレビューの指摘も、残すと害が残るものは重要度によらず :レビュー の1回で止まり、同意の在処の無い accept では進まない", async () => {
+  const start = input({ docs: stories });
+  const reply = (...second: object[]): Reply => (call) => (call.label.startsWith("レビュー") ? review("高") : call.label.startsWith("2回目") ? { findings: second, unmet: [] } : standard(call));
+  const low = reply(risk(), review("中").findings[0] as object);
+  const first = await workflow(start, low);
+  assert.deepEqual(first.result.stops.map((stop) => stop.answerKey), ["B1:レビュー"]);
+  assert.match(JSON.stringify(first.result.stops), /直していない危険.*（残すならユーザーの同意が要る）\[重要度 低.*外から届く/);
+  assert.doesNotMatch(JSON.stringify(first.result.stops), /指摘中/, "害の残らない中は、報告に並べるだけ");
+  assert.match(first.result.remarks.join(), /指摘中/);
+  assert.match(first.result.next, /同じ危険への同意の番号/);
+
+  const bare = await workflow({ ...start, answers: { "B1:レビュー": "accept" } }, low);
+  assert.deepEqual(bare.result.stops.map((stop) => stop.answerKey), ["B1:レビュー"]);
+  assert.match(bare.result.stops[0]?.reason ?? "", /同意の在処（questions\.md の番号）が無い/);
+  assert.deepEqual(bare.calls, first.calls, "呼び出しの順は変わらない");
+  const accepted = await workflow({ ...start, answers: { "B1:レビュー": "accept Q9" } }, low);
+  assert.equal(accepted.result.finished, true);
+  assert.deepEqual(accepted.calls, first.calls);
+  assert.match(accepted.result.remarks.join(), /危険 1 件.*答え B1:レビュー（Q9）.*constraints の「受け入れたこと」に書く/);
+  const fixed = await workflow({ ...start, answers: { "B1:レビュー": "fix" } }, low);
+  assert.deepEqual(labels(fixed.calls).slice(first.calls.length), ["直し B1", "検証 B1"], "直す答えの流れは変えない");
+
+  // 高と危険は、1つの停止にまとめる。高だけなら、在処の無い accept で進める
+  const both = await workflow(start, reply(risk(), review("高").findings[0] as object));
+  assert.deepEqual(both.result.stops.map((stop) => stop.answerKey), ["B1:レビュー"]);
+  assert.match(JSON.stringify(both.result.stops[0]), /外から届く.*指摘高/);
+  assert.equal((await workflow({ ...start, answers: { "B1:レビュー": "accept" } }, reply(review("高").findings[0] as object))).result.finished, true);
+
+  // レビューが同意の在処を示した危険は、止まらずに報告に並べる
+  const consented = await workflow(start, reply(risk({ consent: "questions.md の Q6" })));
+  assert.equal(consented.result.finished, true);
+  assert.match(consented.result.remarks.join(), /同意済みとして残した危険: .*外から届く.*Q6/);
+});
+
+test("build workflow: patch でも、危険を残す accept には同意の在処（同意する文面・受け入れたこと）が要り、取り直し方を next が示す", async () => {
+  const patch = input({ unit: "patch-202612-fix", docs: { stories: ".tmp/hikyaku-pr-patch-202612-fix.md", design: [], rules: [] } });
+  const reply: Reply = (call) => (call.label.startsWith("レビュー") ? { findings: [risk()], unmet: [] } : call.label.startsWith("直し") ? work({ unfixed: ["F1"] }) : standard(call));
+  for (const answer of ["accept", "accept Q9"]) {
+    const { result } = await workflow({ ...patch, answers: { "B1:直し": answer } }, reply);
+    assert.deepEqual(result.stops.map((stop) => stop.answerKey), ["B1:直し"], answer);
+    assert.match(result.stops[0]?.reason ?? "", /同意の在処（合意の下書きの「同意する文面」か、constraints・ADR の「受け入れたこと」）が無い/);
+    assert.doesNotMatch(JSON.stringify(result), /questions\.md|Q9 など/, "patch には questions.md が無い");
+    assert.match(result.next, /合意に無い危険を受け入れるなら.*「同意する文面」に足し.*scope.*P1/);
+  }
+  for (const answer of ["accept 同意する文面", "accept 受け入れたこと"]) {
+    const { result } = await workflow({ ...patch, answers: { "B1:直し": answer } }, reply);
+    assert.equal(result.finished, true, answer);
+    assert.doesNotMatch(result.remarks.join(), /constraints の「受け入れたこと」に書く/, "patch の受け入れは、同意した文面（ADR）に書いてある");
+  }
+  // 答えを縮める側は、patch の在処も拾う
+  assert.deepEqual(compactAnswers({ k: { action: "accept", text: "P1 を取り直した「同意する文面」の ADR の「受け入れたこと」のとおり" } }), { k: "accept 同意する文面 受け入れたこと" });
+
+  // 2回目のレビューでも同じ
+  const second: Reply = (call) => (call.label.startsWith("レビュー") ? review("高") : call.label.startsWith("2回目") ? { findings: [risk()], unmet: [] } : standard(call));
+  assert.match((await workflow({ ...patch, answers: { "B1:レビュー": "accept" } }, second)).result.stops[0]?.reason ?? "", /「同意する文面」か、constraints・ADR の「受け入れたこと」）が無い/);
+  assert.equal((await workflow({ ...patch, answers: { "B1:レビュー": "accept 同意する文面" } }, second)).result.finished, true);
 });
 
 test("build workflow: 同意済みの危険は、作業役が判断を求めても止まらない。別の判断は止まる", async () => {
@@ -285,8 +347,11 @@ test("build workflow: 答えを番号で指せば、questions.md の在処を作
 
 test("build workflow: next が、答えのキーと再開のしかたを示す", async () => {
   assert.match((await workflow(input(), standard)).result.next, /確かめる.*全文は読まない/);
-  const stopped = await workflow(input(), (call) => (call.label.startsWith("実装") ? work({ decisions: [decision] }) : standard(call)));
-  assert.match(stopped.result.next, /チケット・questions\.md.*B1:実装:1.*resumeFromRunId/);
+  const asking: Reply = (call) => (call.label.startsWith("実装") ? work({ decisions: [decision] }) : standard(call));
+  assert.match((await workflow(input({ docs: stories }), asking)).result.next, /チケット・questions\.md・設計.*B1:実装:1.*resumeFromRunId/);
+  const patch = (await workflow(input(), asking)).result.next;
+  assert.match(patch, /依頼と合意の下書き.*B1:実装:1.*resumeFromRunId/);
+  assert.doesNotMatch(patch, /questions\.md/, "patch には questions.md が無い");
 });
 
 test("build workflow: meta は値だけで、使えない API を使わない", () => {
@@ -364,17 +429,21 @@ test("build criteria: ビルドごとに記録し、漏れと無いファイル�
   assert.match(cli(directory, "build", "criteria", "through", "001", "--check").stdout, /記録の無い基準があります: US-1\.2/);
   assert.equal(record("US-1.2: 未確認: 手元に無い", "--build", "B2").status, 0);
   assert.match(succeeds(directory, "build", "criteria", "through", "001", "--check"), /確かめていない: US-1\.2/);
+  const vague = record("US-1.2: `tests/a.test.ts` で確認。ただし再試行は未達", "--build", "B2");
+  assert.equal(vague.status, 1, "先頭でない「未達」は、満たしたのかが読めないので書かせない");
+  assert.match(vague.stderr, /US-1\.2: 「未達」が先頭以外にあります/);
+  assert.equal(record("US-1.2: `tests/a.test.ts` の `未達のときは拒む`", "--build", "B2", "--dry-run").status, 0, "囲んだテスト名の「未達」は読まない");
   assert.equal(record("US-1.2: 未達。through.1-aaaa: 後でよい").status, 0, "メインの行はビルドの記録より優先する");
 
-  assert.match(cli(directory, "pr", "body", "through", "001", "--draft", "--no-fetch").stderr, /下書き.*がありません/);
+  assert.match(cli(directory, "pr", "body", "through", "001", "--draft").stderr, /下書き.*がありません/);
   write(directory, ".tmp/hikyaku-pr-through.md", "## 何が変わるか\n\n人の文\n");
-  const shown = succeeds(directory, "pr", "body", "through", "001", "--draft", "--no-fetch");
+  const shown = succeeds(directory, "pr", "body", "through", "001", "--draft");
   assert.match(shown, /受け入れ基準ごとの確認[\s\S]*確かめていない基準: US-1\.2/);
   assert.doesNotMatch(shown, /tests\/a\.test\.ts/, "中身は出さない");
   const draft = () => readFileSync(join(directory, ".tmp/hikyaku-pr-through.md"), "utf8");
   const once = draft();
   assert.match(once, /人の文[\s\S]*\| US-1\.1 \| `tests\/a\.test\.ts` の「a \\\| b」 \|\n\| US-1\.2 \| 未達。through\.1-aaaa/);
-  succeeds(directory, "pr", "body", "through", "001", "--draft", "--no-fetch");
+  succeeds(directory, "pr", "body", "through", "001", "--draft");
   assert.equal(draft(), once, "やり直しても増えない");
   const status = spawnSync("git", ["status", "--porcelain", "-uall"], { cwd: directory, encoding: "utf8", env: testEnvironment() }).stdout;
   assert.doesNotMatch(status, /\.tmp/, "記録も下書きもコミットの対象にしない");
@@ -416,5 +485,119 @@ test("build input: 文脈が圧縮されても、起動した入力・答え・R
   const resumed = JSON.parse(make("--resume").stdout) as { resumeFromRunId: string; args: BuildInput & { answers: object } };
   assert.deepEqual(resumed.args, { ...started.args, answers: { "B1:レビュー": "fix Q13" } }, "コミットが進んでも、起動のときの基準のまま");
   assert.equal(resumed.resumeFromRunId, "wf_run-1");
-  assert.doesNotMatch(make("--tests", "npm test", "--continuing", "--no-fetch").stderr, /始めています/, "分け方を変えて続きから始める道は残す");
+  assert.doesNotMatch(make("--tests", "npm test", "--continuing").stderr, /始めています/, "分け方を変えて続きから始める道は残す");
+});
+
+test("build workflow: 検証で落ちたところの直しが返した判断は、止まらずに報告に残る", async () => {
+  let fixed = false;
+  const { result, calls } = await workflow(input(), (call) => {
+    if (call.label.startsWith("検証")) return passed({ passed: fixed, failure: "x 失敗" });
+    if (call.label.startsWith("直し")) { fixed = true; return work({ decisions: [{ ...decision, what: "型を広げた" }] }); }
+    return standard(call);
+  });
+  assert.deepEqual(labels(calls), ["実装 B1", "検証 B1", "直し B1", "検証 B1", "レビュー B1"]);
+  assert.equal(result.finished, true);
+  assert.deepEqual(result.remarks, ["B1 直しのあとも判断が残っている: 型を広げた"]);
+});
+
+test("build workflow: 変えたファイルが無ければ、パスの無い git add を指示しない", async () => {
+  const none = await workflow(input(), (call) => (call.label.startsWith("実装") ? work({ files: [] }) : standard(call)));
+  const prompt = none.calls.find((call) => call.label === "検証 B1")?.prompt ?? "";
+  assert.doesNotMatch(prompt, /git add -A|git commit -qm/, "作業ツリーの全部をステージさせない");
+  assert.match(prompt, /^1\. コミットするものは無い[^\n]*\n2\. npm test\n3\. /);
+  assert.match((await workflow(input(), standard)).calls[1]?.prompt ?? "", /^1\. git add -A -- 'src\/a\.ts' && git commit -qm /);
+});
+
+test("build workflow: 並行するビルドの答えを引いても、答えを受けた報告を消さず、返し終えた報告を繰り返さない", async () => {
+  const two = input({ builds: [build("B1"), build("B2")], waves: [["B1", "B2"]] });
+
+  // 2回目のレビュー: B1 は高が残って止まり、B2 は中だけ
+  const second: Reply = (call) => (call.label.startsWith("レビュー") || call.label === "2回目 B1" ? review("高") : call.label === "2回目 B2" ? review("中") : standard(call));
+  const stopped = await workflow(two, second);
+  assert.deepEqual(stopped.result.stops.map((stop) => stop.answerKey), ["B1:レビュー"]);
+  assert.equal(stopped.result.remarks.length, 1);
+  assert.match(stopped.result.remarks[0] ?? "", /^B2 .*指摘中/);
+  const resumed = await workflow({ ...two, answers: { "B1:レビュー": "accept" } }, second);
+  assert.deepEqual(resumed.result.remarks, ["B1 2回目のレビューで残った高の指摘（1 件）は、答え B1:レビュー に沿って扱った"], "B2 の報告は前の実行で返している");
+  const both: Reply = (call) => (/^(レビュー|2回目)/.test(call.label) ? review("高") : standard(call));
+  assert.deepEqual((await workflow({ ...two, answers: { "B1:レビュー": "accept", "B2:レビュー": "accept" } }, both)).result.remarks.map((remark) => remark.slice(0, 2)), ["B1", "B2"]);
+
+  // 実装の判断
+  const asking: Reply = (call) => (call.label.startsWith("実装") ? work({ decisions: [decision] }) : standard(call));
+  assert.deepEqual((await workflow({ ...two, answers: { "B1:実装:1": "accept Q1", "B2:実装:1": "accept Q2" } }, asking)).result.remarks,
+    ["B1 ユーザーが受け入れた: 答え B1:実装:1（Q1）", "B2 ユーザーが受け入れた: 答え B2:実装:1（Q2）"]);
+
+  // 直さなかった危険
+  const risky: Reply = (call) =>
+    call.label.startsWith("レビュー") ? { findings: [{ ...review("中").findings[0], userRisk: true }], unmet: [] }
+      : call.label.startsWith("直し") ? work({ unfixed: [call.label === "直し B1" ? "F1" : "F2"] }) : standard(call);
+  const accepted = await workflow({ ...two, answers: { "B1:直し": "accept 受け入れたこと", "B2:直し": "accept 同意する文面" } }, risky);
+  assert.equal(accepted.result.finished, true);
+  assert.deepEqual(accepted.result.remarks.map((remark) => remark.slice(0, 10)), ["B1 残る危険 F1", "B2 残る危険 F2"]);
+});
+
+test("build workflow: 同意の在処の式は、答えを縮める側（build-run.mts）と同じ", () => {
+  assert.ok(SOURCE.includes(`/${CONSENT_PLACES.source}/.test(finding.consent)`), "workflows/build.js は import できないので、式を写して同じに保つ");
+  assert.deepEqual(compactAnswers({ k: { action: "accept", text: "Q12 と Q3、合意の「同意する文面」のとおり。Q12" } }), { k: "accept Q12 Q3 同意する文面" });
+});
+
+test("build input: 控えがあるのに始めた実行を確かめられないときは、黙って作り直さない", (t) => {
+  const directory = workspace(t, true);
+  const cycle = "docs/hikyaku/cycles/001-test";
+  write(directory, `${cycle}/planning/user-stories.md`, "- [ ] US-1.1: a（出所: チケット）\n");
+  write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n");
+  write(directory, `${cycle}/planning/questions.md`, "### Q13: 並び\n**回答**: a\n");
+  const record = () => { for (const args of [["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"]]) assert.equal(spawnSync("git", args, { cwd: directory, env: testEnvironment() }).status, 0); };
+  record();
+  // 別のセッション（実行の記録が無い）
+  const env = { CLAUDE_CONFIG_DIR: temporaryDirectory(t), CLAUDE_CODE_SESSION_ID: "s2" };
+  const make = (...args: string[]) => cliWith(directory, env, "build", "input", "through", "001", ...args, "--json");
+  const saved = () => readFileSync(join(directory, ".tmp/hikyaku-build-001-test.json"), "utf8");
+  const started = JSON.parse(make("--tests", "npm test").stdout) as { args: BuildInput };
+  assert.equal(make("--tests", "npm test && npx tsc").status, 0, "基準が同じで答えも無ければ、起動する前の作り直し");
+
+  // 止まって答えたあと（実装で止まると、基準のコミットは進んでいない）
+  assert.equal(make("--answer", "B1:実装:1=fix:Q13 のとおり").status, 0);
+  const answered = saved();
+  assert.match(make("--tests", "npm test").stderr, /控え.*答え[\s\S]*--resume[\s\S]*--continuing/);
+  assert.equal(saved(), answered, "答えを消さない");
+
+  // 控えを作っただけで起動せず、設計を直してコミットしたあと（ビルドの記録が無い）は、今のコミットから作り直せる
+  write(directory, ".tmp/hikyaku-build-001-test.json", JSON.stringify({ args: started.args, answers: {} }));
+  write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n\n直した\n");
+  record();
+  const remade = make("--tests", "npm test");
+  assert.equal(remade.status, 0, remade.stderr);
+  assert.notEqual((JSON.parse(remade.stdout) as { args: BuildInput }).args.base, started.args.base, "基準は今のコミット（設計の文書をレビューの差分に入れない）");
+
+  // ビルドがコミットしたあと（作業役の記録がある）
+  write(directory, ".tmp/hikyaku-build-001-test.json", JSON.stringify({ args: started.args, answers: {} }));
+  assert.equal(cliInput(directory, "違えた点: 列の順を変えた", {}, "build", "criteria", "through", "001", "--record").status, 0);
+  write(directory, "src/a.ts", "export const a = 1;\n");
+  record();
+  assert.match(make("--tests", "npm test").stderr, new RegExp(`控え.*${started.args.base.slice(0, 7)}[\\s\\S]*--resume[\\s\\S]*--continuing`));
+  assert.notEqual(make("--tests", "npm test", "--dry-run").status, 0, "--dry-run でも同じ判定");
+  assert.equal((JSON.parse(make("--resume").stdout) as { args: BuildInput }).args.base, started.args.base, "--resume は起動のときの基準のまま");
+  assert.doesNotMatch(make("--tests", "npm test", "--continuing").stderr, /控え/, "--continuing は止めない（このリポジトリにはマージ先が無いので、その先で止まる）");
+});
+
+test("build: サイクルと patch のほかのフェーズには、v4 の言葉で案内する", (t) => {
+  const refused = cli(workspace(t, true), "build", "input", "init", "--tests", "npm test").stderr;
+  assert.match(refused, /through か patch-YYYYMM-slug を指定してください: init/);
+  assert.match(refused, /サイクル（through）と patch/);
+  assert.doesNotMatch(refused, /builder|フェーズごとの経路/);
+});
+
+test("draftTableProblem: バッククォートの外に「未達」がある行を未達と読む（囲んだテスト名は読まない）。案内には実際のフェーズ名を出す", () => {
+  const draft = (...rows: string[]) => ["ビルドの実行: Workflow（3 体）", "", "| 基準 | 何で確かめたか |", "|---|---|", ...rows].join("\n");
+  const through = (row: string) => draftTableProblem(draft("| US-1.1 | t |", row), ["US-1.1", "US-1.2"], ["Q14"]);
+  for (const row of ["| US-1.2 | `tests/a.test.ts` の `未達の基準を拒む` |", "| US-1.2 | `未達を拒む` を手で確かめた |"]) assert.equal(through(row), undefined, row);
+  for (const row of ["| US-1.2 | 未達 |", "| US-1.2 | 未達。後でよい |", "| US-1.2 | **未達**: 後でよい |", "| US-1.2 | `tests/a.test.ts` の「x」 / 未達。B2 は作っていない |", "| US-1.2 | `tests/a.test.ts` で確認。ただし再試行は未達 |"]) assert.match(through(row) ?? "", /未達の基準に、ユーザーの決定がありません: US-1\.2/, row);
+  assert.equal(through("| US-1.2 | 未達。Q14: 後でよい |"), undefined);
+  assert.equal(isUnmet("未確認: 手元に無い"), false);
+
+  const patch = (text: string) => draftTableProblem(text, ["P-1.1"], undefined, "patch-202612-list-sort");
+  assert.match(patch("ビルドの実行: Workflow（3 体）\n") ?? "", /build criteria patch-202612-list-sort --check.*pr body patch-202612-list-sort --draft/);
+  assert.equal(patch(draft("| P-1.1 | `tests/a.test.ts` の `未達を拒む` |")), undefined);
+  assert.match(patch(draft("| P-1.1 | 未達。出さない |")) ?? "", /合意した挙動を満たしていません: P-1\.1/);
 });

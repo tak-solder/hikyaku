@@ -28,7 +28,7 @@ jobs:
           fi
           echo "Claude Code plugin version: $version"
 
-      - name: Check version bump if skills, agents, scripts, or plugin manifest changed
+      - name: Check version bump if skills, agents, scripts, hooks, workflows, or plugin manifest changed
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -47,56 +47,30 @@ jobs:
             exit 0
           fi
 
-          # Check if current/skills/, current/agents/, current/scripts/, current/hooks/, or .claude-plugin/ has changes compared to base.
-          # For agents/: treat one-sided absence (initial add or full directory removal) as "changed",
-          # since `diff -rq` errors out (and `2>/dev/null` discards it) when one side is missing.
-          if [ -d current/agents ] && [ -d base/agents ]; then
-            agents_changed=$(diff -rq current/agents/ base/agents/ 2>/dev/null || true)
-          elif [ -d current/agents ] || [ -d base/agents ]; then
-            agents_changed="agents/ directory presence changed between base and current"
-          else
-            agents_changed=""
-          fi
-          changed=$(diff -rq current/skills/ base/skills/ 2>/dev/null || true)
-          plugin_changed=$(diff -rq current/.claude-plugin/ base/.claude-plugin/ 2>/dev/null || true)
-          if [ -d current/scripts ] && [ -d base/scripts ]; then
-            scripts_changed=$(diff -rq current/scripts/ base/scripts/ 2>/dev/null || true)
-          elif [ -d current/scripts ] || [ -d base/scripts ]; then
-            scripts_changed="scripts/ directory presence changed between base and current"
-          else
-            scripts_changed=""
-          fi
-          if [ -d current/hooks ] && [ -d base/hooks ]; then
-            hooks_changed=$(diff -rq current/hooks/ base/hooks/ 2>/dev/null || true)
-          elif [ -d current/hooks ] || [ -d base/hooks ]; then
-            hooks_changed="hooks/ directory presence changed between base and current"
-          else
-            hooks_changed=""
-          fi
-          if [ -z "$changed" ] && [ -z "$agents_changed" ] && [ -z "$plugin_changed" ] && [ -z "$scripts_changed" ] && [ -z "$hooks_changed" ]; then
-            echo "No changes in skills/, agents/, scripts/, hooks/, or .claude-plugin/ — skipping version bump check."
+          # プラグインの挙動を決めるディレクトリ。どれかが base と違えば、version の更新を求める。
+          # 片方にしか無いディレクトリ（初めて足した・丸ごと消した）も変更とみなす
+          # （`diff -rq` は片方が無いとエラーになり、`2>/dev/null` がそれを捨てるため）。
+          targets=(skills agents scripts hooks workflows .claude-plugin)
+          any_changed=false
+          for target in "${targets[@]}"; do
+            if [ -d "current/$target" ] && [ -d "base/$target" ]; then
+              changed=$(diff -rq "current/$target/" "base/$target/" 2>/dev/null || true)
+            elif [ -d "current/$target" ] || [ -d "base/$target" ]; then
+              changed="$target/ directory presence changed between base and current"
+            else
+              changed=""
+            fi
+            if [ -n "$changed" ]; then
+              any_changed=true
+              echo "Changed files in $target/:"
+              echo "$changed"
+            fi
+          done
+          listed=$(printf '%s/, ' "${targets[@]}")
+          listed=${listed%, }
+          if [ "$any_changed" = false ]; then
+            echo "No changes in $listed — skipping version bump check."
             exit 0
-          fi
-
-          if [ -n "$changed" ]; then
-            echo "Changed files in skills/:"
-            echo "$changed"
-          fi
-          if [ -n "$agents_changed" ]; then
-            echo "Changed files in agents/:"
-            echo "$agents_changed"
-          fi
-          if [ -n "$plugin_changed" ]; then
-            echo "Changed files in .claude-plugin/:"
-            echo "$plugin_changed"
-          fi
-          if [ -n "$scripts_changed" ]; then
-            echo "Changed files in scripts/:"
-            echo "$scripts_changed"
-          fi
-          if [ -n "$hooks_changed" ]; then
-            echo "Changed files in hooks/:"
-            echo "$hooks_changed"
           fi
 
           # Extract current version from plugin.json (single source of truth)
@@ -107,7 +81,7 @@ jobs:
           echo "Current version: $current"
 
           if [ "$current" = "$base" ]; then
-            echo "::error::skills/, agents/, scripts/, hooks/, or .claude-plugin/ has changes but version was not bumped. Please update the version in .claude-plugin/plugin.json."
+            echo "::error::$listed のどれかに変更がありますが、version が上がっていません。.claude-plugin/plugin.json の version を更新してください。"
             exit 1
           fi
 

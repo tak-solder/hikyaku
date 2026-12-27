@@ -5,26 +5,29 @@
  * G1 の提示（gate-brief.mts）が、同じ定義行の形を読む。
  */
 
-/** 受け入れ基準の定義行: `- [ ] US-1.1: ...`（チェック済みも含む） */
-const DEFINITION = /^\s*[-*]\s+\[[ xX]\]\s+(US-\d+\.\d+)\b/;
+import { fenceMask } from "./markdown.mts";
 
-/** 行ごとに、コードブロック（囲みの行を含む）の中かどうか */
-function fenceMask(lines: string[]): boolean[] {
-  const mask: boolean[] = [];
-  let fence: number | undefined;
-  for (const line of lines) {
-    const marker = /^\s*(`{3,})/.exec(line);
-    if (fence === undefined && marker) {
-      fence = marker[1]?.length;
-      mask.push(true);
-    } else if (fence !== undefined) {
-      if (new RegExp(`^\\s*\`{${fence},}\\s*$`).test(line)) fence = undefined;
-      mask.push(true);
-    } else {
-      mask.push(false);
-    }
-  }
-  return mask;
+/**
+ * 受け入れ基準の定義行: `- [ ] US-1.1: ...`（チェック済みも含む）。番号を太字にした形（`**US-1.1**:`・`**US-1.1:**`）も読む
+ * （読まないと、その基準が確認の表にもビルドの入力にも出ないまま落ちる）
+ */
+const DEFINITION = /^\s*[-*+]\s+\[[ xX]\]\s+(?:(US-\d+\.\d+)\b|(\*\*|__)(US-\d+\.\d+)(?:\2\s*[:：]?|[:：]\s*\2))/;
+/** チェックボックスの行（箇条書きの記号と、番号付き） */
+const CHECKBOX = /^\s*(?:[-*+]|\d+[.)])\s+\[[^\]]?\]/;
+
+/** 定義行の番号と、そのあとの文 */
+function definitionOf(line: string): { id: string; text: string } | undefined {
+  const match = DEFINITION.exec(line);
+  if (match === null) return undefined;
+  return { id: (match[1] ?? match[3]) as string, text: line.slice(match[0].length).replace(/^\s*[:：]\s*/, "").trim() };
+}
+
+/**
+ * 受け入れ基準の番号を含むチェックボックスの行なのに、定義行として読めない行（番号をバッククォートや角括弧で囲んだ形など）。
+ * 黙って読み飛ばすと基準が落ちるので、企画の完了のとき（through.mts の storiesProblem）に弾く
+ */
+export function unreadCriteria(userStories: string): string[] {
+  return proseLines(userStories).filter((line) => CHECKBOX.test(line) && /US-\d+\.\d+/.test(line) && definitionOf(line) === undefined).map((line) => line.trim());
 }
 
 /** コードブロックの外にある行だけを返す（テンプレートや例示の番号を拾わないため） */
@@ -40,8 +43,8 @@ const HEADING = /^(#{1,6})\s+(.*?)\s*$/;
 export function definedCriteria(userStories: string): string[] {
   const ids: string[] = [];
   for (const line of proseLines(userStories)) {
-    const match = DEFINITION.exec(line);
-    if (match?.[1]) ids.push(match[1]);
+    const definition = definitionOf(line);
+    if (definition !== undefined) ids.push(definition.id);
   }
   return ids;
 }
@@ -73,9 +76,9 @@ export function sourcedStories(source: string): { criteria: SourcedCriterion[]; 
   let open = false;
   lines.forEach((line, index) => {
     if (mask[index] === true) return;
-    const definition = DEFINITION.exec(line);
-    if (definition) {
-      items.push({ id: definition[1] as string, text: line.slice(definition[0].length).replace(/^\s*[:：]\s*/, "").trim() });
+    const definition = definitionOf(line);
+    if (definition !== undefined) {
+      items.push(definition);
       open = true;
       return;
     }

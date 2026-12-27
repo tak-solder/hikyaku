@@ -1,21 +1,23 @@
-/** branch name / branch verify / pr title / session title — 命名規則の適用 */
+/** branch verify / pr base — ブランチの命名規則と、PR のマージ先 */
 
-import { flagBoolean, flagString } from "../lib/args.mts";
-import { defaultTitleFor, isPatchPhase, phaseTitleLabel, renderPrTitle, renderSessionTitle } from "../lib/branch.mts";
+import { flagBoolean } from "../lib/args.mts";
+import { isPatchPhase } from "../lib/branch.mts";
 import { ValidationError } from "../lib/errors.mts";
 import { emit } from "../lib/output.mts";
 import { register } from "../lib/registry.mts";
-import { requirePhase, resolvePrBase, scopeFor, verifyBranch } from "../lib/stack.mts";
+import { requirePhase, resolvePrBase, scopeFor, verifyBranch } from "../lib/scope.mts";
 
 /** デフォルトブランチ（PR のマージ先の基準）を決められないときの案内 */
 const BASE_UNRESOLVED =
-  "デフォルトブランチを決められないので、PR のマージ先（prBase）が分かりません。.hikyaku.config に base_branch を設定するか、" +
+  "デフォルトブランチを決められないので、PR のマージ先が分かりません。.hikyaku.config に base_branch を設定するか、" +
   "git remote set-head origin --auto で origin/HEAD を設定してください（origin に届けば自動で問い合わせます）";
 
 register({
   name: "branch verify",
   summary: "今いるブランチを命名規則と突き合わせ、期待するブランチ名を返す",
   usage: "hikyaku branch verify <phase> [<cycle>] [--root <path>] [--json]",
+  options: [],
+  maxOperands: 2,
   details: [
     "  {prefix}{separator}{cycle}{separator}{phase}",
     "",
@@ -72,7 +74,7 @@ register({
   run: async ({ args, operands }) => {
     const phase = requirePhase(operands[0]);
     const { config, cycle, context } = scopeFor(args, phase, operands[1]);
-    const { ok, expected, actual, parsed, base, start, startPoint, onBaseBranch, prBase } = await verifyBranch(config, phase, cycle);
+    const { ok, expected, actual, parsed, base, baseRef, onBaseBranch } = await verifyBranch(config, phase, cycle);
     // サイクルのフェーズで PR のマージ先を決められないなら、ブランチ名が合っていても先へ進ませない
     // （ok だけを見て進むと、マージ先の無いまま PR を作ろうとする）
     const baseResolved = context === undefined || base !== undefined;
@@ -86,10 +88,8 @@ register({
         cycle,
         parsed,
         baseBranch: base ?? null,
-        startPoint: startPoint ?? null,
-        startPointRef: start.ref ?? null,
+        startPointRef: baseRef ?? null,
         onBaseBranch,
-        prBase: prBase ?? null,
         baseResolved,
       },
       () => {
@@ -125,8 +125,8 @@ register({
         "hikyaku の規則に従ったブランチで作業してください",
         // patch は切る元が決まっている（デフォルトブランチ）。いまの HEAD から切らない。
         // 切る元は origin/<base> になりうるので、上流が切る元にならないよう --no-track を付ける
-        isPatchPhase(phase) && start.ref !== undefined
-          ? `git switch ${expected} || git switch --no-track -c ${expected} ${start.ref}`
+        isPatchPhase(phase) && baseRef !== undefined
+          ? `git switch ${expected} || git switch --no-track -c ${expected} ${baseRef}`
           : `git switch ${expected} || git switch -c ${expected}`,
       );
 
@@ -144,42 +144,11 @@ register({
 });
 
 register({
-  name: "pr title",
-  summary: "テンプレートから PR タイトルを生成する",
-  usage: "hikyaku pr title <phase> [<cycle>] [--build-title <text>] [--root <path>]",
-  details: [
-    "テンプレートは [pr] title で設定します。使える変数:",
-    "",
-    "  {cycle}       002-billing",
-    "  {cycle_id}    002",
-    "  {cycle_name}  billing",
-    "  {phase}       init / through / patch",
-    "  {title}       --build-title の値（patch の依頼の要約）。through は未指定ならサイクルの",
-    "                要約（cycles.md の要約）。init では空",
-    "",
-    "v3 までの {build_id} は、いつも空になります（前後の区切り文字ごと詰めます）。",
-    "",
-    "空になった変数は前後の区切り文字ごと詰めます。init のようにサイクルを持たない",
-    "フェーズで \"[hikyaku] : init\" のような出力にならないようにするためです。",
-    "",
-    "PR タイトルは表示専用で解析されないため、テンプレートは自由に組み立てられます。",
-  ].join("\n"),
-  run: ({ args, operands }) => {
-    const phase = requirePhase(operands[0]);
-    const { config, cycle, context } = scopeFor(args, phase, operands[1]);
-    const title = renderPrTitle(config.pr.title, {
-      cycle,
-      phase: phaseTitleLabel(phase),
-      title: defaultTitleFor(phase, context?.record.summary, flagString(args, "build-title")),
-    });
-    emit({ title, phase, cycle }, () => title);
-  },
-});
-
-register({
   name: "pr base",
   summary: "PR のマージ先ブランチを返す",
   usage: "hikyaku pr base <phase> [<cycle>] [--ref] [--root <path>] [--json]",
+  options: ["ref"],
+  maxOperands: 2,
   details: [
     "base_branch か、デフォルトブランチを返します。サイクルも patch も PR は1本で、ほかのブランチには積みません。",
     "",
@@ -192,7 +161,7 @@ register({
     const phase = requirePhase(operands[0]);
     const scope = scopeFor(args, phase, operands[1]);
     const { cycle } = scope;
-    const { base: prBase, ref: localRef, defaultBase } = await resolvePrBase(scope);
+    const { base: prBase, ref: localRef } = await resolvePrBase(scope);
 
     const wantRef = flagBoolean(args, "ref");
 
@@ -200,44 +169,10 @@ register({
       {
         base: prBase,
         ref: localRef ?? null,
-        baseBranch: defaultBase ?? null,
         phase,
         cycle,
       },
       () => (wantRef ? (localRef ?? prBase) : prBase),
     );
-  },
-});
-
-register({
-  name: "session title",
-  summary: "テンプレートからセッション名を生成する",
-  usage: "hikyaku session title <phase> [<cycle>] [--build-title <text>] [--root <path>]",
-  details: [
-    "テンプレートは [session] title で設定します。変数は pr title と共通です:",
-    "",
-    "  {cycle} {cycle_id} {cycle_name} {phase} {title}",
-    "",
-    "既定は \"{cycle} {phase} {title}\"（例: 002-billing through 請求の明細）。",
-    "",
-    "**空文字にするとセッション名を変更しません。** 有効・無効のフラグは別に持たず、",
-    "テンプレートが空かどうかで決まります。",
-    "",
-    "セッション名の変更手段を持たない環境もあるため、スキル側は「使えれば適用、",
-    "使えなければスキップ」で扱います。",
-  ].join("\n"),
-  run: ({ args, operands }) => {
-    const phase = requirePhase(operands[0]);
-    const { config, cycle, context } = scopeFor(args, phase, operands[1]);
-
-    if (config.session.title === "") {
-      emit({ title: undefined, phase, cycle, disabled: true }, () =>
-        "[session] title が空のため、セッション名は変更しません。",
-      );
-      return;
-    }
-
-    const title = renderSessionTitle(config.session.title, phase, cycle, defaultTitleFor(phase, context?.record.summary, flagString(args, "build-title"))) as string;
-    emit({ title, phase, cycle }, () => title);
   },
 });

@@ -8,7 +8,7 @@
  * 書き換え時にそのまま保持する。人間が書いた部分を壊さないため。
  */
 
-export interface MarkdownTable {
+interface MarkdownTable {
   headers: string[];
   rows: string[][];
   /** 元のソースにおける開始行（0 始まり） */
@@ -90,7 +90,7 @@ export function findTableByHeaders(source: string, required: string[]): Markdown
 }
 
 /** セル内の `|` をエスケープする */
-export function escapeCell(text: string): string {
+function escapeCell(text: string): string {
   return text.replace(/\|/g, "\\|");
 }
 
@@ -162,4 +162,41 @@ export function upsertMarkerBlock(
   const trimmed = source.replace(/\s+$/, "");
   const separator = trimmed === "" ? "" : "\n\n";
   return { content: `${trimmed}${separator}${block}\n`, created: true };
+}
+
+// ---------------------------------------------------------------------------
+// コードブロックと「なし」
+
+/**
+ * 行ごとに、コードブロック（囲みの行を含む）の中かどうか。コードブロックの判定はここだけに置く
+ * （場所ごとに違うと、ある検査は例として読み飛ばし、別の検査は本文として拾う）。
+ *
+ * 開くのは ``` か ~~~ の3つ以上（字下げは問わない。箇条書きの中の囲みも読む）。閉じるのは、開いたのと同じ文字で、
+ * 同じ長さ以上の、後ろに何も続かない行だけ（``` の中の ~~~ や、```` の中の ``` では閉じない）。
+ * バッククォートの囲みは、同じ行の後ろにバッククォートがあれば開かない（行頭のインラインコード）。
+ * 閉じていない囲みは、文書の終わりまでを中とする
+ */
+export function fenceMask(lines: string[]): boolean[] {
+  const mask: boolean[] = [];
+  let fence: { char: string; length: number } | undefined;
+  for (const line of lines) {
+    const marker = /^\s*(`{3,}|~{3,})(.*)$/.exec(line.replace(/\r$/, ""));
+    const run = marker?.[1] ?? "";
+    const rest = marker?.[2] ?? "";
+    if (fence !== undefined) {
+      if (run[0] === fence.char && run.length >= fence.length && rest.trim() === "") fence = undefined;
+      mask.push(true);
+    } else if (marker !== null && !(run[0] === "`" && rest.includes("`"))) {
+      fence = { char: run[0] as string, length: run.length };
+      mask.push(true);
+    } else {
+      mask.push(false);
+    }
+  }
+  return mask;
+}
+
+/** 「なし」とだけ書いた項目（`なし`・`無し`・`該当なし`。句点は問わない）。理由を添えたものは項目として読む */
+export function isNone(text: string): boolean {
+  return /^(なし|無し|該当なし)[。.]?$/.test(text.trim());
 }

@@ -41,7 +41,7 @@ import { parseToml, type TomlTable } from "./toml.mts";
 /** 害の重さ（persistence.md の重要度の高・中を流用する） */
 export type Harm = "高" | "中";
 /** 上限。"高" まで / "中" まで / "なし"（何も任せず、すべてユーザーに上げる） */
-export type Ceiling = "高" | "中" | "なし";
+type Ceiling = "高" | "中" | "なし";
 
 const LEVELS = {
   exposure: EXPOSURES as readonly string[],
@@ -60,16 +60,6 @@ export function ceilingOf(axes: AppAxes): Ceiling {
   if (ranks.some((value) => value >= 2)) return "なし";
   if (ranks.some((value) => value === 1)) return "中";
   return "高";
-}
-
-/**
- * 上限を決めた軸。上限が「なし」なら最上段の軸、「中」なら中段の軸（「高」までなら上限で止まる軸は無いので空）。
- * 事後同意で積む事項の前提（app.<axis>）に使う。宣言のこの軸が変われば、受け入れの拠り所が崩れる
- */
-export function ceilingAxes(axes: AppAxes): (typeof AXES)[number][] {
-  const ceiling = ceilingOf(axes);
-  if (ceiling === "高") return [];
-  return AXES.filter((axis) => (ceiling === "なし" ? rank(axis, axes[axis]) >= 2 : rank(axis, axes[axis]) === 1));
 }
 
 /** 害の申告が上限を超えるか */
@@ -221,15 +211,20 @@ export function heavyAreasHit(declaration: AppDeclaration, patterns: string[], f
 
 /**
  * 文書がバッククォートで囲んだパスと glob。`/` か `*` を含むか、拡張子で終わるものを拾う。
+ * 末尾の行番号（`src/a.ts:40`・`:40-52`・`:40:7`）は外して読む。括弧は、パスの区切りの頭にあるもの（`src/(group)/page.tsx`）だけを
+ * パスの一部とし、呼び出しの形（`fn(a/b)`）は拾わない。
  * 空白を含むもの（コマンド）、オプション（`-` で始まる）、URL、変数・プレースホルダは拾わない
  */
 export function touchedPaths(markdown: string): string[] {
   const found: string[] = [];
   for (const match of markdown.matchAll(/`([^`\n]+)`/g)) {
-    const token = (match[1] ?? "").trim();
-    if (token === "" || /\s/.test(token)) continue;
-    if (token.startsWith("-") || token.includes("://")) continue;
-    if (/[$<>()|=:"']/.test(token)) continue;
+    const quoted = (match[1] ?? "").trim();
+    if (quoted === "" || /\s/.test(quoted)) continue;
+    if (quoted.startsWith("-") || quoted.includes("://")) continue;
+    const token = quoted.replace(/(?::\d+(?:-\d+)?){1,2}$/, "");
+    if (/[$<>|=:"']/.test(token)) continue;
+    // 区切りの頭の括弧（中に `/` を含まない）を除いても括弧が残るなら、パスではない
+    if (/[()]/.test(token.replace(/(?<=^|[/)])\([^()/]*\)/g, ""))) continue;
     // 版の番号（3.0.0・v1.2）は拡張子で終わる形でもパスではない
     if (/^v?\d+(\.\d+)+$/.test(token)) continue;
     if (!(token.includes("/") || token.includes("*") || /\.[A-Za-z0-9]+$/.test(token))) continue;
@@ -242,7 +237,7 @@ export function touchedPaths(markdown: string): string[] {
 // ---------------------------------------------------------------------------
 // 基準の宣言
 
-export interface Baseline {
+interface Baseline {
   /** 基準のブランチ */
   branch: string;
   /** 読んだ ref（origin/<branch> か <branch>。両方あれば両方を別の Baseline として読む） */
@@ -261,7 +256,7 @@ export interface Baseline {
   unreadableDeclaration?: boolean;
 }
 
-export interface EffectiveDeclaration {
+interface EffectiveDeclaration {
   /** 作業ツリーと、読めた基準すべてのうち最も厳しい宣言。どこにも無ければ undefined（上限を設けない） */
   declaration: AppDeclaration | undefined;
   baselines: Baseline[];
@@ -373,7 +368,7 @@ export function effectiveDeclaration(config: ResolvedConfig): EffectiveDeclarati
   } else {
     branches.push(fallback);
   }
-  // stack.mts の defaultBaseOf と同じ（base_branch か、デフォルトブランチ）。デフォルトブランチを読み直さない
+  // scope.mts の defaultBaseOf と同じ（base_branch か、デフォルトブランチ）。デフォルトブランチを読み直さない
   const base = config.baseBranch ?? fallback;
   if (base !== undefined && !branches.includes(base)) branches.push(base);
 
@@ -408,7 +403,7 @@ export function effectiveDeclaration(config: ResolvedConfig): EffectiveDeclarati
   return result;
 }
 
-export interface EffectiveBoundaries extends Boundaries {
+interface EffectiveBoundaries extends Boundaries {
   /**
    * 作業ツリーだけが [boundaries] を宣言していて、基準を1つも読めない。作業ツリーで境界を狭めても分からないので、
    * G4 は同意に倒す。effectiveDeclaration の incomplete は [app] の上限（G3 にも効く）なので広げず、ここで持つ

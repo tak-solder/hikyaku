@@ -30,7 +30,7 @@ const DECLARATION_TABLES = ["app", "boundaries"];
 // ---------------------------------------------------------------------------
 // unified diff（-U0）の解析
 
-export interface HunkLine {
+interface HunkLine {
   side: "-" | "+";
   /** - は変更前の、+ は変更後の行番号 */
   line: number;
@@ -161,25 +161,25 @@ export function parseUnifiedDiff(diff: string): FileHunks[] {
 // ---------------------------------------------------------------------------
 // 印の事実
 
-export interface MarkerFact {
+interface MarkerFact {
   path: string;
   line: number;
   text: string;
   marker: string;
 }
 
-export interface AssertionFact extends MarkerFact {
+interface AssertionFact extends MarkerFact {
   side: "-" | "+";
   /** 同じ hunk に消した行が無い追加。既存の行を変えていないので、描画では件数にまとめる */
   addedOnly?: true;
 }
 
 /** 文言だけが変わったとみられるテストの宣言（line と text は変更前、to は変更後） */
-export interface RenamedTestFact extends MarkerFact {
+interface RenamedTestFact extends MarkerFact {
   to: string;
 }
 
-export interface MarkerFacts {
+interface MarkerFacts {
   deletedTests: MarkerFact[];
   renamedTests: RenamedTestFact[];
   addedSkips: MarkerFact[];
@@ -235,7 +235,7 @@ export function collectMarkerFacts(hunks: FileHunks[], patterns: DiffPatterns, s
 // ---------------------------------------------------------------------------
 // 設定の宣言の変更
 
-export interface ConfigChange {
+interface ConfigChange {
   /** リポジトリルートからの相対パス */
   file: string;
   /** app.<key> / area:<name> / boundaries.<key>。読めなければ表の名前 */
@@ -374,7 +374,7 @@ export interface FactFile {
   untracked?: true;
 }
 
-export interface DeletedTestFile {
+interface DeletedTestFile {
   path: string;
   /** リネームでテストから外れたときの移動先 */
   to?: string;
@@ -394,7 +394,7 @@ export interface DiffFacts extends MarkerFacts {
   notices: string[];
 }
 
-export interface DiffFactsInput {
+interface DiffFactsInput {
   config: ResolvedConfig;
   phase: string;
   /** 作業単位の記録のディレクトリ（サイクルの直下か、patches/{YYYYMM}/{slug}）。変更ファイルの一覧から除く */
@@ -528,7 +528,7 @@ export async function collectDiffFacts(input: DiffFactsInput): Promise<DiffFacts
     const before = await readFileAtRef(repoRoot, mergeBase, path);
     if (before.state === "unreadable") {
       complete = false;
-      notices.push(`基準の ${path} を読めないので、設定の宣言の変更は調べていません: ${before.unavailable ?? "理由不明"}`);
+      notices.push(`基準の ${path} を読めないので、設定の宣言の変更は調べていません: ${before.unavailable}`);
       continue;
     }
     configChanges.push(...declarationConfigChanges(path, before.content, readWorking(absolute)));

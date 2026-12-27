@@ -8,20 +8,16 @@
 
 import { HikyakuError } from "./errors.mts";
 
-const BOOLEAN_FLAGS = new Set([
+/** 値を取らないフラグ。足し忘れと消し忘れは tests/args.test.mts が、コマンドの読み方と突き合わせて確かめる */
+export const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   "json",
   "dry-run",
   "help",
   "version",
   "active",
   "all",
-  "verbose",
-  "no-fetch",
   "require-cycle",
   "no-cycle",
-  "has-findings",
-  "uncertain",
-  "repeated",
   "ref",
   "full",
   "record",
@@ -29,10 +25,10 @@ const BOOLEAN_FLAGS = new Set([
   "draft",
   "resume",
   "notes",
-  "defer",
   "security",
   "continuing",
-  "notice",
+  "keep-branch",
+  "facts",
 ]);
 
 /** すべてのコマンドが受け付けるグローバルオプション */
@@ -95,16 +91,6 @@ export function flagString(args: ParsedArgs, name: string): string | undefined {
 
 export function flagBoolean(args: ParsedArgs, name: string): boolean {
   return args.flags.get(name) === true;
-}
-
-export function flagInteger(args: ParsedArgs, name: string): number | undefined {
-  const value = flagString(args, name);
-  if (value === undefined) return undefined;
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isInteger(parsed) || String(parsed) !== value.trim()) {
-    throw new HikyakuError(`--${name} は整数で指定してください（現在: ${value}）`);
-  }
-  return parsed;
 }
 
 /** カンマ区切りのリストを読む（--deps 1,2,3） */

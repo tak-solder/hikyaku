@@ -13,6 +13,9 @@ import {
   evaluate,
   isOn,
   lintApproval,
+  lintManual,
+  MANUAL_LIMIT,
+  MANUAL_TOTAL_LIMIT,
   type SkillSteps,
   type StepContext,
   type StepDefinition,
@@ -80,21 +83,21 @@ function opened(definition: StepDefinition): Opened {
 
 test("directive: 確認の回は確認として示し、同意の回は同意と理由を示す", () => {
   const later = opened(gate({ consent: false, enabled: () => true }));
-  const directive = buildDirective(later, evaluate(later.skill, later.ctx), { measure: false });
+  const directive = buildDirective(later, evaluate(later.skill, later.ctx));
   assert.equal(directive.approval, "confirm");
   assert.equal(directive.approvalReason, null);
 
   const consent = opened(gate({ consent: now }));
-  const now_ = buildDirective(consent, evaluate(consent.skill, consent.ctx), { measure: false });
+  const now_ = buildDirective(consent, evaluate(consent.skill, consent.ctx));
   assert.equal(now_.approval, "consent");
   assert.equal(now_.approvalReason, "r");
 
   const run = opened({ id: "x", kind: "run", title: "t" });
-  assert.equal(buildDirective(run, evaluate(run.skill, run.ctx), { measure: false }).approval, undefined);
+  assert.equal(buildDirective(run, evaluate(run.skill, run.ctx)).approval, undefined);
 
   // テキストの directive は、確認と同意を言い分ける
   const confirm = opened(gate({ consent: false }));
-  const text = renderDirective(buildDirective(confirm, evaluate(confirm.skill, confirm.ctx), { measure: false }));
+  const text = renderDirective(buildDirective(confirm, evaluate(confirm.skill, confirm.ctx)));
   assert.match(text, /承認: 確認/);
   assert.doesNotMatch(text, /承認: 同意/);
   assert.match(renderDirective(now_), /承認: 同意（r）/);
@@ -103,14 +106,14 @@ test("directive: 確認の回は確認として示し、同意の回は同意と
 test("patch: P1（対応方針の合意）と P2（decisions・constraints の変更）は同意", () => {
   for (const id of ["P1", "P2"]) {
     const judged = consentOf(PATCH_STEPS.steps.find((step) => step.id === id) as StepDefinition, ctx);
-    assert.ok(judged !== false && judged.timing === "now" && judged.reason !== "", id);
+    assert.ok(judged !== false && judged.reason !== "", id);
   }
 });
 
 test("through: G1（要件の合意）と G10 は同意で、G4 は確認の回を持たない（enabled は常に false）", () => {
   for (const id of ["G1", "G10"]) {
     const judged = consentOf(THROUGH_STEPS.steps.find((step) => step.id === id) as StepDefinition, ctx);
-    assert.ok(judged !== false && judged.timing === "now" && judged.reason !== "", id);
+    assert.ok(judged !== false && judged.reason !== "", id);
   }
   const g4 = THROUGH_STEPS.steps.find((step) => step.id === "G4") as StepDefinition;
   assert.equal(consentOf(g4, ctx), false, "design の done が無ければ判定するものが無い");
@@ -137,6 +140,33 @@ test("step lint: gate は consent を持ち、gate でないステップは cons
   assert.match(problems[2] ?? "", /y は gate でないのに enabled/);
 });
 
+test("step lint: 手順書の大きさはファイルごとに1回だけ報告し、SKILL.md と合わせた上限も見る", () => {
+  const steps: StepDefinition[] = ["a", "b", "c"].map((id) => ({ id, kind: "run", title: "t" }));
+  const skill = { steps, manual: { a: "x/references/one.md", b: "x/references/one.md", c: "x/references/two.md" } };
+  const files: Record<string, string> = {
+    "x/SKILL.md": "# x\n",
+    "x/references/one.md": `## a\n\n## b\n${"あ".repeat(MANUAL_LIMIT)}`,
+    "x/references/two.md": "## c\n",
+  };
+  const problems = lintManual(skill, (path) => files[path]);
+  assert.equal(problems.filter((problem) => /one\.md が \d+ バイト/.test(problem)).length, 1, problems.join("\n"));
+  assert.equal(problems.length, 1, "1ファイルだけが大きく、合計は上限の中");
+
+  // どのファイルも上限の中でも、合わせて上限を超えれば報告する
+  const part = `${"x".repeat(MANUAL_LIMIT - 100)}\n`;
+  const many: StepDefinition[] = ["a", "b", "c", "d"].map((id) => ({ id, kind: "run", title: "t" }));
+  const total = lintManual(
+    { steps: many, manual: Object.fromEntries(many.map(({ id }) => [id, `x/references/${id}.md`])) },
+    (path) => (path === "x/SKILL.md" ? part : `## ${path.slice("x/references/".length, -3)}\n${part}`),
+  );
+  assert.equal(total.length, 1, total.join("\n"));
+  assert.match(total[0] ?? "", new RegExp(`x/SKILL\\.md と段階ごとの手順書の合計が \\d+ バイトです（上限は ${MANUAL_TOTAL_LIMIT}）`));
+
+  // 節が無い・ファイルが無い
+  assert.deepEqual(lintManual({ steps: [{ id: "a", kind: "run", title: "t" }], manual: { a: "x/references/none.md" } }, () => undefined), ["skills/x/references/none.md に a の節（## a）がありません"]);
+  for (const entry of SKILL_STEPS) assert.deepEqual(lintManual(entry, (path) => readFileSync(new URL(`../skills/${path}`, import.meta.url), "utf8")), [], entry.skill);
+});
+
 test("step lint: プラグイン本体のゲートはすべて承認の種類を持つ", () => {
   // step lint（CLI）は手順書の節の検査も含むので、承認の種類の検査だけを全スキルに掛ける
   assert.deepEqual(SKILL_STEPS.map((skill) => skill.skill).sort(), ["init", "patch", "through"]);
@@ -161,7 +191,7 @@ function workspaceWith(t: TestContext, ...rootLines: string[]): string {
   write(directory, "src/a.ts", "export const a = 1;\n");
   git(directory, "add", "-A");
   git(directory, "commit", "-qm", "x");
-  succeeds(directory, "start", "through", "001", "--no-fetch");
+  succeeds(directory, "start", "through", "001");
   return directory;
 }
 
