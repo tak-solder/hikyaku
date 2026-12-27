@@ -95,5 +95,8 @@ CLI を自分のスクリプトから呼んでいる場合は、次のものが�
 - `gate brief G8`、`step report` の `--loses`・`--findings`・`--adopted`、`step next` などの `--skill`
 - `start plan|architect|build-NN|close`（`start through` だけになった）、`cycle new` の `--profile`・`--spike`、`patch start` の `--cycle`
 - `pr ready` の `--for-merge`、グローバルオプションの `--profile`・`--cwd`（`--cwd` の代わりに、対象のディレクトリに移ってから実行する）
+- `docs scaffold`、`patch resolve`（同じ値は `patch start --dry-run` が返す）、`diff facts`・`pr body`・`pr update-body`・`docs review`・`build input` の `--no-fetch`
+
+どのコマンドも、知らないオプションと余分な位置引数を受け付けなくなりました。以前は黙って無視されていた打ち間違いは、エラーで止まります。
 
 フェーズを取るコマンドに渡せるのは、`through`（サイクル）・`patch-YYYYMM-slug`・`init` だけです。
