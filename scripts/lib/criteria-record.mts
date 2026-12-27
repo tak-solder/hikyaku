@@ -111,8 +111,14 @@ export function readCriteria(repoRoot: string, unit: string, owners?: string[]):
   return result;
 }
 
+/**
+ * 満たさないまま出すと書かれた記録。--record に書かせる形（「未達。<決定の ID>: 理由」）と組で、先頭の `未達` だけを読む
+ * （テスト名や理由に「未達」を含むだけの記録を未達と読まないため）。複数のビルドの記録は readCriteria が ` / ` でつなぐので、区切りごとに見る
+ */
+export const isUnmet = (text: string): boolean => text.split(" / ").some((part) => /^[\s*_`]*未達/.test(part));
+
 /** テストなどで確かめていないと書かれた行 */
-export const isOpen = (text: string): boolean => /未確認|未達/.test(text);
+export const isOpen = (text: string): boolean => /未確認/.test(text) || isUnmet(text);
 
 /** 記録の無い基準と、指しているファイルが無い記録 */
 export function criteriaProblems(repoRoot: string, expected: string[], records: Map<string, string>): string[] {

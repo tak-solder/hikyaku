@@ -58,7 +58,7 @@ function publishProblem(ctx: StepContext): string | undefined {
   const problem = agreementProblem(ctx.config.repoRoot, ctx.unit);
   if (problem !== undefined) return problem;
   const draft = readDraft(ctx.config.repoRoot, ctx.unit) ?? "";
-  return draftTableProblem(draft, agreedItems(draft), undefined);
+  return draftTableProblem(draft, agreedItems(draft), undefined, ctx.unit);
 }
 
 const MANUAL = { agree: "patch/references/agree.md", build: "cycle/references/build.md", close: "patch/references/close.md" };

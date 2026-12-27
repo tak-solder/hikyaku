@@ -146,7 +146,7 @@ node /path/to/hikyaku/scripts/hikyaku.mts <command>
 
 | コマンド | いつ使うか |
 |---|---|
-| `build input <through\|patch-…> [<cycle>] --tests <コマンド>` | ビルドを始めるとき（通常は手順が呼ぶ）。設計の「ビルド」の節から段を決め、Workflow（`hikyaku:build`）に渡す入力と、起動するエージェントの数の見込みを出す。`--resume` で、起動した入力・答え・Run ID を取り戻す |
+| `build input <through\|patch-…> [<cycle>] --tests <コマンド>` | ビルドを始めるとき（通常は手順が呼ぶ）。設計の「ビルド」の節から段を決め、Workflow（`hikyaku:build`）に渡す入力と、起動するエージェントの数の見込みを出す。`--resume` で、起動した入力・答え・Run ID を取り戻す。始めたビルドの控えがあるときに作り直そうとすると止まるので、`--resume` で再開するか、`--continuing` で作業ツリーの続きから始める |
 | `build criteria <through\|patch-…> [<cycle>]` | 受け入れ基準ごとに何で確かめたかと、設計と違えた点・直さなかった指摘を記録し（`--record`）、漏れを確かめ（`--check`）、違えた点だけを読む（`--notes`）とき（通常は `build-worker` と手順が呼ぶ） |
 | `diff facts <through\|patch-…> [<cycle>]` | テストの削除・スキップ・アサーションの変更・設定の宣言の変更を、差分から事実として並べるとき。セキュリティ専任のレビューが要るかの判定も添える。スコープの内外や、緩和かどうかは判定しない |
 | `gate brief G1\|G4 through [<cycle>]` | G1・G4 でユーザーに示す中身を組み立てるとき。G1 は AI が補った受け入れ基準と、出所を確かめられないものを出す。G4 は外との境界の変更、申告に無い重い領域、運用する人の行動を変えること、尋ねていない残る危険を出す |

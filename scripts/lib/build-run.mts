@@ -23,10 +23,16 @@ export interface BuildRun {
 export const buildRunFile = (unit: string): string => `.tmp/hikyaku-build-${unit}.json`;
 const pathOf = (repoRoot: string, unit: string): string => join(repoRoot, buildRunFile(unit));
 
+/**
+ * 同意の在処と読む語（questions.md の答えの番号・合意の下書きの「同意する文面」・constraints の「受け入れたこと」）。
+ * workflows/build.js の consentedAt は import できないので同じ式を写している（tests/through-build.test.mts が同じかを確かめる）
+ */
+export const CONSENT_PLACES = /Q\d+|同意する文面|受け入れたこと/;
+
 /** Workflow の args に載せる答え。動き（fix か accept）と、本文にある同意の在処だけ */
 export function compactAnswers(answers: Record<string, BuildAnswer>): Record<string, string> {
   return Object.fromEntries(Object.entries(answers).map(([key, { action, text }]) =>
-    [key, [action, ...new Set(text.match(/Q\d+|同意する文面|受け入れたこと/g) ?? [])].join(" ")]));
+    [key, [action, ...new Set(text.match(new RegExp(CONSENT_PLACES.source, "g")) ?? [])].join(" ")]));
 }
 
 export function readBuildRun(repoRoot: string, unit: string): BuildRun | undefined {

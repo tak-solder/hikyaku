@@ -13,6 +13,7 @@ import { join, relative } from "node:path";
 import { draftPath } from "./patch-agreement.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { cycleDir, cycleDirName, dependencyTarget, loadCycles } from "./cycles.mts";
+import { isUnmet } from "./criteria-record.mts";
 import { definedCriteria } from "./traceability.mts";
 import { consentDecided, readLedger } from "./ledger.mts";
 import { isLegacyCycle, LEGACY_NOTICE } from "./phase.mts";
@@ -162,17 +163,18 @@ export function acceptanceProblem(config: ResolvedConfig, cycle: CycleContext): 
 
 /**
  * 下書きの表の検査の本体（patch も使う）。decided は、未達の受け入れとして書ける決定の ID と問いの番号。undefined なら未達のまま出せない
- * （patch は合意を取り直す）
+ * （patch は合意を取り直す）。unit は、案内のコマンドに出すフェーズ名。未達の行の形は criteria-record.mts の isUnmet と組
  */
-export function draftTableProblem(draft: string, criteria: string[], decided: string[] | undefined): string | undefined {
+export function draftTableProblem(draft: string, criteria: string[], decided: string[] | undefined, unit = "through"): string | undefined {
   if (!/^ビルドの実行: (Workflow|Agent ツール)/m.test(draft)) return "下書きに「ビルドの実行: Workflow（…）」か「ビルドの実行: Agent ツール（…）」の行がありません";
-  const unit = decided === undefined ? "<phase>" : "through";
   const rows = draft.split("\n").filter((line) => line.trim().startsWith("|"));
+  // 1列目（基準の番号）の後ろが、確認の欄。欄の中の縦棒は pr body が `\|` にしている
+  const checkedBy = (row: string): string => row.trim().replace(/^\|[^|]*\|/, "").replace(/\|\s*$/, "");
   const rowsOf = (id: string): string[] => rows.filter((row) => (row.split("|")[1] ?? "").split(/[^A-Za-z0-9.-]+/).includes(id));
   if (rows.length < 3) return `下書きに「受け入れ基準ごとの確認」の表がありません。build criteria ${unit} --check で記録を確かめ、pr body ${unit} --draft で入れてください`;
   const missing = criteria.filter((id) => rowsOf(id).length === 0);
   if (missing.length > 0) return `下書きの「受け入れ基準ごとの確認」の表に行の無い基準があります: ${missing.join(", ")}`;
-  const unmet = criteria.filter((id) => rowsOf(id).some((row) => row.includes("未達") && !(decided ?? []).some((item) => new RegExp(`(?<![\\w-])${item.replaceAll(".", "\\.")}(?![\\w-])`).test(row))));
+  const unmet = criteria.filter((id) => rowsOf(id).some((row) => isUnmet(checkedBy(row)) && !(decided ?? []).some((item) => new RegExp(`(?<![\\w-])${item.replaceAll(".", "\\.")}(?![\\w-])`).test(row))));
   if (unmet.length === 0) return undefined;
   return decided === undefined
     ? `合意した挙動を満たしていません: ${unmet.join(", ")}。直すか、下書きの合意を変えて scope を done で報告し直し、P1 で合意を取り直してください`

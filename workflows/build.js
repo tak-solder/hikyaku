@@ -31,7 +31,9 @@ const answers = Object.fromEntries(Object.entries(input.answers ?? {}).map(([key
 }))
 /**
  * 答えを引く。答えがあるのは、前の実行がここで止まって、それまでの報告をメインに返し終えているとき。なので、ここまでの分は
- * 今回の返り値に入れない（段の数だけ、同じ報告がメインの文脈に積もるため）
+ * 今回の返り値に入れない（段の数だけ、同じ報告がメインの文脈に積もるため）。
+ * 並行するビルドは同じところで止まるので、1つの段では「前の実行でも積んだ報告を全ビルド分積む → 全ビルドの答えを引く → 答えを受けた報告を積む」の
+ * 順にする（ビルドごとに引いて積むと、後のビルドの答えが先のビルドの新しい報告を消し、答えの無いビルドの返し終えた報告がもう一度返る）
  */
 function answerTo(key) {
   if (answers[key] !== undefined) for (const report of reports.values()) shown.set(report.id, report.remarks.length)
@@ -100,8 +102,8 @@ function cut(value, limit, where, keep = 'head') {
 /** 指摘の番号。直さなかった指摘を、build-worker が記録で指すため */
 let findings = 0
 const number = (finding) => { findings += 1; return { ...finding, id: `F${findings}` } }
-/** 残すかをユーザーに尋ねる指摘。同意の在処は、ユーザーの答えが残る3か所だけを認める（設計や README の記述では外さない） */
-const consentedAt = (finding) => (/Q\d|同意する文面|受け入れたこと/.test(finding.consent) ? finding.consent : '')
+/** 残すかをユーザーに尋ねる指摘。同意の在処は、ユーザーの答えが残る3か所だけを認める（設計や README の記述では外さない）。scripts/lib/build-run.mts の CONSENT_PLACES と同じ式 */
+const consentedAt = (finding) => (/Q\d+|同意する文面|受け入れたこと/.test(finding.consent) ? finding.consent : '')
 const needsUser = (finding) => finding.userRisk && consentedAt(finding) === ''
 const describe = (finding) => `${finding.id} ${needsUser(finding) ? '（残すならユーザーの同意が要る）' : finding.userRisk ? `（同意済み: ${cut(finding.consent, LIMITS.short, '同意の在処')}。直さないなら unfixed に入れ、判断は求めない）` : ''}${detail(finding)}`
 const detail = (finding) => `[重要度 ${finding.severity}・確信度 ${finding.confidence}] ${finding.where} ${finding.what}（根拠: ${finding.evidence} / 直し方: ${finding.fix}）`
@@ -172,13 +174,16 @@ async function implement(ids) {
   const unfixed = new Map()
   for (let round = 1; pending.length > 0; round += 1) {
     const next = []
+    const asked = []
     for (const { id, work: received } of pending) {
       if (received === null) { stop(id, null, 'エージェントが終わらなかった（答えは要らない。再開するとやり直す）', ''); continue }
       const work = merge(id, received)
       unfixed.set(id, work.unfixed)
       if (work.decisions.length === 0) continue
       const key = `${id}:実装:${round}`
-      const answer = answerTo(key)
+      asked.push({ id, work, key, answer: answerTo(key) })
+    }
+    for (const { id, work, key, answer } of asked) {
       if (answer === undefined) stop(id, key, 'ユーザーの判断が要る', work.decisions)
       else if (answer.action === 'accept') reports.get(id).remarks.push(`ユーザーが受け入れた: ${cited(key)}`)
       else next.push({ id, work, key })
@@ -199,7 +204,10 @@ async function check(ids, since, name) {
   const files = [...new Set([...reports.values()].flatMap((report) => report.files))]
   const checked = await read(
     [
-      `1. git add -A -- ${files.map(quote).join(' ')} && git commit -qm ${quote(`${name}（${ids.join(', ')}）`)}（コミットするものが無ければそのままでよい）`,
+      // パスの無い git add -A は、作業ツリーの全部（ユーザーの手元の変更も）をステージする
+      files.length === 0
+        ? '1. コミットするものは無い（git add も git commit も実行しない）'
+        : `1. git add -A -- ${files.map(quote).join(' ')} && git commit -qm ${quote(`${name}（${ids.join(', ')}）`)}（コミットするものが無ければそのままでよい）`,
       `2. ${input.tests}`,
       `3. ${input.commands.criteria} --build ${ids.join(',')} --check`,
       `4. ${input.commands.facts} --since ${since} --format security`,
@@ -259,7 +267,7 @@ function remaining(id, findings, work) {
   return { decisions: work.decisions.filter((decision) => !settled.has(decision.finding)), risks: left.filter(needsUser) }
 }
 
-/** 答えを受けた直しでも残った判断。もう一度は止まらず、PR に並べる */
+/** 検証で落ちたところの直しと、答えを受けた直しで残った判断。もう一度は止まらず、PR に並べる */
 const leftover = (ids, works) => works.forEach((work, index) => {
   for (const decision of work?.decisions ?? []) reports.get(ids[index]).remarks.push(`直しのあとも判断が残っている: ${decision.what}`)
 })
@@ -269,7 +277,7 @@ async function verified(ids, since, name, key) {
   let checked = await check(ids, since, name)
   for (let round = 0; checked !== null && !checked.passed; round += 1) {
     const failure = `全体の検証が落ちた: ${checked.failure}`
-    if (round === 0) await fix(ids.map((id) => ({ id, items: [`${failure}（自分の担当に関わるところだけ直す）`] })))
+    if (round === 0) leftover(ids, await fix(ids.map((id) => ({ id, items: [`${failure}（自分の担当に関わるところだけ直す）`] }))))
     else {
       const answerKey = `${ids.join('+')}:${key}:${round}`
       const answer = answerTo(answerKey)
@@ -347,18 +355,19 @@ async function wave(ids, since) {
   let open = targets.map(({ id }, index) => ({ id, ...remaining(id, found.get(id), works[index]) }))
   for (let round = 1; ; round += 1) {
     const next = []
-    for (const { id, decisions, risks } of open) {
-      // 答えたあとに残った判断は、もう一度は止まらず PR に並べる。危険だけは、同意か直しがあるまで止まる
-      if (round > 1) for (const decision of decisions) reports.get(id).remarks.push(`直しのあとも判断が残っている: ${decision.what}`)
-      if (risks.length === 0 && (round > 1 || decisions.length === 0)) continue
-      const key = `${id}:直し${round === 1 ? '' : `:${round}`}`
-      const answer = answerTo(key)
+    // 答えたあとに残った判断は、もう一度は止まらず PR に並べる。危険だけは、同意か直しがあるまで止まる
+    if (round > 1) for (const { id, decisions } of open) for (const decision of decisions) reports.get(id).remarks.push(`直しのあとも判断が残っている: ${decision.what}`)
+    const asked = open
+      .filter(({ decisions, risks }) => risks.length > 0 || (round === 1 && decisions.length > 0))
+      .map((entry) => ({ ...entry, key: `${entry.id}:直し${round === 1 ? '' : `:${round}`}` }))
+      .map((entry) => ({ ...entry, answer: answerTo(entry.key) }))
+    for (const { id, decisions, risks, key, answer } of asked) {
       const unsupported = answer?.action === 'accept' && risks.length > 0 && answer.refs === '' && questions !== undefined
       if (answer === undefined || unsupported) {
-        const asked = new Set(decisions.map((decision) => decision.finding))
+        const judged = new Set(decisions.map((decision) => decision.finding))
         stop(id, key, `${risks.length === 0 ? 'ユーザーの判断が要る' : '直していない危険がある。直すか、受け入れて制約に書くかを、ユーザーが決める（設計や README の記述は同意ではない）'}${unsupported ? '。答えに、同意の在処（questions.md の番号）が無い' : ''}`, [
           ...(round === 1 ? decisions : []),
-          ...risks.map((finding) => (asked.has(finding.id) && round === 1 ? `${finding.id}（残すならユーザーの同意が要る。上の判断のとおり）` : describe(finding))),
+          ...risks.map((finding) => (judged.has(finding.id) && round === 1 ? `${finding.id}（残すならユーザーの同意が要る。上の判断のとおり）` : describe(finding))),
         ])
       } else if (answer.action === 'accept') {
         reports.get(id).remarks.push(risks.length === 0 ? `ユーザーの答え: ${cited(key)}` : `残る危険 ${risks.map((finding) => finding.id).join('、')} は、${cited(key)}でユーザーが受け入れた。constraints の「受け入れたこと」に書く`)
@@ -393,16 +402,18 @@ async function wave(ids, since) {
     ].join('\n'),
     { label: `2回目 ${id}`, phase: '2回目のレビュー', agentType: AGENT('change-reviewer') },
   ))
+  const remained = []
   again.forEach(({ id }, index) => {
     if (seconds[index] === null) { stop(id, null, '2回目のレビューのエージェントが終わらなかった（再開するとやり直す）', ''); return }
     const left = seconds[index].findings
     reports.get(id).remarks.push(...left.filter((finding) => finding.severity !== '高').map(detail))
     const high = left.filter((finding) => finding.severity === '高').map(detail)
-    if (high.length === 0) return
-    const key = `${id}:レビュー`
-    if (answerTo(key) === undefined) stop(id, key, '2回目のレビューでも重要度が高の指摘が残った', high)
-    else reports.get(id).remarks.push(`2回目のレビューで残った高の指摘（${high.length} 件）は、答え ${key} に沿って扱った`)
+    if (high.length > 0) remained.push({ id, high, key: `${id}:レビュー` })
   })
+  for (const { id, high, key, answer } of remained.map((entry) => ({ ...entry, answer: answerTo(entry.key) }))) {
+    if (answer === undefined) stop(id, key, '2回目のレビューでも重要度が高の指摘が残った', high)
+    else reports.get(id).remarks.push(`2回目のレビューで残った高の指摘（${high.length} 件）は、答え ${key} に沿って扱った`)
+  }
   if (stops.length > 0) return since
   // 答えが「直す」なら、答えに沿って1回直す。3回目のレビューは行わず、検証で確かめる
   const last = again.filter(({ id }) => answers[`${id}:レビュー`]?.action === 'fix').map(({ id }) => id)
