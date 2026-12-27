@@ -528,7 +528,7 @@ export async function collectDiffFacts(input: DiffFactsInput): Promise<DiffFacts
     const before = await readFileAtRef(repoRoot, mergeBase, path);
     if (before.state === "unreadable") {
       complete = false;
-      notices.push(`基準の ${path} を読めないので、設定の宣言の変更は調べていません: ${before.unavailable ?? "理由不明"}`);
+      notices.push(`基準の ${path} を読めないので、設定の宣言の変更は調べていません: ${before.unavailable}`);
       continue;
     }
     configChanges.push(...declarationConfigChanges(path, before.content, readWorking(absolute)));

@@ -61,12 +61,15 @@ register({
     "確かめていない基準だけを出します。中身を読まずに済むので、基準の多いサイクルでも出力が増えません。何度実行しても同じ結果です。",
     "",
     "--draft のほかは、作業ツリーに書き込みません。本文の下書きの置き場（.tmp/hikyaku-pr-*.md）を git の除外（.git/info/exclude）に",
-    "足します（下書きが git add -A などでコミットされないように）。",
+    "足します（下書きが git add -A などでコミットされないように）。--dry-run では、除外にも足しません。",
+    "",
+    "目印の片方だけが本文に残っているとき（始まりだけ、終わりだけ）は、差し替えずに終了コード 1 で止まります",
+    "（末尾に足すと、次の差し替えが、残っていた目印との間に人が書いた文章を消すため）。目印の行を消すか、対に直してください。",
   ].join("\n"),
   run: async ({ args, operands }) => {
     // 各フェーズの手順は、この出力を貼った下書きを .tmp/ に書く。未追跡のまま残ると git add -A でコミットされ、
     // デフォルトブランチに入る（sandbox の動作確認で起きた）。下書きを書く直前のこのコマンドで除外に足す
-    addGitExclude(process.cwd(), DRAFT_EXCLUDE_LINE);
+    if (!flagBoolean(args, "dry-run")) addGitExclude(process.cwd(), DRAFT_EXCLUDE_LINE);
     const composed = await composePrBody(args, operands[0], operands[1]);
     if (!composed.ok) {
       emit({ phase: composed.phase, ok: false, problem: composed.problem }, () => composed.problem);
@@ -144,11 +147,21 @@ function writeDraft(args: ParsedArgs, composed: ComposedBody & { ok: true }, cyc
   );
 }
 
-/** 本文の目印の間を差し替える。目印が無ければ末尾に足す */
+/**
+ * 本文の目印の間を差し替える。目印が無ければ末尾に足す。
+ * 片方だけが残っていれば（始まりだけ、終わりだけ、終わりが始まりより前だけ）止める。末尾に足すと目印が増え、
+ * 次の差し替えが、残っていた目印との間に人が書いた文章を消す
+ */
 function replaceBlock(current: string, [beginMark, endMark]: [string, string], block: string): string {
   const begin = current.indexOf(beginMark);
   const end = current.indexOf(endMark, begin === -1 ? 0 : begin);
-  if (begin === -1 || end === -1) return `${current.trimEnd()}${current.trim() === "" ? "" : "\n\n"}${block}\n`;
+  if (begin === -1 && end === -1) return `${current.trimEnd()}${current.trim() === "" ? "" : "\n\n"}${block}\n`;
+  if (begin === -1 || end === -1) {
+    throw new HikyakuError(
+      `本文に、目印の片方（${begin === -1 ? endMark : beginMark}）だけが残っているので、差し替えません`,
+      `対になる目印（${begin === -1 ? beginMark : `${endMark}。始まりより後ろ`}）を足すか、残っている目印の行を消してから（節は末尾に足します）、もう一度実行してください。`,
+    );
+  }
   return `${current.slice(0, begin)}${block}${current.slice(end + endMark.length)}`;
 }
 

@@ -255,3 +255,83 @@ test("external sync: GraphQL が使えなければ REST で issue を作り、�
   assert.match(output.ref, /5/);
   assert.match(readFileSync(join(directory, "docs/hikyaku/cycles.md"), "utf8"), /issues\/5|#5/);
 });
+
+test("pr create: Draft と関係の無い失敗（認証切れ・未 push）では、Draft を外して作り直さない", (t) => {
+  const directory = workspace(t, true);
+  onBranch(directory, "hikyaku/001-test/through");
+  write(directory, "body.md", "人が書いた本文\n2行目\n");
+  const args = ["pr", "create", "through", "001", "--base", "main", "--body-file", "body.md", "--json"];
+  for (const stderr of ["gh: Bad credentials (HTTP 401)", "gh: Validation Failed (HTTP 422)\nhead: invalid"]) {
+    const gh = cloudGh(t, directory, {
+      "GET repos/{owner}/{repo}/pulls": { stdout: [] },
+      "POST repos/{owner}/{repo}/pulls": { stderr, code: 1 },
+    });
+    const before = gh.calls().filter((call) => call.includes("POST")).length;
+    const result = gh.run(...args);
+    assert.equal(result.status, 1);
+    const posts = gh.calls().filter((call) => call.includes("POST")).slice(before);
+    assert.deepEqual(posts.map((call) => call.find((arg) => arg.startsWith("draft="))), ["draft=true"], "コマンド行の draft=true を、Draft 非対応と取り違えない");
+    assert.ok(result.stderr.includes(stderr.split("\n")[0] as string), "原因（gh の stderr）を示す");
+    assert.doesNotMatch(result.stderr, /Command failed|人が書いた本文|2行目|body=/, "PR の本文を含むコマンド行を出さない");
+  }
+});
+
+test("pr create: フォークの同じ名前のブランチの PR を、自分の PR と取り違えない", (t) => {
+  const directory = workspace(t, true);
+  const branch = "hikyaku/001-test/through";
+  onBranch(directory, branch);
+  const fork = { number: 9, html_url: "https://github.com/o/r/pull/9", title: "フォークの PR", draft: false, head: { ref: branch, repo: { full_name: "someone/r" } }, base: { repo: { full_name: "o/r" } } };
+  const gh = cloudGh(t, directory, { "GET repos/{owner}/{repo}/pulls": { stdout: [fork] } });
+  const dry = () => JSON.parse(gh.run("pr", "create", "through", "001", "--base", "main", "--dry-run", "--json").stdout);
+  assert.equal(dry().pr, null, "head のリポジトリが違う PR は使わない");
+  const query = gh.calls().find((call) => call[1]?.includes("state=open"))?.[1] ?? "";
+  assert.ok(query.includes(`head={owner}:${encodeURIComponent(branch)}`), "開いている PR も head で絞って取る");
+
+  const own = { ...fork, number: 10, html_url: "https://github.com/o/r/pull/10", head: { ref: branch, repo: { full_name: "o/r" } } };
+  gh.routes({ "GET repos/{owner}/{repo}/pulls": { stdout: [fork, own] } });
+  assert.equal(dry().pr, 10);
+});
+
+test("external sync: 失敗の理由は gh の stderr から取り、issue の本文を含むコマンド行を出さない", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[external]\ntarget = "github"\n');
+  const gh = cloudGh(t, directory, { "POST repos/{owner}/{repo}/issues": { stderr: "gh: Resource not accessible by integration (HTTP 403)", code: 1 } });
+  const result = gh.run("external", "sync", "001", "--json");
+  assert.equal(result.status, 0, "失敗してもワークフローは止めない");
+  const output = JSON.parse(result.stdout);
+  assert.deepEqual([output.applied, output.reason, output.stage], [false, "failed", "gh api issues"]);
+  assert.equal(output.ref, "gh: Resource not accessible by integration (HTTP 403)");
+  assert.doesNotMatch(result.stderr, /Command failed|body=/);
+});
+
+test("external sync: 外部列に番号を読めない値があれば、issue を作らず、列を上書きしない", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[external]\ntarget = "github"\n');
+  const gh = cloudGh(t, directory, { "POST repos/{owner}/{repo}/issues": { stdout: { number: 5, html_url: "https://github.com/o/r/issues/5" } } });
+  assert.equal(gh.run("cycle", "link", "001", "--external", "https://example.atlassian.net/browse/ABC-1").status, 0);
+  const cycles = () => readFileSync(join(directory, "docs/hikyaku/cycles.md"), "utf8");
+  const before = cycles();
+  for (const extra of [[], ["--dry-run"]]) {
+    const result = gh.run("external", "sync", "001", "--json", ...extra);
+    assert.equal(result.status, 0, result.stderr);
+    const output = JSON.parse(result.stdout);
+    assert.deepEqual([output.applied, output.reason], [false, "ref-unreadable"]);
+    assert.match(result.stderr, /番号を読めない/);
+  }
+  assert.equal(gh.calls().some((call) => call.includes("POST") || call[0] === "issue"), false, "issue を作らない");
+  assert.equal(cycles(), before);
+});
+
+test("external sync: REST の応答に issue の URL が無ければ、作ったことにしない", (t) => {
+  const directory = workspace(t, true);
+  write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\n[external]\ntarget = "github"\n');
+  const cycles = () => readFileSync(join(directory, "docs/hikyaku/cycles.md"), "utf8");
+  const before = cycles();
+  const gh = cloudGh(t, directory, { "POST repos/{owner}/{repo}/issues": { stdout: { message: "accepted" } } });
+  const result = gh.run("external", "sync", "001", "--json");
+  assert.equal(result.status, 0, result.stderr);
+  const output = JSON.parse(result.stdout);
+  assert.deepEqual([output.applied, output.reason], [false, "failed"]);
+  assert.match(output.ref, /URL を読めません/);
+  assert.equal(cycles(), before, "外部列を書き換えない");
+});

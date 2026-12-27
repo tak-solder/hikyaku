@@ -37,3 +37,13 @@ test("security-signals: 根拠に行の中身を出さない", () => {
   const [signal] = diffSignals([{ path: "src/a.ts", kind: "implementation" }], [hunk]);
   assert.deepEqual(signal?.evidence, ["src/a.ts:1 apiKey"]);
 });
+
+test("security-signals: 間を任意の文字で埋める語（SELECT … FROM）でも、根拠には最初の語だけを出す", () => {
+  const lines = ["const q = `SELECT 'sk-live-abc' FROM t`;", "db.run(`UPDATE users SET token = 'tok-123'`);", "{{ html | safe }}", "await db.query(sql);"];
+  for (const [index, text] of lines.entries()) {
+    const hunk: FileHunks = { path: "src/a.ts", lines: [{ side: "-", line: index + 1, text }] };
+    const evidence = diffSignals([{ path: "src/a.ts", kind: "implementation" }], [hunk]).flatMap((signal) => signal.evidence);
+    assert.ok(evidence.length > 0, text);
+    for (const entry of evidence) assert.match(entry, /^src\/a\.ts:\d+（削除） (SELECT|UPDATE|safe|query|token)$/, entry);
+  }
+});

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { cli, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
-import { expandBraces, matchesRule, measureRules, parseRule } from "../scripts/lib/rules.mts";
+import { matchesPathPattern, pathPatternToRegExp } from "../scripts/lib/diff-stats.mts";
+import { expandBraces, matchesRule, measureRules, parseRule, ruleGlobToRegExp } from "../scripts/lib/rules.mts";
 
 test("expandBraces: 入れ子とカンマ無しを扱う", () => {
   assert.deepEqual(expandBraces("src/**/*.{ts,tsx}"), ["src/**/*.ts", "src/**/*.tsx"]);
@@ -85,4 +86,21 @@ test("rules check: rule を測り、一致しない rule があれば終了コ�
 test("rules candidates: コマンドは無い（レビューの記録を書く文書が無くなったため）", (t) => {
   const directory = workspace(t, true);
   assert.notEqual(cli(directory, "rules", "candidates").status, 0);
+});
+
+test("glob: rule とパスのパターンで当て方の違いを保ち、コンパイルした結果を使い回す", () => {
+  // rule: / の無いパターンはどの階層にも当たり、波括弧を展開する
+  assert.equal(matchesRule(["*.md"], "docs/a/b.md"), true);
+  assert.equal(matchesRule(["/*.md"], "docs/b.md"), false);
+  assert.equal(matchesRule(["src/{a,b}/*.ts"], "src/b/x.ts"), true);
+  // パスのパターン: / の無いパターンはファイル名に当て、波括弧は字義どおり
+  assert.equal(matchesPathPattern("*.lock", "a/b/yarn.lock"), true);
+  assert.equal(matchesPathPattern("/dist/**", "dist/a/b.js"), true);
+  assert.equal(matchesPathPattern("src/{a,b}/*.ts", "src/b/x.ts"), false);
+  assert.equal(matchesPathPattern("src/{a,b}/*.ts", "src/{a,b}/x.ts"), true);
+  // 同じ glob でも、当て方が違えば別の正規表現になる
+  assert.equal(ruleGlobToRegExp("*.md").test("docs/a.md"), true);
+  assert.equal(pathPatternToRegExp("*.md").test("docs/a.md"), false);
+  assert.equal(ruleGlobToRegExp("src/**/*.ts"), ruleGlobToRegExp("src/**/*.ts"));
+  assert.equal(pathPatternToRegExp("src/**/*.ts"), pathPatternToRegExp("src/**/*.ts"));
 });

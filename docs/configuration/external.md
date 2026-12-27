@@ -43,7 +43,7 @@ hikyaku cycle link 002-billing --external {issueのURL}
 
 ## 失敗しても止まらない
 
-起票に失敗しても、警告を出して終了コード 0 で終わります。GitHub に到達できないことが、実装や設計を止める理由にはならないためです。ファイル側は既に正しいので、後から起票し直せば収束します。
+起票に失敗しても、警告を出して終了コード 0 で終わります（`applied: false` / `reason: "failed"`）。警告には、`gh` が返した原因（認証や権限のエラーなど）と、失敗した呼び出し（`stage`）が出ます。GitHub に到達できないことが、実装や設計を止める理由にはならないためです。ファイル側は既に正しいので、後から起票し直せば収束します。
 
 ## 手動で起票し直す
 
@@ -51,6 +51,6 @@ hikyaku cycle link 002-billing --external {issueのURL}
 hikyaku external sync 002-billing --dry-run
 ```
 
-既に参照が記録されていれば、その issue のタイトルと本文を更新します。GitHub 側で本文を編集していた場合、その編集は上書きされます。通常はスキルが呼ぶので、手で実行するのは起票が抜けたときの復旧くらいです。
+既に参照が記録されていれば、その issue のタイトルと本文を更新します。GitHub 側で本文を編集していた場合、その編集は上書きされます。`cycles.md` の外部列に issue の番号を読めない値（GitHub 以外の URL やメモ）が入っているときは、その値を上書きしないよう、issue を作らずに知らせます（`applied: false` / `reason: "ref-unreadable"`）。issue を起票したいなら外部列を空にしてからやり直し、既にある issue を使うなら `hikyaku cycle link` でその URL を記録します。通常はスキルが呼ぶので、手で実行するのは起票が抜けたときの復旧くらいです。
 
 進行中のサイクルの `.hikyaku.config` に廃止したキー（`target = "asana"` など）が残っていると、`external sync` と `external ref` はエラーで止まります。ルートの設定に戻って起票し直すことはしません。

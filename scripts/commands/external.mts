@@ -1,8 +1,6 @@
 /** external sync / ref — サイクルの GitHub issue の起票と、PR からの参照 */
 
-import { execFile } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { promisify } from "node:util";
 import { flagBoolean } from "../lib/args.mts";
 import { isPhase, type Phase } from "../lib/branch.mts";
 import { assertCurrentConfig, checkExternalTarget, EXTERNAL_TARGETS, type ExternalTarget, type ResolvedConfig } from "../lib/config.mts";
@@ -14,9 +12,8 @@ import { register } from "../lib/registry.mts";
 import { cycleRefLine, formatRef, refNumber } from "../lib/refs.mts";
 import { openCycle, type CycleContext } from "../lib/workspace.mts";
 import { originUrl } from "../lib/git.mts";
-import { ghRest, githubRepositoryOf, isGraphqlUnavailable } from "../lib/github.mts";
-
-const run = promisify(execFile);
+import { ghFailure } from "../lib/gh-failure.mts";
+import { ghRest, githubRepositoryOf, hasGh, isGraphqlUnavailable, run } from "../lib/github.mts";
 
 const FOOTER = [
   "---",
@@ -74,16 +71,6 @@ async function projectionOf(config: ResolvedConfig, ctx: CycleContext): Promise<
   };
 }
 
-/** gh CLI が使えるか */
-async function hasGh(cwd: string): Promise<boolean> {
-  try {
-    await run("gh", ["--version"], { cwd, timeout: 10_000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 function repoArgs(repo: string | undefined): string[] {
   return repo === undefined ? [] : ["--repo", repo];
 }
@@ -102,7 +89,8 @@ register({
     "サイクルの手順が、サイクルを閉じる前（pr のステップ）に1回呼び、サイクルの PR がこの issue を参照します。",
     "",
     "参照は作成後に cycles.md の外部列へ自動で記録します。既に記録があれば、その issue の",
-    "タイトルと本文を更新します。",
+    "タイトルと本文を更新します。外部列に issue の番号を読めない値（GitHub 以外の URL やメモ）があれば、",
+    "上書きしないよう、作らずに知らせます（applied: false、reason が ref-unreadable）。",
     "",
     "target を省略すると .hikyaku.config の [external] target を使います。",
     "",
@@ -135,6 +123,21 @@ register({
 
     const projection = await projectionOf(config, ctx);
     const dryRun = flagBoolean(args, "dry-run");
+
+    // 外部列に人が書いた値（GitHub 以外の URL やメモ）を、新しい issue の参照で上書きしない
+    if (projection.existing.trim() !== "" && refNumber(projection.existing) === undefined) {
+      const message = `cycles.md の外部列の値（${projection.existing}）から issue の番号を読めないので、issue を作りません`;
+      warn(message);
+      emit({ target, cycle: ctx.name, applied: false, reason: "ref-unreadable", ref: projection.existing, projection }, () =>
+        [
+          `${ctx.name} → ${target}  skipped  ${message}`,
+          "この値を残すなら、何もしなくて構いません。issue を起票するなら、cycles.md の外部列を空にしてから、もう一度実行してください。",
+          "既にある issue を使うなら: hikyaku cycle link --external <issueのURL>",
+        ].join("\n"),
+      );
+      return;
+    }
+
     const gh = !dryRun && (await hasGh(config.repoRoot));
 
     if (!gh) {
@@ -164,6 +167,7 @@ register({
 
     let action: "created" | "updated";
     let ref = projection.existing;
+    let stage = "gh issue";
     try {
       const number = refNumber(projection.existing);
       // gh issue は GraphQL を使う。GraphQL が使えない環境（Claude Code のセッションなど）では REST で書く
@@ -171,6 +175,7 @@ register({
       const fields = { title: projection.title, body: projection.body };
       if (number === undefined) {
         try {
+          stage = "gh issue create";
           const { stdout } = await run(
             "gh",
             ["issue", "create", "--title", projection.title, "--body", projection.body, ...repoArgs(config.external.githubRepo)],
@@ -179,12 +184,18 @@ register({
           ref = formatRef(stdout.trim().split("\n").pop() ?? "", "issue");
         } catch (error) {
           if (!isGraphqlUnavailable(error)) throw error;
+          stage = "gh api issues";
           const created = await ghRest(config.repoRoot, `repos/${repo}/issues`, { method: "POST", fields });
-          ref = formatRef(String(created?.html_url ?? ""), "issue");
+          ref = formatRef(typeof created?.html_url === "string" ? created.html_url : "", "issue");
+        }
+        // 参照を読めない応答を「作った」として記録しない（外部列が空になり、次の実行でもう1つ作る）
+        if (refNumber(ref) === undefined) {
+          throw new HikyakuError("issue を作る呼び出しの応答から、issue の URL を読めません（GitHub の issue の一覧で、作られたかを確かめてください）");
         }
         action = "created";
       } else {
         try {
+          stage = "gh issue edit";
           await run(
             "gh",
             ["issue", "edit", number, "--title", projection.title, "--body", projection.body, ...repoArgs(config.external.githubRepo)],
@@ -192,14 +203,17 @@ register({
           );
         } catch (error) {
           if (!isGraphqlUnavailable(error)) throw error;
+          stage = "gh api issues";
           await ghRest(config.repoRoot, `repos/${repo}/issues/${number}`, { method: "PATCH", fields });
         }
         action = "updated";
       }
     } catch (error) {
-      const message = error instanceof Error ? (error.message.split("\n")[0] ?? error.message) : String(error);
-      warn(`サイクルの issue の起票に失敗しました: ${message}`);
-      emit({ target, cycle: ctx.name, applied: false, reason: "failed", action: "failed", ref: message }, () =>
+      // 原因は gh の stderr にある。エラーの1行目はコマンド行（issue の本文を含む）なので出さない
+      const failure = ghFailure(stage, error);
+      const message = failure.error;
+      warn(`サイクルの issue の起票に失敗しました（${failure.stage}）: ${message}`);
+      emit({ target, cycle: ctx.name, applied: false, reason: "failed", action: "failed", stage: failure.stage, ref: message }, () =>
         `${ctx.name} → github  failed  ${message}`,
       );
       return;
