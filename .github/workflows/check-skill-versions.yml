@@ -19,69 +19,59 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
 
-      - name: Check plugin version format
+      - name: Detect changes in skills, agents, scripts, hooks, workflows, or plugin manifest
+        id: changes
         run: |
-          version=$(jq -r '.version' current/.claude-plugin/plugin.json)
-          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo "::error::Invalid Claude Code plugin version: $version"
-            exit 1
-          fi
-          echo "Claude Code plugin version: $version"
-
-      - name: Check version bump if skills, agents, scripts, hooks, workflows, or plugin manifest changed
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          # beta/* はリリース前の次の版を積む場所で、版はブランチ名の版に固定する
-          # （beta/v3 なら 3.0.0、beta/v3.1 なら 3.1.0）。
-          # PR ごとに上げると、リリースまでの版が意味を持たずに進むため。
-          if [[ "$BASE_REF" == beta/* ]]; then
-            current=$(jq -r '.version' current/.claude-plugin/plugin.json)
-            IFS=. read -r major minor patch <<<"${BASE_REF#beta/v}"
-            expected="${major}.${minor:-0}.${patch:-0}"
-            if [ "$current" != "$expected" ]; then
-              echo "::error::beta/* 向けの PR では version を $expected に固定してください（現在: $current）"
-              exit 1
-            fi
-            echo "beta branch: version is fixed at $expected"
-            exit 0
-          fi
-
           # プラグインの挙動を決めるディレクトリ。どれかが base と違えば、version の更新を求める。
-          # 片方にしか無いディレクトリ（初めて足した・丸ごと消した）も変更とみなす
-          # （`diff -rq` は片方が無いとエラーになり、`2>/dev/null` がそれを捨てるため）。
+          # 片方にしかないディレクトリ（追加・削除）は、diff -rq がエラーで終わって
+          # 出力が空になるので、変更ありとして扱う。
           targets=(skills agents scripts hooks workflows .claude-plugin)
-          any_changed=false
-          for target in "${targets[@]}"; do
-            if [ -d "current/$target" ] && [ -d "base/$target" ]; then
-              changed=$(diff -rq "current/$target/" "base/$target/" 2>/dev/null || true)
-            elif [ -d "current/$target" ] || [ -d "base/$target" ]; then
-              changed="$target/ directory presence changed between base and current"
+          changed=false
+          for dir in "${targets[@]}"; do
+            if [ -d "current/$dir" ] && [ -d "base/$dir" ]; then
+              out=$(diff -rq "current/$dir/" "base/$dir/" 2>/dev/null || true)
+            elif [ -d "current/$dir" ] || [ -d "base/$dir" ]; then
+              out="$dir/ directory presence changed between base and current"
             else
-              changed=""
+              out=""
             fi
-            if [ -n "$changed" ]; then
-              any_changed=true
-              echo "Changed files in $target/:"
-              echo "$changed"
+            if [ -n "$out" ]; then
+              changed=true
+              echo "Changed files in $dir/:"
+              echo "$out"
             fi
           done
           listed=$(printf '%s/, ' "${targets[@]}")
-          listed=${listed%, }
-          if [ "$any_changed" = false ]; then
-            echo "No changes in $listed — skipping version bump check."
+          {
+            echo "changed=$changed"
+            echo "listed=${listed%, }"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Check version (main)
+        if: github.base_ref == 'main'
+        env:
+          CHANGED: ${{ steps.changes.outputs.changed }}
+          LISTED: ${{ steps.changes.outputs.listed }}
+        run: |
+          # main はリリースする版だけを受け取る。プレリリース（-beta.N）のままでは通さない。
+          current=$(jq -r '.version' current/.claude-plugin/plugin.json)
+          if ! [[ "$current" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::main 向けの PR では version を X.Y.Z の形式にしてください（現在: $current）。beta の版は -beta.N を外してから main に向けます。"
+            exit 1
+          fi
+          echo "Claude Code plugin version: $current"
+
+          if [ "$CHANGED" != "true" ]; then
+            echo "No changes in $LISTED — skipping version bump check."
             exit 0
           fi
 
-          # Extract current version from plugin.json (single source of truth)
-          current=$(jq -r '.version' current/.claude-plugin/plugin.json)
           base=$(jq -r '.version' base/.claude-plugin/plugin.json)
-
           echo "Base version: $base"
           echo "Current version: $current"
 
           if [ "$current" = "$base" ]; then
-            echo "::error::$listed のどれかに変更がありますが、version が上がっていません。.claude-plugin/plugin.json の version を更新してください。"
+            echo "::error::$LISTED のどれかに変更がありますが、version が上がっていません。.claude-plugin/plugin.json の version を更新してください。"
             exit 1
           fi
 
@@ -101,6 +91,52 @@ jobs:
           if [ "$is_higher" = false ]; then
             echo "::error::Version $current is not higher than base version $base. Please bump the version following semver."
             exit 1
+          fi
+
+          echo "Version correctly bumped: $base -> $current"
+
+      - name: Check version (beta/*)
+        if: startsWith(github.base_ref, 'beta/')
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          CHANGED: ${{ steps.changes.outputs.changed }}
+          LISTED: ${{ steps.changes.outputs.listed }}
+        run: |
+          # beta/* はリリース前の次の版を積む場所。版の本体はブランチ名で決まり
+          # （beta/v3 なら 3.0.0、beta/v3.1 なら 3.1.0）、PR ごとに -beta.N の N を上げる。
+          # タグは main への push でしか打たない（tag-release.yml）。
+          if ! [[ "$BASE_REF" =~ ^beta/v[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::beta ブランチの名前から版を決められません: $BASE_REF（beta/v3 や beta/v3.1 の形にしてください）"
+            exit 1
+          fi
+          IFS=. read -r major minor patch <<<"${BASE_REF#beta/v}"
+          expected="${major}.${minor:-0}.${patch:-0}"
+
+          current=$(jq -r '.version' current/.claude-plugin/plugin.json)
+          base=$(jq -r '.version' base/.claude-plugin/plugin.json)
+          echo "Base version: $base"
+          echo "Current version: $current"
+
+          if [ "$CHANGED" != "true" ]; then
+            echo "No changes in $LISTED — skipping version bump check."
+            exit 0
+          fi
+
+          pattern="^${expected//./\\.}-beta\.([1-9][0-9]*)$"
+          if ! [[ "$current" =~ $pattern ]]; then
+            echo "::error::$BASE_REF 向けの PR では version を ${expected}-beta.N の形式にしてください（現在: $current）"
+            exit 1
+          fi
+          cur_n="${BASH_REMATCH[1]}"
+
+          # base が同じ版の beta なら、その N より大きくする。
+          # main から切った直後（base が X.Y.Z のまま）は、どの N でも通す。
+          if [[ "$base" =~ $pattern ]]; then
+            base_n="${BASH_REMATCH[1]}"
+            if [ "$cur_n" -le "$base_n" ]; then
+              echo "::error::$LISTED のどれかを変更したので、version を ${expected}-beta.$((base_n + 1)) 以上に上げてください（base: $base、現在: $current）"
+              exit 1
+            fi
           fi
 
           echo "Version correctly bumped: $base -> $current"
