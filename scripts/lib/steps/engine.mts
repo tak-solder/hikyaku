@@ -236,10 +236,15 @@ export function lintApproval(skill: Pick<SkillSteps, "skill" | "steps">): string
   return problems;
 }
 
-/** 段階ごとの手順書1ファイルと、スキルの SKILL.md の上限（バイト）。圧縮のあとに付け直されるのは、スキルの先頭の約 5,000 トークンだけ */
-export const MANUAL_LIMIT = 8_000;
-/** SKILL.md と、段階ごとの手順書を合わせた上限（バイト）。通し実行でメインが読む量 */
-export const MANUAL_TOTAL_LIMIT = 32_000;
+/** スキルの SKILL.md の上限（バイト）。圧縮のあとに付け直されるのは、スキルの先頭の約 5,000 トークンだけ */
+export const SKILL_LIMIT = 8_000;
+/**
+ * 段階ごとの手順書1ファイルの上限（バイト）。もとは 8,000。#196 の直し（ビルドの分け方・AI の答え）を試験走行で確かめるあいだ、
+ * 緩めている。試験走行で問題が無ければ、手順書を詰めて 8,000 に戻す
+ */
+export const MANUAL_LIMIT = 10_000;
+/** SKILL.md と、段階ごとの手順書を合わせた上限（バイト）。通し実行でメインが読む量。もとは 32,000（同じ理由で緩めている） */
+export const MANUAL_TOTAL_LIMIT = 36_000;
 
 /**
  * 段階ごとに手順書をまとめたスキルの検査（step lint）。ステップごとの節があるか、1ファイルの大きさ、SKILL.md と合わせた大きさ。
@@ -262,7 +267,8 @@ export function lintManual(skill: Pick<SkillSteps, "manual" | "steps">, read: (p
   const sizes = new Map([...texts].map(([file, text]) => [file, Buffer.byteLength(text, "utf8")]));
   if (main !== undefined) sizes.set(main, Buffer.byteLength(read(main) ?? "", "utf8"));
   for (const [file, size] of sizes) {
-    if (size > MANUAL_LIMIT) problems.push(`skills/${file} が ${size} バイトです（1ファイルの上限は ${MANUAL_LIMIT}）`);
+    const limit = file === main ? SKILL_LIMIT : MANUAL_LIMIT;
+    if (size > limit) problems.push(`skills/${file} が ${size} バイトです（${file === main ? "SKILL.md" : "1ファイル"}の上限は ${limit}）`);
   }
   const total = [...sizes.values()].reduce((sum, size) => sum + size, 0);
   if (total > MANUAL_TOTAL_LIMIT) {

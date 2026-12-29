@@ -735,7 +735,9 @@ test("build input --answer: AI が尋ねずに決めた答えは by=ai で写し
   const records = readFileSync(join(directory, cycle, "decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, string>);
   const by = (summary: RegExp) => { const open = records.find((record) => record["record"] === "open" && summary.test(record["summary"] ?? "")); return [open?.["who"], records.find((record) => record["record"] === "decide" && record["id"] === open?.["id"])?.["by"]]; };
   assert.deepEqual([by(/^Q9 /), by(/^Q14 /)], [["user", "user"], ["ai", "ai"]]);
-  assert.match(succeeds(directory, "ledger", "list", "001", "--all"), /Q14 一覧の並び/);
+  const listed = succeeds(directory, "ledger", "list", "001", "--all");
+  assert.match(listed, /Q14 一覧の並び: 新しい順。チケットに「最新を上に」とある（決めた人: AI）/, "一覧でも、AI が決めたものを見分けられる");
+  assert.doesNotMatch(listed, /Q9 [^\n]*決めた人/);
 
   // 失うものがある選択は、AI が決められない
   questions("### Q15: 再試行を省くか\n**AI の答え**: 省く\n**失うもの**: 失敗した取り込みが、手で流し直すまで残る\n");
