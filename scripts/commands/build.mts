@@ -57,7 +57,7 @@ register({
     "",
     "  --answer      止まった理由への答えを控えに足し、再開で渡す answers（動きと番号だけ。本文は控えを作業役が読む）と Run ID を出す（\"B1:レビュー=fix:Q13 の答えに沿う\"）",
     "                サイクルでは、番号は questions.md に答えのあるものに限る。`**AI の答え**`（尋ねずに決めた答え）の番号は同意の在処にならず、",
-    "                「失うもの」のある AI の答えがあれば受け付けない（ユーザーに尋ねて `**回答**` に書き直す）",
+    "                「失うもの」のある AI の答えがあれば受け付けない（ユーザーに尋ねて `**回答**` に書き直す）。accept は、ユーザーの答えの番号を指していなければ受け付けない",
     "  --resume      起動したときの args と、ここまでの答えと、Run ID を出す（文脈の圧縮や中断のあとに、同じ入力で再開するため）",
     "",
     "起動の入力は .tmp/ に控えます。始めたビルドの控えがあるとき（実行が見つかる・基準のコミットから進んでいてビルドの記録がある・答えがある）に作り直そうとすると、",
@@ -90,14 +90,27 @@ register({
             "失うものがある選択（推奨と違う選択・リスクの受け入れ・未達）は、AI が決めずにユーザーに尋ねてください。答えを得たら `**AI の答え**` を `**回答**` に書き直します。",
           );
         }
+        // accept は、止まった理由（満たせない基準・通らない検証・残った高の指摘・残る危険）をそのまま受け入れる答えで、どれもユーザーが決める。
+        // 「失うもの」と書いたかという AI の申告に頼らず、ユーザーの答えを指していなければ受け付けない
+        const user = new Set(questions.filter((question) => question.by === "user").map((question) => question.id));
+        const unasked = Object.entries(parseAnswers(answer)).filter(([, { action, text }]) => action === "accept" && !(text.match(/Q\d+/g) ?? []).some((number) => user.has(number))).map(([key]) => key);
+        if (unasked.length > 0) {
+          throw new HikyakuError(
+            `accept（このまま受け入れる）に、ユーザーの答えがありません: ${unasked.join(", ")}`,
+            "受け入れるかはユーザーが決めます。尋ねて、答えを questions.md の `**回答**` に（受け入れたことになる中身は `**失うもの**` に）書き、その番号で指してください。すでに同じことに同意した答えがあれば、その番号を指します。",
+          );
+        }
       }
       if (answer !== undefined && !dryRun) {
         writeBuildRun(repoRoot, unit, run);
         if (phase === "through" && scope.context !== undefined) syncAnswers(scope.context.directory, { step: "build", session: process.env[CURRENT_SESSION_VARIABLE], hikyaku: pluginVersion() });
       }
       const runId = findRunId(run);
-      const consented = questions === undefined ? undefined : new Set(questions.filter((question) => question.by === "user").map((question) => question.id));
-      const input = { ...run.args, ...(Object.keys(run.answers).length === 0 ? {} : { answers: compactAnswers(run.answers, consented) }) };
+      const answeredBy = questions === undefined ? undefined : {
+        consented: new Set(questions.filter((question) => question.by === "user").map((question) => question.id)),
+        ai: questions.filter((question) => question.by === "ai").map((question) => question.id),
+      };
+      const input = { ...run.args, ...(Object.keys(run.answers).length === 0 ? {} : { answers: compactAnswers(run.answers, answeredBy) }) };
       emit({ workflow: "hikyaku:build", resumeFromRunId: runId ?? null, args: input, dryRun }, () => [
         `resumeFromRunId: ${runId ?? "（見つかりません。起動の結果か完了の通知にある Run ID を使う）"}`,
         ...(answer === undefined

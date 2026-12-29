@@ -113,6 +113,14 @@ test("build timing: 別のリポジトリの実行・別の作業単位の実行
   const none = read("001-test", true, { CLAUDE_CONFIG_DIR: temporaryDirectory(t) });
   assert.ok(!none.readable);
   assert.match(none.reason, /記録の置き場（projects\/）がありません/);
+  // 記録の置き場にファイルではないものがあっても、落ちずに読めないと返す
+  const odd = temporaryDirectory(t);
+  records(odd, "abc1234");
+  spawnSync("rm", [`${odd}/projects/-repo/${SESSION}/subagents/workflows/${RUN}/journal.jsonl`]);
+  for (const id of ["a1", "a2", "a3", "a4", "a5", "a6"]) { spawnSync("rm", [`${odd}/projects/-repo/${SESSION}/subagents/workflows/${RUN}/agent-${id}.jsonl`]); spawnSync("mkdir", [`${odd}/projects/-repo/${SESSION}/subagents/workflows/${RUN}/agent-${id}.jsonl`]); }
+  const broken = read("001-test", true, { CLAUDE_CONFIG_DIR: odd });
+  assert.ok(!broken.readable);
+  assert.match(broken.reason, /エージェントの記録を読めません/);
   // メインの記録が無くても、エージェントの所要は出す（停止は分けられない）
   write(home, `projects/-repo/${SESSION}.jsonl`, "");
   spawnSync("rm", [`${home}/projects/-repo/${SESSION}.jsonl`]);
@@ -129,6 +137,7 @@ test("build timing: ラベルとテストのコマンドの見分け、所要の
   assert.deepEqual(parseLabel("2回目 B3"), { kind: "2回目", builds: ["B3"], retry: false });
   assert.equal(parseLabel("知らない").kind, "その他");
   assert.deepEqual(testSignatures(["CI=1 npm test && npx tsc --noEmit; (pnpm lint)", "npm test -- tests/api"]), ["npm test", "npx tsc", "pnpm lint"]);
+  assert.deepEqual(testSignatures(["cd web && export CI=1 && npm test"]), ["npm test"], "場所を移る・環境を整えるだけの部分は目印にしない");
   assert.deepEqual([formatDuration(12_400), formatDuration(250_000), formatDuration(3_900_000)], ["12秒", "4分10秒", "1時間05分"]);
 });
 
@@ -180,9 +189,10 @@ test("build timing（CLI）: 所要と、設計の見込みとの比較を出す
   assert.match(mark("実装 B1", "middle").stderr, /--edge は start か end/);
   assert.equal(mark("実装 B1", "start", "--dry-run").status, 0);
   assert.equal(cli(directory, "build", "timing", "through", "001").status, 2, "--dry-run は書かない");
-  for (const [label, edge] of [["実装 B1", "start"], ["実装 B1", "end"], ["検証 B1", "start"]]) succeeds(directory, "build", "timing", "through", "001", "--mark", label as string, "--edge", edge as string);
+  // 検証は、終わらなかった1体目のあとにやり直している。終わりの印は、直近の start と組にする
+  for (const [label, edge] of [["実装 B1", "start"], ["実装 B1", "end"], ["検証 B1", "start"], ["検証 B1", "start"], ["検証 B1", "end"]]) succeeds(directory, "build", "timing", "through", "001", "--mark", label as string, "--edge", edge as string);
   const marks = succeeds(directory, "build", "timing", "through", "001");
-  assert.match(marks, /作業単位: 001-test（印から）[\s\S]*- 実装 B1: \d+秒\n- 検証 B1: 終わりの印が無い[\s\S]*注意: 実行の記録を読めないので、エージェントが記録した開始と終了の印から導いています/);
+  assert.match(marks, /作業単位: 001-test（印から）[\s\S]*- 実装 B1: \d+秒\n- 検証 B1: 終わりの印が無い\n- 検証 B1（2回目）: \d+秒[\s\S]*注意: 実行の記録を読めないので、エージェントが記録した開始と終了の印から導いています/);
   assert.doesNotMatch(spawnSync("git", ["status", "--porcelain", "-uall"], { cwd: directory, encoding: "utf8", env: testEnvironment() }).stdout, /\.tmp/);
   assert.equal(buildMarksFile("001-test"), ".tmp/hikyaku-build-marks-001-test.jsonl");
 });

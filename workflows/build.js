@@ -25,7 +25,10 @@ if (started.reason !== undefined) {
 }
 const input = started.input
 /** 答え。args には「fix Q13」のように動きと番号だけが載り、本文は控えのファイルにある（本文を載せると、起動・完了の通知・再開のたびに全部の答えが積もるため） */
-const answers = Object.fromEntries(Object.entries(input.answers ?? {}).map(([key, value]) => {
+const AI_KEY = 'AI の答え'
+/** AI が尋ねずに決めた答えの番号（サイクル）。レビューが同意の在処として挙げても、同意に数えない */
+const AI_ANSWERED = new Set(String((input.answers ?? {})[AI_KEY] ?? '').split(' ').filter((ref) => ref !== ''))
+const answers = Object.fromEntries(Object.entries(input.answers ?? {}).filter(([key]) => key !== AI_KEY).map(([key, value]) => {
   const [action, ...refs] = String(value).split(' ')
   return [key, { action, refs: refs.join(' ') }]
 }))
@@ -118,7 +121,7 @@ function cut(value, limit, where, keep = 'head') {
 let findings = 0
 const number = (finding) => { findings += 1; return { ...finding, id: `F${findings}` } }
 /** 残すかをユーザーに尋ねる指摘。同意の在処は、ユーザーの答えが残る3か所だけを認める（設計や README の記述では外さない）。scripts/lib/build-run.mts の CONSENT_PLACES と同じ式 */
-const consentedAt = (finding) => (/Q\d+|同意する文面|受け入れたこと/.test(finding.consent) ? finding.consent : '')
+const consentedAt = (finding) => (/Q\d+|同意する文面|受け入れたこと/.test(finding.consent) && finding.consent.match(/Q\d+|同意する文面|受け入れたこと/g).some((place) => !AI_ANSWERED.has(place)) ? finding.consent : '')
 const needsUser = (finding) => finding.userRisk && consentedAt(finding) === ''
 const describe = (finding) => `${finding.id} ${needsUser(finding) ? '（残すならユーザーの同意が要る）' : finding.userRisk ? `（同意済み: ${cut(finding.consent, LIMITS.short, '同意の在処')}。直さないなら unfixed に入れ、判断は求めない）` : ''}${detail(finding)}`
 const consentedNote = (finding) => `同意済みとして残した危険: ${finding.where} ${finding.what}（同意: ${cut(finding.consent, LIMITS.short, '同意の在処')}）。同じ危険への同意かを確かめ、違えばユーザーに尋ねる`
@@ -154,7 +157,7 @@ const testsOf = (build) => {
 const brief = (build) => [
   `目的: ${build.goal}`,
   criteriaOf(build),
-  ...(unverifiable(build).length === 0 ? [] : [`ビルドの中では確かめられない基準（設計の同名の節に、いつ・誰が確かめるかがある。テストで確かめられる部分だけを作り、確かめられない部分にテストが無くても、未達・不足としない）: ${unverifiable(build).join(', ')}`]),
+  ...(unverifiable(build).length === 0 ? [] : [`ビルドの中では確かめられない基準（設計の同名の節に、いつ・誰が確かめるかがある。テストで確かめられる部分だけを作り、確かめられない部分にテストが無くても、未達・不足としない。処理そのものが無い・誤っているときは、findings に挙げる）: ${unverifiable(build).join(', ')}`]),
   ...(input.docs.design.length === 0 ? [] : [`設計: ${input.docs.design.join('、')}`]),
   ...(input.docs.rules.length === 0 ? [] : [`規約と制約: ${input.docs.rules.join('、')}`]),
   `範囲: ${build.scope.length === 0 ? '受け入れ基準と設計が触れるファイル' : build.scope.join(', ')}`,
@@ -389,7 +392,12 @@ async function wave(ids, since) {
     const outside = [...others, ...(input.unverifiable ?? [])]
     for (const unmet of review.unmet) {
       const ids = unmet.match(/(?:US|P)-\d+\.\d+/g) ?? []
-      if (ids.length > 0 && ids.every((criterion) => outside.includes(criterion))) { log(`担当の外か、ビルドの中では確かめられない基準なので、${id} の未達に数えません: ${ids.join(', ')}`); continue }
+      if (ids.length > 0 && ids.every((criterion) => outside.includes(criterion))) {
+        log(`担当の外か、ビルドの中では確かめられない基準なので、${id} の未達に数えません: ${ids.join(', ')}`)
+        // 確かめられない基準への指摘は、止めないが捨てない（処理そのものが無いという指摘かもしれない。メインが「確かめる」で読む）
+        if (ids.some((criterion) => (input.unverifiable ?? []).includes(criterion))) reports.get(id).remarks.push(`ビルドの中では確かめられない基準への、レビューの未達の指摘（止めていない）: ${unmet}`)
+        continue
+      }
       found.get(id).push(number({ severity: '高', confidence: '高', where: '受け入れ基準', what: unmet, evidence: 'レビュー', fix: '基準を満たす', userRisk: false, consent: '' }))
     }
   })

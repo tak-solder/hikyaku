@@ -224,9 +224,26 @@ export const UNVERIFIABLE_HEADING = "ビルドの中では確かめられない�
 export const INTERFACE_HEADING = "インターフェース";
 const CRITERION_ID = /(?:US|P)-\d+\.\d+/g;
 
-/** design-delta.md の節に、項目（「なし」と括弧書きだけの行を除く）があるか */
-export function hasDesignEntries(design: string, heading: string): boolean {
-  return designEntries(design, heading).entries.length > 0;
+/**
+ * design-delta.md の節に、中身（「なし」と括弧書きだけの行・小見出しを除く。コードブロックは中身に数える）があるか。
+ * 型やスキーマをコードブロックだけで書いた節を、空と読まない
+ */
+export function hasSectionBody(design: string, heading: string): boolean {
+  const lines = design.split(/\r?\n/);
+  const mask = fenceMask(lines);
+  let level: number | undefined;
+  return lines.some((raw, index) => {
+    if (mask[index] === true) return level !== undefined && raw.trim() !== "" && !/^\s*(`{3,}|~{3,})/.test(raw);
+    const head = /^ {0,3}(#{1,6})\s+(.*)$/.exec(raw.trimEnd());
+    if (head) {
+      const depth = (head[1] as string).length;
+      if (headingMatches(head[2] as string, heading)) level = depth;
+      else if (level !== undefined && depth <= level) level = undefined;
+      return false;
+    }
+    const text = raw.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "");
+    return level !== undefined && text !== "" && !isNone(text) && !/^（[^（）]*）$/.test(text);
+  });
 }
 
 /**
@@ -234,7 +251,9 @@ export function hasDesignEntries(design: string, heading: string): boolean {
  * 作業役は未確認と記録し、レビューは未達に数えない（ビルドの中で止まっても、確かめる手段が無いため。#196）
  */
 export function unverifiableIds(design: string): string[] {
-  return [...new Set(designEntries(design, UNVERIFIABLE_HEADING).entries.flatMap((entry) => entryText(entry).match(CRITERION_ID) ?? []))];
+  // 項目の先頭に並べた番号だけ（`US-3.2, US-3.3: …`）。説明の中で触れただけの基準を、未達から外さない
+  const leading = (text: string): string[] => (/^\**((?:US|P)-\d+\.\d+(?:\s*[,、・]\s*(?:US|P)-\d+\.\d+)*)/.exec(text)?.[1] ?? "").match(CRITERION_ID) ?? [];
+  return [...new Set(designEntries(design, UNVERIFIABLE_HEADING).entries.flatMap((entry) => leading(entry.text)))];
 }
 
 /**

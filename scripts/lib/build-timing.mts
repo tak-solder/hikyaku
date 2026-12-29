@@ -69,6 +69,9 @@ function eachRecord(path: string, visit: (record: Json) => void): boolean {
     }
     flush(rest + decoder.end());
     return true;
+  } catch {
+    // ファイルではない（ディレクトリなど）・途中で読めなくなった
+    return false;
   } finally {
     closeSync(file);
   }
@@ -259,7 +262,9 @@ export function parseLabel(label: string): { kind: string; builds: string[]; ret
 
 /** テストのコマンドの見分け。全体のコマンドと「確かめる」を && で分け、先頭の2語（`npm test`・`npx tsc`）を目印にする */
 export function testSignatures(commands: string[]): string[] {
-  const parts = commands.flatMap((command) => command.split(/&&|\|\||;/)).map((part) => part.trim().replace(/^\(+\s*|\s*\)+$/g, "")).filter((part) => part !== "");
+  // 場所を移る・環境を整えるだけの部分（`cd web && npm test` の `cd web`）は、目印にしない（ほかのコマンドまでテストに数えるため）
+  const setup = /^(cd|pushd|popd|export|set|source|\.|echo|true)(\s|$)/;
+  const parts = commands.flatMap((command) => command.split(/&&|\|\||;/)).map((part) => part.trim().replace(/^\(+\s*|\s*\)+$/g, "")).filter((part) => part !== "" && !setup.test(part));
   return [...new Set(parts.map((part) => part.split(/\s+/).filter((word) => !/^\w+=/.test(word)).slice(0, 2).join(" ")).filter((sign) => sign !== ""))];
 }
 
@@ -597,7 +602,8 @@ export function markTiming(repoRoot: string, unit: string): MarkTiming | undefin
       open.set(label, [...(open.get(label) ?? []), rows.length]);
       rows.push({ label, start: at, end: undefined });
     } else if (record["edge"] === "end") {
-      const index = open.get(label)?.shift();
+      // 直近の start と組にする（終わらなかったエージェントをやり直すと、同じラベルの start が続く。終わったのは後のほう）
+      const index = open.get(label)?.pop();
       const row = index === undefined ? undefined : rows[index];
       if (row !== undefined) row.end = at;
     }

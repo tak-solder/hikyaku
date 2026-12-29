@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { cli, cliInput, cliWith, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 import { CRITERIA_BEGIN, CRITERIA_END, replaceGenerated } from "../scripts/commands/pr-body.mts";
-import { CONSENT_PLACES, compactAnswers } from "../scripts/lib/build-run.mts";
+import { AI_ANSWERS_KEY, CONSENT_PLACES, compactAnswers } from "../scripts/lib/build-run.mts";
 import { isUnmet } from "../scripts/lib/criteria-record.mts";
 import { draftTableProblem } from "../scripts/lib/through.mts";
 import { estimateAgents, parseBuilds, planWaves, type BuildInput } from "../scripts/lib/through-build.mts";
@@ -673,8 +673,9 @@ test("build workflow: サイクルの next は、AI が決めた答えと、ユ�
 test("compactAnswers: ユーザーの答えのある番号だけを、同意の在処として載せる", () => {
   const answers = { "B1:直し": { action: "accept" as const, text: "Q9 と同じ危険（Q14 で確かめた）。受け入れたこと にもある" } };
   assert.deepEqual(compactAnswers(answers), { "B1:直し": "accept Q9 Q14 受け入れたこと" }, "patch は番号を見分けない（在処にもならない）");
-  assert.deepEqual(compactAnswers(answers, new Set(["Q9"])), { "B1:直し": "accept Q9 受け入れたこと" }, "AI の答えの番号は載せない");
-  assert.deepEqual(compactAnswers(answers, new Set()), { "B1:直し": "accept 受け入れたこと" });
+  assert.deepEqual(compactAnswers(answers, { consented: new Set(["Q9"]), ai: ["Q14"] }), { "B1:直し": "accept Q9", "AI の答え": "Q14" }, "サイクルでは、ユーザーの答えの番号だけが在処。AI の答えの番号は別に渡す");
+  assert.deepEqual(compactAnswers(answers, { consented: new Set(), ai: [] }), { "B1:直し": "accept" }, "答えの文に書いただけの「受け入れたこと」は、在処にならない");
+  assert.ok(SOURCE.includes(`const AI_KEY = '${AI_ANSWERS_KEY}'`), "workflows/build.js は import できないので、キーを写して同じに保つ");
 });
 
 test("parseBuilds・planWaves: 範囲のテスト（確かめる）を読み、直列にした組には重なったパスを添える", () => {
@@ -733,7 +734,14 @@ test("build input --answer: AI が尋ねずに決めた答えは by=ai で写し
   const answer = (text: string) => cli(directory, "build", "input", "through", "001", "--answer", text, "--json");
 
   const decided = JSON.parse(answer("B1:実装:1=fix:Q14 のとおり\nB1:直し=accept:Q9 と同じ危険（Q14）").stdout) as { args: { answers: Record<string, string> } };
-  assert.deepEqual(decided.args.answers, { "B1:実装:1": "fix", "B1:直し": "accept Q9" }, "AI の答えの番号は、同意の在処に載せない");
+  assert.deepEqual(decided.args.answers, { "B1:実装:1": "fix", "B1:直し": "accept Q9", "AI の答え": "Q14" }, "AI の答えの番号は、同意の在処に載せず、別に渡す");
+  // accept（このまま受け入れる）は、ユーザーの答えを指していなければ受け付けない（「失うもの」と書いたかという AI の申告に頼らない）
+  for (const text of ["B1+B2:検証:1=accept:Q14 のとおり", "B1:レビュー=accept:ユーザーが受け入れたことにする", "B1:直し=accept:Q14。constraints の 受け入れたこと にある"]) {
+    const unasked = answer(text);
+    assert.equal(unasked.status, 1, text);
+    assert.match(unasked.stderr, /accept（このまま受け入れる）に、ユーザーの答えがありません: B1[^\n]*\n[\s\S]*`\*\*回答\*\*`/);
+  }
+  assert.match(answer("AI の答え=fix:Q14").stderr, /答えのキーに使えません/);
   const records = readFileSync(join(directory, cycle, "decisions.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, string>);
   const by = (summary: RegExp) => { const open = records.find((record) => record["record"] === "open" && summary.test(record["summary"] ?? "")); return [open?.["who"], records.find((record) => record["record"] === "decide" && record["id"] === open?.["id"])?.["by"]]; };
   assert.deepEqual([by(/^Q9 /), by(/^Q14 /)], [["user", "user"], ["ai", "ai"]]);
@@ -751,4 +759,22 @@ test("build input --answer: AI が尋ねずに決めた答えは by=ai で写し
   questions("### Q15: 再試行を省くか\n**AI の答え**: 省く\n**回答**: 省く。手で流し直す\n**失うもの**: 失敗した取り込みが、手で流し直すまで残る\n");
   assert.deepEqual((JSON.parse(answer("B1:レビュー=accept:Q15 のとおり").stdout) as { args: { answers: Record<string, string> } }).args.answers["B1:レビュー"], "accept Q15");
   assert.match(readFileSync(join(directory, cycle, "decisions.jsonl"), "utf8"), /"decision":"consented","by":"user","input":"省く。手で流し直す"/);
+});
+
+test("build workflow: レビューが、AI が尋ねずに決めた答えの番号を同意の在処に挙げても、同意に数えない", async () => {
+  const cited = (answers: Record<string, string>) => workflow({ ...input({ docs: stories }), answers }, (call) =>
+    call.label.startsWith("レビュー") ? { findings: [risk({ consent: "Q14" })], unmet: [] } : call.label.startsWith("直し") ? work({ unfixed: ["F1"] }) : standard(call));
+  assert.equal((await cited({})).result.finished, true, "ユーザーの答えの番号なら、止まらずに残す");
+  const ai = await cited({ "AI の答え": "Q14 Q15" });
+  assert.deepEqual([ai.result.finished, ai.result.stops.map((stop) => stop.answerKey)], [false, ["B1:直し"]], "AI の答えの番号だけなら、ユーザーに尋ねる");
+  assert.match(ai.calls.find((call) => call.label === "直し B1")?.prompt ?? "", /F1 （残すならユーザーの同意が要る）/);
+  const both = await workflow({ ...input({ docs: stories }), answers: { "AI の答え": "Q14" } }, (call) =>
+    call.label.startsWith("レビュー") ? { findings: [risk({ consent: "Q14 と Q9" })], unmet: [] } : call.label.startsWith("直し") ? work({ unfixed: ["F1"] }) : standard(call));
+  assert.equal(both.result.finished, true, "ユーザーの答えの番号も挙げていれば、同意済み");
+});
+
+test("build workflow: 確かめられない基準への未達の指摘は、止めないが、報告に残す", async () => {
+  const { result } = await workflow(input({ unverifiable: ["US-1.1"] }), (call) => (call.label.startsWith("レビュー") ? { findings: [], unmet: ["US-1.1 処理そのものが無い"] } : standard(call)));
+  assert.equal(result.finished, true);
+  assert.deepEqual(result.remarks, ["B1 ビルドの中では確かめられない基準への、レビューの未達の指摘（止めていない）: US-1.1 処理そのものが無い"]);
 });

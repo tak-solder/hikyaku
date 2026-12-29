@@ -8,6 +8,8 @@ import { criteriaTable, isOpen, readCriteria } from "../lib/criteria-record.mts"
 import { docReviewSection } from "../lib/doc-review.mts";
 import { collectDiffFacts, factsUnit, renderFactsPr } from "../lib/diff-facts.mts";
 import { HikyakuError } from "../lib/errors.mts";
+import { fenceMask } from "../lib/markdown.mts";
+import { headingMatches } from "../lib/promotions.mts";
 import { cycleTimeline, prSection, readLedger } from "../lib/ledger.mts";
 import { emit } from "../lib/output.mts";
 import { declarationArgs, premisesPrSection, premisesReview } from "../lib/premises.mts";
@@ -29,6 +31,69 @@ export const FACTS_END = "<!-- /hikyaku:facts -->";
 /** 通し実行の、受け入れ基準ごとの確認の表の目印。記録は .tmp/ にあり、無くなっていることがあるので、事実の節とは別に差し替える */
 export const CRITERIA_BEGIN = "<!-- hikyaku:criteria -->";
 export const CRITERIA_END = "<!-- /hikyaku:criteria -->";
+
+/** 「Hikyaku への報告」の節のうち、hikyaku が作る枠（起票のリンク・注意・issue の本文になるコードブロック）の目印 */
+export const FEEDBACK_BEGIN = "<!-- hikyaku:feedback -->";
+export const FEEDBACK_END = "<!-- /hikyaku:feedback -->";
+const FEEDBACK_HEADING = "Hikyaku への報告";
+const FEEDBACK_ISSUES = "https://github.com/tak-solder/hikyaku/issues/new";
+/** 報告の行（`- [ ] [中] 何が起きるか（発生した版: 4.0.0）`）。形は skills/cycle/references/close.md・skills/patch/references/close.md と組 */
+const REPORT_LINE = /^\s*[-*]\s+\[[ xX]\]\s*\[(高|中|低)\]\s*\S/;
+const SEVERITIES = ["高", "中", "低"];
+
+/**
+ * 「Hikyaku への報告」の節の報告の行を、issue にそのまま貼れる形にまとめる。節の先頭に、起票のリンクと、公開リポジトリである注意と、
+ * issue（簡易フィードバック）の本文になるコードブロックを置き、報告の行は影響度の高い順にその中へ移す。
+ * PR の本文に直に並べると、チェックボックスとして描画され、Markdown のまま写せない。枠はどのリポジトリでも同じなので、
+ * 手順書には書かせず、ここで組み立てる（LLM が書くのは報告の行だけ）。送るかどうかはユーザーが決める（原則15）。
+ * 何度実行しても同じ結果になる（枠の中の行と、あとから足した行をまとめ直す）。報告の行が無ければ何もしない
+ */
+export function frameFeedback(current: string): string {
+  const lines = current.split("\n");
+  const mask = fenceMask(lines);
+  const headingAt = (index: number): { depth: number; text: string } | undefined => {
+    const match = mask[index] === true ? null : /^ {0,3}(#{1,6})\s+(.*)$/.exec(lines[index] ?? "");
+    return match === null ? undefined : { depth: (match[1] as string).length, text: match[2] as string };
+  };
+  const start = lines.findIndex((_, index) => { const heading = headingAt(index); return heading !== undefined && headingMatches(heading.text, FEEDBACK_HEADING); });
+  if (start === -1) return current;
+  const depth = headingAt(start)?.depth ?? 2;
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const heading = headingAt(index);
+    // 事実の節と表の目印は、次の節の始まり（見出しの前の行に置かれる）
+    if ((heading !== undefined && heading.depth <= depth) || [FACTS_BEGIN, CRITERIA_BEGIN].includes((lines[index] ?? "").trim())) { end = index; break; }
+  }
+  const section = lines.slice(start + 1, end);
+  const begin = section.findIndex((line) => line.trim() === FEEDBACK_BEGIN);
+  const finish = section.findIndex((line) => line.trim() === FEEDBACK_END);
+  if ((begin === -1) !== (finish === -1) || finish < begin) {
+    throw new HikyakuError(`本文の「${FEEDBACK_HEADING}」に、目印の片方（${begin === -1 ? FEEDBACK_END : FEEDBACK_BEGIN}）だけが残っているので、まとめ直しません`, "目印の行を消すか、対に直してから、もう一度実行してください。");
+  }
+  const framed = begin === -1 ? [] : section.slice(begin + 1, finish);
+  const rest = begin === -1 ? section : [...section.slice(0, begin), ...section.slice(finish + 1)];
+  const reports = [...new Set([...framed, ...rest].filter((line) => REPORT_LINE.test(line)).map((line) => line.trim()))];
+  if (reports.length === 0) return current;
+  const severity = (line: string): number => SEVERITIES.indexOf(REPORT_LINE.exec(line)?.[1] ?? "低");
+  const sorted = SEVERITIES.flatMap((_, level) => reports.filter((line) => severity(line) === level));
+  const others = rest.filter((line) => !REPORT_LINE.test(line));
+  while (others.length > 0 && (others[0] as string).trim() === "") others.shift();
+  while (others.length > 0 && (others[others.length - 1] as string).trim() === "") others.pop();
+  const block = [
+    FEEDBACK_BEGIN,
+    `[Hikyaku に起票する（簡易フィードバック）](${FEEDBACK_ISSUES}?template=feedback-quick.md)。開いた issue の本文を、下のコードブロックの中身で置き換えてください。`,
+    "",
+    `Hikyaku のリポジトリは公開されています。起票する前に全文を読み、プロジェクトの固有名が残っていないか確かめてください。詳しく伝えたい項目は、[詳しいフィードバック](${FEEDBACK_ISSUES}?template=feedback-detail.yml)の issue を別に立ててください。`,
+    "",
+    "```markdown",
+    "## 報告",
+    "",
+    ...sorted,
+    "```",
+    FEEDBACK_END,
+  ];
+  return [...lines.slice(0, start + 1), "", ...block, ...(others.length === 0 ? [] : ["", ...others]), ...(end === lines.length ? [""] : ["", ...lines.slice(end)])].join("\n");
+}
 
 register({
   name: "pr body",
@@ -53,6 +118,8 @@ register({
     "",
     `--draft は通し実行と patch だけ。書いておいた下書き（.tmp/hikyaku-pr-<phase>.md）の目印の間を差し替え（無ければ末尾に足す）、入れた節の名前と、`,
     "確かめていない基準だけを出します。中身を読まずに済むので、基準の多いサイクルでも出力が増えません。何度実行しても同じ結果です。",
+    "下書きに「Hikyaku への報告」の節があれば、報告の行（`- [ ] [高|中|低] …`）を、issue にそのまま貼れるコードブロックにまとめ、",
+    "起票のリンクと、公開リポジトリである注意を添えます（影響度の高い順。送るかどうかはユーザーが決める）。",
     "",
     "--draft のほかは、作業ツリーに書き込みません。本文の下書きの置き場（.tmp/hikyaku-pr-*.md）を git の除外（.git/info/exclude）に",
     "足します（下書きが git add -A などでコミットされないように）。--dry-run では、除外にも足しません。",
@@ -120,7 +187,7 @@ function writeDraft(args: ParsedArgs, composed: ComposedBody, cycleOperand: stri
   const path = join(ctx.config.repoRoot, draft);
   if (!existsSync(path)) throw new HikyakuError(`PR の本文の下書き（${draft}）がありません`, "人が読む部分を書いてから実行してください。");
   const dryRun = flagBoolean(args, "dry-run");
-  if (!dryRun) writeFileSync(path, replaceGenerated(readFileSync(path, "utf8"), composed), "utf8");
+  if (!dryRun) writeFileSync(path, replaceGenerated(frameFeedback(readFileSync(path, "utf8")), composed), "utf8");
   const records = readCriteria(ctx.config.repoRoot, criteriaUnit(ctx.unit, ctx.cycle));
   const open_ = [...records].filter(([, text]) => isOpen(text)).map(([id, text]) => `${id}: ${text}`);
   const sections = composed.sections.map((section) => SECTION_TITLES[section.name] ?? section.name);

@@ -15,7 +15,7 @@ import { join, relative } from "node:path";
 import { buildRunFile } from "./build-run.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { HikyakuError } from "./errors.mts";
-import { hasDesignEntries, INTERFACE_HEADING, UNVERIFIABLE_HEADING, unverifiableIds } from "./gate-brief.mts";
+import { hasSectionBody, INTERFACE_HEADING, UNVERIFIABLE_HEADING, unverifiableIds } from "./gate-brief.mts";
 import { agreedItems, agreementProblem, draftPath, readDraft } from "./patch-agreement.mts";
 import { overlaps, repositoryFiles } from "./risk.mts";
 import { splitList } from "./rules.mts";
@@ -201,7 +201,7 @@ export function planBuilds(config: ResolvedConfig, cycle: CycleContext): BuildPl
   if (missing.length > 0) throw new HikyakuError(`どのビルドにも割り当てられていない基準があります: ${missing.join(", ")}`, "骨組みとレイヤーごとのビルドは基準を持たなくてよいが、どの基準も、結合のビルドか最上位のレイヤーのビルドが受け持ちます。");
   // 基準を持たないビルドは、設計の「インターフェース」の節と突き合わせる。節が無いと、作業役もレビューも突き合わせる先が無い
   const bare = builds.filter((build) => build.criteria.length === 0).map((build) => build.id);
-  if (bare.length > 0 && !hasDesignEntries(design, INTERFACE_HEADING)) {
+  if (bare.length > 0 && !hasSectionBody(design, INTERFACE_HEADING)) {
     throw new HikyakuError(
       `受け入れ基準を持たないビルド（${bare.join(", ")}）の突き合わせ先がありません`,
       `design-delta.md に「## ${INTERFACE_HEADING}」の節を書いてください（骨組みが作り、ほかのビルドが守る型・関数の形・スキーマ・生成物の作り方）。`,

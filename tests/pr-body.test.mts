@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { OpenRecord } from "../scripts/lib/ledger.mts";
-import { FACTS_BEGIN, FACTS_END, replaceFacts } from "../scripts/commands/pr-body.mts";
+import { FACTS_BEGIN, FACTS_END, FEEDBACK_BEGIN, FEEDBACK_END, frameFeedback, replaceFacts } from "../scripts/commands/pr-body.mts";
 import { cli, succeeds, workspace, write } from "./helpers.mts";
 
 // pr body: PR 本文に貼る事実の節をまとめて出す
@@ -133,4 +133,60 @@ test("pr body: --dry-run では git の除外に足さない", (t) => {
   assert.equal(lines().length, 0);
   succeeds(directory, "pr", "body", "through", "001");
   assert.equal(lines().length, 1);
+});
+
+test("frameFeedback: 報告の行を、issue にそのまま貼れるコードブロックにまとめ、起票のリンクと注意を添える", () => {
+  const draft = [
+    "## 何が変わるか", "", "- [ ] [高] これは報告ではない（別の節）", "",
+    "## Hikyaku への報告 （あるときだけ）", "",
+    "- [ ] [中] 既存の決まりの見直しが、照合の場所を求めることを示さない（発生した版: 4.0.0）",
+    "- [ ] [低] 案内の語が揃っていない（発生した版: 4.0.0）",
+    "- [ ] [高] 本文に入る節だけで本文の上限を超える（発生した版: 4.0.0）", "",
+    "ビルドの実行: Workflow（エージェント 80 体）", "",
+    "<!-- hikyaku:criteria -->", "## 受け入れ基準ごとの確認", "", "| 基準 | 何で確かめたか |", "|---|---|", "| US-1.1 | t |", "<!-- /hikyaku:criteria -->", "",
+  ].join("\n");
+  const framed = frameFeedback(draft);
+  const block = framed.slice(framed.indexOf(FEEDBACK_BEGIN), framed.indexOf(FEEDBACK_END) + FEEDBACK_END.length);
+  assert.equal(block, [
+    FEEDBACK_BEGIN,
+    "[Hikyaku に起票する（簡易フィードバック）](https://github.com/tak-solder/hikyaku/issues/new?template=feedback-quick.md)。開いた issue の本文を、下のコードブロックの中身で置き換えてください。",
+    "",
+    "Hikyaku のリポジトリは公開されています。起票する前に全文を読み、プロジェクトの固有名が残っていないか確かめてください。詳しく伝えたい項目は、[詳しいフィードバック](https://github.com/tak-solder/hikyaku/issues/new?template=feedback-detail.yml)の issue を別に立ててください。",
+    "",
+    "```markdown",
+    "## 報告",
+    "",
+    "- [ ] [高] 本文に入る節だけで本文の上限を超える（発生した版: 4.0.0）",
+    "- [ ] [中] 既存の決まりの見直しが、照合の場所を求めることを示さない（発生した版: 4.0.0）",
+    "- [ ] [低] 案内の語が揃っていない（発生した版: 4.0.0）",
+    "```",
+    FEEDBACK_END,
+  ].join("\n"), "影響度の高い順に並べる");
+  assert.match(framed, /## Hikyaku への報告 （あるときだけ）\n\n<!-- hikyaku:feedback -->/);
+  assert.match(framed, /<!-- \/hikyaku:feedback -->\n\nビルドの実行: Workflow（エージェント 80 体）\n\n<!-- hikyaku:criteria -->\n## 受け入れ基準ごとの確認/, "報告の行のほかは、そのまま残す");
+  assert.match(framed, /## 何が変わるか\n\n- \[ \] \[高\] これは報告ではない（別の節）/, "ほかの節の行は動かさない");
+  assert.equal(frameFeedback(framed), framed, "何度実行しても同じ");
+
+  // あとから足した行は、枠の中の行とまとめ直す（同じ行は増やさない）
+  const added = frameFeedback(framed.replace("ビルドの実行:", "- [ ] [高] あとから足した報告（発生した版: 4.0.0）\n- [ ] [低] 案内の語が揃っていない（発生した版: 4.0.0）\n\nビルドの実行:"));
+  assert.match(added, /## 報告\n\n- \[ \] \[高\] 本文に入る[^\n]*\n- \[ \] \[高\] あとから足した報告[^\n]*\n- \[ \] \[中\] [^\n]*\n- \[ \] \[低\] 案内の語が揃っていない[^\n]*\n```/);
+  assert.equal(added.match(/あとから足した報告/g)?.length, 1);
+
+  // 節が無い・報告の行が無い下書きは変えない。目印の片方だけなら止まる
+  for (const plain of ["## 何が変わるか\n\n文\n", "## Hikyaku への報告\n\nなし\n\nビルドの実行: Workflow（エージェント 3 体）\n"]) assert.equal(frameFeedback(plain), plain);
+  assert.throws(() => frameFeedback(`## Hikyaku への報告\n\n${FEEDBACK_BEGIN}\n- [ ] [高] x（発生した版: 4.0.0）\n`), /目印の片方（<!-- hikyaku:feedback -->）だけが残っている/);
+});
+
+test("pr body --draft: 下書きの「Hikyaku への報告」を、issue に貼れる形にまとめる", (t) => {
+  const directory = workspace(t, true);
+  write(directory, "docs/hikyaku/cycles/001-test/planning/user-stories.md", "- [ ] US-1.1: a（出所: チケット）\n");
+  write(directory, ".tmp/hikyaku-pr-through.md", "## 何が変わるか\n\n文\n\n## Hikyaku への報告\n\n- [ ] [中] 手順の穴（発生した版: 4.0.0）\n\nビルドの実行: Workflow（エージェント 3 体）\n");
+  const draft = () => readFileSync(join(directory, ".tmp/hikyaku-pr-through.md"), "utf8");
+  succeeds(directory, "pr", "body", "through", "001", "--draft", "--dry-run");
+  assert.doesNotMatch(draft(), /hikyaku:feedback/, "--dry-run は書かない");
+  succeeds(directory, "pr", "body", "through", "001", "--draft");
+  const once = draft();
+  assert.match(once, /<!-- hikyaku:feedback -->\n\[Hikyaku に起票する（簡易フィードバック）\][\s\S]*```markdown\n## 報告\n\n- \[ \] \[中\] 手順の穴（発生した版: 4\.0\.0）\n```\n<!-- \/hikyaku:feedback -->\n\nビルドの実行: Workflow（エージェント 3 体）\n\n<!-- hikyaku:facts -->/);
+  succeeds(directory, "pr", "body", "through", "001", "--draft");
+  assert.equal(draft(), once, "やり直しても増えない");
 });

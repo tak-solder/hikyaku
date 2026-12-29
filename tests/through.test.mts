@@ -538,3 +538,17 @@ test("through: ビルドの中では確かめられない基準は、いつ・�
   delta("なし");
   assert.equal(design(directory).step, "build");
 });
+
+test("through: インターフェースの節は、コードブロックだけでも中身があると読む。確かめられない基準は、項目の先頭の番号だけを読む", (t) => {
+  const directory = planned(t);
+  start(directory);
+  write(directory, QUESTIONS, answers(5));
+  const builds = "## ビルド\n\n- B1: 骨組み（基準: なし / 依存: なし / 触る: src/types.ts）\n- B2: 画面（基準: US-1.1, US-1.2 / 依存: B1 / 触る: src/ui/**）\n";
+  const done = (rest: string) => { write(directory, DELTA, `# 設計差分\n\n${builds}\n${rest}`); return cli(directory, "step", "report", "through", "design", "001", "--result", "done", "--peak", "200k", "--harm", "中", "--paths", "src/a.ts"); };
+  for (const empty of ["", "## インターフェース\n\n（骨組みが作る形）\n", "## インターフェース\n\n### 型\n\n- なし\n"]) assert.match(done(empty).stderr, /受け入れ基準を持たないビルド（B1）の突き合わせ先がありません/, empty);
+  for (const filled of ["## インターフェース\n```ts\nexport interface User { id: string }\n```\n", "## インターフェース （骨組みが作る形）\n\n### 型\n\n~~~\ntype A = 1\n~~~\n", "## インターフェース\n\n| 型 | 項目 |\n|---|---|\n| User | id |\n"]) assert.equal(done(filled).status, 0, filled);
+  const made = done("## インターフェース\n\n- `User`\n\n## ビルドの中では確かめられない基準\n\n- US-1.2: 外部の出力（US-1.1 と同じ画面。確かめる: リリースの前に運用の担当が。Q5）\n");
+  assert.equal(made.status, 0, made.stderr);
+  commit(directory);
+  assert.deepEqual((JSON.parse(succeeds(directory, "build", "input", "through", "001", "--tests", "t", "--json")) as { args: { unverifiable: string[] } }).args.unverifiable, ["US-1.2"], "説明の中で触れただけの US-1.1 は、未達から外さない");
+});
