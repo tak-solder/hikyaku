@@ -260,7 +260,7 @@ test("step: 前のステップに戻っても、記録のある後ろのステ�
 test("step: v2 で作成したサイクルは扱わない", (t) => {
   const directory = started(t);
   const path = join(directory, "docs/hikyaku/cycles.md");
-  writeFileSync(path, readFileSync(path, "utf8").replace(/\| \d+\.\d+\.\d+ +\|/, "| 2.9.2 |"));
+  writeFileSync(path, readFileSync(path, "utf8").replace(/\| \d+\.\d+\.\d+\S* +\|/, "| 2.9.2 |"));
   const directive = next(directory);
   assert.equal(directive.kind, "stop");
   assert.match(directive.message ?? "", /v2\.9\.2 で作成されています/);
