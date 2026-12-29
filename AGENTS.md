@@ -106,8 +106,10 @@
 
 - 開発の取り込み先は `main` です。Codex のホスト対応（v3 で廃止）と、Codex でのレビュー（v4 で廃止）は持ちません。Codex で Hikyaku のスキルを動かすための入口や読み替えは足さないでください。
 - `main` 向け PR で `skills/`, `agents/`, `scripts/`, `hooks/`, `workflows/`, `.claude-plugin/` を変更したときは、`.claude-plugin/plugin.json` の `version` を更新してください。
-- `beta/v<N>` や `feature/v<N>-*`（次のメジャーを積むブランチと、その前段を積むブランチ）向けの PR では、`version` を `<N>.0.0` に固定し、CHANGELOG は `[<N>.0.0]` の節に追記してください。次のマイナーを積む `beta/v<N>.<M>` 向けでは `<N>.<M>.0` と `[<N>.<M>.0]` です。PR ごとには上げません。
-- バージョンは `MAJOR.MINOR.PATCH` の形式で、変更の内容に応じて適切にインクリメントしてください。スキルのフロントマターに `metadata` は置かず、プラグインのマニフェストで管理します。
+- `beta/v<N>`（次のメジャーを積むブランチ）向けの PR では、`version` を `<N>.0.0-beta.<n>` の形式にし、上に挙げたディレクトリを変更した PR ごとに `<n>` を上げてください（最初は `1`）。次のマイナーを積む `beta/v<N>.<M>` 向けでは `<N>.<M>.0-beta.<n>` です。CHANGELOG は beta の番号ごとに節を分けず、`[<N>.0.0]`（`[<N>.<M>.0]`）の節に追記します。beta へのマージではタグを打ちません（タグは `main` への push だけ）。
+- `feature/v<N>-*`（beta の前段を積むブランチ）向けの PR では `version` を変えず、CHANGELOG だけ同じ節に追記してください。`version` は beta に入れる PR で上げます。
+- リリースするときは、beta から切ったブランチで `-beta.<n>` を外して `main` に向けます。`main` 向けの PR は `MAJOR.MINOR.PATCH` だけ、`beta/*` 向けの PR は `-beta.<n>` 付きだけを CI（`check-skill-versions`）が通します。
+- `main` 向けのバージョンは `MAJOR.MINOR.PATCH` の形式で、変更の内容に応じて適切にインクリメントしてください。スキルのフロントマターに `metadata` は置かず、プラグインのマニフェストで管理します。
 - `docs/`, `README.md`, `AGENTS.md`, `CHANGELOG.md` だけの変更ではバージョンを上げません（プラグインの挙動が変わらないため）。
 - バージョンを上げる際は`CHANGELOG.md`に変更内容を記載してください。
     - **何が変わったか**（どのスキル・エージェント・設定キーがどうなったか）を具体的に書いてください。
