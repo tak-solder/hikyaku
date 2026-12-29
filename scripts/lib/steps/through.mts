@@ -113,9 +113,24 @@ function waveReport(ctx: StepContext): string[] {
   return [
     `ビルドの段: ${wavesLine(plan.waves)}（${plan.builds.length} ビルド・${plan.waves.length} 段。段の中は並行）`,
     ...plan.notices.map((notice) => `  ${notice}`),
+    ...heavyTail(plan),
     serial
       ? "並行に進むビルドがありません。「触る」を狭める・共有物を骨組みのビルドに寄せる・要らない「依存」を外すと並べられるなら、「ビルド」の節を組み直して design を done で報告し直す（組み直すかは決めてよい）"
       : "段を減らせるなら、「ビルド」の節を組み直して design を done で報告し直す（組み直すかは決めてよい）",
+  ];
+}
+
+/**
+ * 最後の段の1体が、基準の半分より多くを受け持つとき。並行になるのが下のレイヤーだけで、いちばん重い層が直列の1ビルドに集まっている
+ * （試験走行では、5ビルドのうち最後の1つが基準 41 件中 40 件を持ち、稼働の半分を超えた）。分け直すかは設計した側が決める
+ */
+function heavyTail(plan: BuildPlan): string[] {
+  const last = plan.waves.at(-1) ?? [];
+  const tail = last.length === 1 ? plan.builds.find((build) => build.id === last[0]) : undefined;
+  const total = new Set(plan.builds.flatMap((build) => build.criteria)).size;
+  if (tail === undefined || plan.builds.length < 3 || tail.criteria.length * 2 <= total) return [];
+  return [
+    `  最後の ${tail.id} が、基準 ${total} 件のうち ${tail.criteria.length} 件を1体で受け持つ。全機能が書き足すファイル（経路の表・入力の検査など）を骨組みが機能ごとのファイルに分ければ、機能ごとのビルドが最上位のレイヤーまで作り、基準を持って並べられる（最後に残すのは、つなぐ仕事と計測だけ）`,
   ];
 }
 

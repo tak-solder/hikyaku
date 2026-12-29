@@ -8,6 +8,7 @@
 │   ├── hikyaku-pr-{phase}.md  #   PR の本文の下書き（pr create が PR を作ったあとに消す。patch の下書きは合意として使い続けるので消さない）
 │   ├── hikyaku-build-*.json   #   ビルドの入力・答え・Run ID の控え
 │   ├── hikyaku-criteria-*.json     # 基準ごとの確認の記録（build criteria）
+│   ├── hikyaku-check-*.log         # 段の終わりの検証で流した、全体のテストの出力の全文（build check）
 │   ├── hikyaku-build-marks-*.jsonl #   エージェントの開始と終了の印（実行の記録を読めない環境でだけ。build timing）
 │   └── hikyaku-docs-review-*.json  # 既存の ADR・constraints の見直しで決めたこと（docs review）
 ├── .claude/
