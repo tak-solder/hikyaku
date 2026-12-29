@@ -86,6 +86,11 @@ export interface StepDefinition {
    */
   accepts?: (ctx: StepContext) => string | undefined;
   /**
+   * done の報告に添える行。報告した結果から分かり、次の判断の材料になるもの（サイクルの design の、ビルドの段の並び）。
+   * 状態は保存せず、その場で導いて示すだけにする
+   */
+  reports?: (ctx: StepContext) => string[];
+  /**
    * このステップで使うコマンドの形。手順書だけでは値が決まらず、--help や config を引くことになるものに限る
    * （手順書にあるコマンドを写さない）。HK はスキルが決めた CLI の略記
    */

@@ -29,10 +29,15 @@ const pathOf = (repoRoot: string, unit: string): string => join(repoRoot, buildR
  */
 export const CONSENT_PLACES = /Q\d+|同意する文面|受け入れたこと/;
 
-/** Workflow の args に載せる答え。動き（fix か accept）と、本文にある同意の在処だけ */
-export function compactAnswers(answers: Record<string, BuildAnswer>): Record<string, string> {
+/**
+ * Workflow の args に載せる答え。動き（fix か accept）と、本文にある同意の在処だけ。
+ * consented は、ユーザーの答えのある問いの番号（サイクル）。渡されたら、ほかの番号（AI が尋ねずに決めた答え）は在処に載せない。
+ * AI の答えを指しただけの accept は、Workflow が「同意の在処が無い」としてもう一度止める
+ */
+export function compactAnswers(answers: Record<string, BuildAnswer>, consented?: Set<string>): Record<string, string> {
+  const place = (ref: string): boolean => consented === undefined || !/^Q\d+$/.test(ref) || consented.has(ref);
   return Object.fromEntries(Object.entries(answers).map(([key, { action, text }]) =>
-    [key, [action, ...new Set(text.match(new RegExp(CONSENT_PLACES.source, "g")) ?? [])].join(" ")]));
+    [key, [action, ...[...new Set(text.match(new RegExp(CONSENT_PLACES.source, "g")) ?? [])].filter(place)].join(" ")]));
 }
 
 export function readBuildRun(repoRoot: string, unit: string): BuildRun | undefined {

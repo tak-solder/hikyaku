@@ -490,3 +490,48 @@ test("diff facts through: セキュリティ専任のレビューが要るかを
   assert.equal(security().required, false);
   assert.match(succeeds(directory, "diff", "facts", "through", "001"), /off と設定.*見てほしいところ/);
 });
+
+// ---------------------------------------------------------------------------
+// ビルドの段の並びと、ビルドの中では確かめられない基準（#196）
+
+test("through: design の done の報告で、ビルドの段と、重なって直列にした組を示す。読めない「ビルド」の節は受け付けない", (t) => {
+  const directory = planned(t);
+  start(directory);
+  write(directory, "src/api/users.ts", "x\n");
+  write(directory, "src/ui/list.ts", "x\n");
+  const done = (builds: string) => {
+    write(directory, DELTA, `# 設計差分\n\n## ビルド\n\n${builds}\n## インターフェース\n\n- \`src/types.ts\` の \`User\`\n`);
+    return cli(directory, "step", "report", "through", "design", "001", "--result", "done", "--peak", "200k", "--harm", "中", "--paths", "src/a.ts");
+  };
+  const serial = done("- B1: API（基準: US-1.1 / 依存: なし / 触る: src/**）\n- B2: 画面（基準: US-1.2 / 依存: なし / 触る: src/ui/**）\n");
+  assert.equal(serial.status, 0, serial.stderr);
+  assert.match(serial.stdout, /ビルドの段: B1 → B2（2 ビルド・2 段。段の中は並行）\n {2}B1 と B2 は触るファイルが重なりうるので、並行にせず順に進める（src\/\*\* と src\/ui\/\*\*）\n並行に進むビルドがありません。[^\n]*組み直すかは決めてよい/);
+  const layered = done("- B1: 骨組み（基準: なし / 依存: なし / 触る: src/types.ts）\n- B2: API（基準: なし / 依存: B1 / 触る: src/api/**）\n- B3: 画面（基準: US-1.2 / 依存: B1 / 触る: src/ui/**）\n- B4: 結合（基準: US-1.1 / 依存: B2, B3 / 触る: tests/e2e/**）\n");
+  assert.match(layered.stdout, /ビルドの段: B1 → B2 \+ B3 → B4（4 ビルド・3 段。段の中は並行）\n段を減らせるなら/);
+  assert.equal(next(directory).step, "build");
+
+  const broken = done("- B1: API（US-1.1 を満たす）\n");
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /design の完了の条件を満たしていません: design-delta\.md の「ビルド」の欄を読めません: US-1\.1 を満たす。欄は 基準・依存・触る・確かめる です/);
+  assert.match(done("- B1: API（基準: US-1.1 / 依存: なし / 触る: src/**）\n").stderr, /どのビルドにも割り当てられていない基準があります: US-1\.2/, "割り当ての漏れも、G4 の前に分かる");
+  write(directory, DELTA, "# 設計差分\n");
+  assert.doesNotMatch(succeeds(directory, "step", "report", "through", "design", "001", "--result", "done", "--peak", "200k", "--harm", "中", "--paths", "src/a.ts"), /ビルドの段/, "ビルドが1つなら示さない");
+});
+
+test("through: ビルドの中では確かめられない基準は、いつ・誰が確かめるかをユーザーの答えが指していなければ G4 で尋ねる", (t) => {
+  const directory = planned(t);
+  start(directory);
+  write(directory, QUESTIONS, `${answers(5)}\n### Q8: 出力の確かめ方\n**AI の答え**: リリースのあとでよい\n`);
+  const delta = (line: string) => write(directory, DELTA, `# 設計差分\n\n## ビルドの中では確かめられない基準 （外部のサービスの実際の出力など）\n\n${line}\n`);
+  delta("- US-1.2: 外部の翻訳サービスの実際の出力");
+  const gate = design(directory);
+  assert.equal(gate.step, "G4");
+  assert.match(gate.approvalReason ?? "", /いつ・誰が確かめるかをユーザーに尋ねていない、ビルドの中では確かめられない基準/);
+  assert.match(succeeds(directory, "gate", "brief", "G4", "through", "001"), /## ビルドの中では確かめられない基準（いつ・誰が確かめるかをユーザーが決める。同意が要る）\n\n- US-1\.2: 外部の翻訳サービスの実際の出力/);
+  delta("- US-1.2: 外部の翻訳サービスの実際の出力（確かめる: リリースのあと。Q8）");
+  assert.equal(design(directory).step, "G4", "AI の答えは、ユーザーが決めたことにならない");
+  delta("- US-1.2: 外部の翻訳サービスの実際の出力（確かめる: リリースの前に、運用の担当が本番の鍵で。Q5）");
+  assert.equal(design(directory).step, "build");
+  delta("なし");
+  assert.equal(design(directory).step, "build");
+});

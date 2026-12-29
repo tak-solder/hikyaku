@@ -36,6 +36,11 @@ export interface StopInput {
   background_tasks?: unknown;
 }
 
+/**
+ * 止まる前の通知の案内。本文で尋ねて終えたターンは、ホストからは普通の終了に見えて通知が出ず、ユーザーが止まっていることに
+ * 気づけない（#196）。ツールが無い環境があるので「あれば」とする
+ */
+const NOTIFY = "問い・ゲート・進められない停止で終えるなら、終える前に PushNotification（あれば）で、何を待っているかを1行で知らせてください。";
 
 
 /** 止めるなら、モデルに渡す理由。止めないなら undefined */
@@ -64,6 +69,7 @@ export function stopReason(input: StopInput): string | undefined {
     `  ${nextCommand(opened)}`,
     "ユーザーが中断や別の作業を指示したところなら、そのまま終えてかまいません（止めるのは1回だけです）。",
     "ユーザーへの問いで止まるところなら、前提・選択肢・推奨を省かずに問いの全文を書いて終えてください（前のメッセージを参照しない）。",
+    NOTIFY,
   ].join("\n");
 }
 

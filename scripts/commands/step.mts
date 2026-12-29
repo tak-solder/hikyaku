@@ -161,6 +161,7 @@ register({
       const id = recordGateConsent(opened.ctx.cycle.directory, { id: stepId, title: evaluated.definition.title, reason, input: event.input ?? "承認" }, recordMeta(stepId));
       notes.push(`同意を決定の記録に写しました: ${id}`);
     }
+    if (event.result === "done") notes.push(...(evaluated.definition.reports?.(after.ctx) ?? []));
     const prefix = [`記録しました: ${stepId} ${event.result}`, ...notes].join("\n");
     emitDirective(buildDirective(after, evaluate(after.skill, after.ctx)), { recorded: event }, `${prefix}\n\n`);
   },

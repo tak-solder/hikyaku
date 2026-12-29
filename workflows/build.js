@@ -3,8 +3,8 @@ export const meta = {
   description: 'Hikyaku の通し実行と patch のビルド: 実装 → 検証 → レビュー → 直し を、サブエージェントの受け渡しで進める',
   whenToUse: '通し実行と patch の build の段階で、hikyaku build input の出力を args に渡して起動する。ユーザーが引数なしで呼んだら起動せず、/hikyaku:cycle から始めるよう伝える',
   phases: [
-    { title: '実装', detail: 'ビルドごとに build-worker 1体。触るファイルが重ならないものは並行' },
-    { title: '検証', detail: 'コミット・全体のテスト・セキュリティ専任が要るかの判定' },
+    { title: '実装', detail: 'ビルドごとに build-worker 1体。触るファイルが重ならないものは並行。実行するのは範囲のテストだけ' },
+    { title: '検証', detail: 'コミット・全体のテスト・セキュリティ専任が要るかの判定。全体のテストを流すのはここだけ' },
     { title: 'レビュー', detail: 'ビルドごとに change-reviewer 1体。当たるときは security-reviewer を並行' },
     { title: '直し', detail: '重要度が高・中の指摘と、数行で直せる低を直し、検証をもう1回通す' },
     { title: '2回目のレビュー', detail: '1回目に高の指摘があったときだけ、直しの差分を見る' },
@@ -84,7 +84,7 @@ const CHECK = object({
 })
 const level = { type: 'string', enum: ['高', '中', '低'] }
 const REVIEW = object({
-  findings: list(object({ severity: level, confidence: level, where: { ...text, description: 'ファイル:行' }, what: { ...text, description: 'どの入力・状態で何が起きるか。2文まで' }, evidence: { ...text, description: '辿ったコードか、動かした結果。800 字まで' }, fix: { ...text, description: '直し方の方向。2文まで' }, userRisk: { type: 'boolean', description: '直さずに出すと、外の人か権限の無い人がデータや操作に届く経路、情報の漏れ、戻せない損失が残るか。重要度と、設計や README に「残る危険」と書いてあるかには関わらず判定する' }, consent: { ...text, description: `userRisk が true で、ユーザーが同じ危険に同意した記録があるときだけ、その在処（questions.md の答えの番号 Q6、合意の下書きの「同意する文面」、constraints の「受け入れたこと」のどれか）。AI が設計や README に書いた「残る危険」は同意ではない。無ければ空。${SAME_RISK}` } })),
+  findings: list(object({ severity: level, confidence: level, where: { ...text, description: 'ファイル:行' }, what: { ...text, description: 'どの入力・状態で何が起きるか。2文まで' }, evidence: { ...text, description: '辿ったコードか、動かした結果。800 字まで' }, fix: { ...text, description: '直し方の方向。2文まで' }, userRisk: { type: 'boolean', description: '直さずに出すと、外の人か権限の無い人がデータや操作に届く経路、情報の漏れ、戻せない損失が残るか。重要度と、設計や README に「残る危険」と書いてあるかには関わらず判定する' }, consent: { ...text, description: `userRisk が true で、ユーザーが同じ危険に同意した記録があるときだけ、その在処（questions.md の「回答」のある答えの番号 Q6、合意の下書きの「同意する文面」、constraints の「受け入れたこと」のどれか）。AI が設計や README に書いた「残る危険」と、questions.md の「AI の答え」は同意ではない。無ければ空。${SAME_RISK}` } })),
   unmet: { ...list(text), description: '満たしていない・確かめられない基準の番号と理由（1件1文）。2回目と専任のレビューでは空' },
 })
 
@@ -94,11 +94,16 @@ const stops = []
 /** ビルドごとに、前の実行でメインに返し終えた remarks の件数 */
 const shown = new Map()
 let agents = 0
-const run = (prompt, options) => { agents += 1; return agent(prompt, options) }
+const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
+/**
+ * 所要の印。実行の記録を読めない環境でだけ入力に marks があり、エージェントに開始と終了を記録させる（build timing が読む）。
+ * 記録を読める環境では足さない（指示とコマンドが1つずつ増えるため）
+ */
+const marked = (label) => (input.marks === undefined ? '' : `\n\n所要の記録: 最初に「${input.marks} ${quote(label)} --edge start」、結果を返す直前に「${input.marks} ${quote(label)} --edge end」を実行する（時刻を記録するだけ。出力は読まなくてよい）`)
+const run = (prompt, options) => { agents += 1; return agent(`${prompt}${marked(options.label)}`, options) }
 const each = (items, start) => parallel(items.map((item) => () => start(item)))
 /** 読むだけのエージェントは、終わらなければその場で1回だけやり直す（書き込む build-worker は、途中の作業ツリーに同じ指示を重ねないよう対象にしない） */
 const read = async (prompt, options) => (await run(prompt, options)) ?? run(prompt, { ...options, label: `${options.label}:やり直し` })
-const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`
 const lines = (items) => items.map((item) => `- ${item}`).join('\n')
 const isCommit = (value) => typeof value === 'string' && /^[0-9a-f]{7,64}$/.test(value)
 
@@ -125,15 +130,36 @@ const laterThan = (id) => input.waves.slice(input.waves.findIndex((ids) => ids.i
 const carried = new Map(input.builds.map((build) => [build.id, []]))
 const handed = (id) => (carried.get(id).length === 0 ? '' : `\n前の段から回ってきた指摘（この段で直す。直さなかったものは unfixed に番号を入れる）:\n${lines(carried.get(id).map(describe))}`)
 
+/**
+ * 担当の基準。骨組みとレイヤーごとのビルドは基準を持たず、設計の「インターフェース」の節と突き合わせる
+ * （基準は、結合のビルドか最上位のレイヤーのビルドが確かめる）
+ */
+const criteriaOf = (build) => (build.criteria.length === 0
+  ? '受け入れ基準: 担当なし。設計の「インターフェース」の節と突き合わせる（節にある型・関数の形・スキーマ・生成物を、そのとおりに作る・守る。受け入れ基準は、結合のビルドか最上位のレイヤーのビルドが確かめる）'
+  : `受け入れ基準: ${input.docs.stories}（担当: ${build.criteria.join(', ')}）`)
+/** 設計が、ビルドの中では確かめられないと挙げた基準（外部のサービスの実際の出力でしか確かめられないものなど）のうち、このビルドの担当 */
+const unverifiable = (build) => build.criteria.filter((criterion) => (input.unverifiable ?? []).includes(criterion))
+/**
+ * 作業役が実行するテスト。ビルドが複数あるときは範囲のテストだけにし、全体のテストは段の終わりに検証役が流す
+ * （何体もが別々に全体を流すと時間がかかり、並行する担当の書きかけも拾う）。ビルドが1つなら、範囲が全体なのでそのまま渡す
+ */
+const testsOf = (build) => {
+  const whole = '全体のテスト・型検査・lint は、段の終わりに検証役が流すので実行しない'
+  if (build.tests !== undefined) return `${build.tests}（自分の範囲のテスト。${whole}）`
+  if (input.builds.length === 1) return input.tests
+  return `自分が足した・変えたテストと、範囲のパスのテストだけを実行する（全体のコマンドは「${input.tests}」。この中から範囲に絞る。${whole}）`
+}
+
 /** そのビルドの前提。同じビルドのエージェントには同じ文面を渡す */
 const brief = (build) => [
   `目的: ${build.goal}`,
-  `受け入れ基準: ${input.docs.stories}（担当: ${build.criteria.join(', ')}）`,
+  criteriaOf(build),
+  ...(unverifiable(build).length === 0 ? [] : [`ビルドの中では確かめられない基準（設計の同名の節に、いつ・誰が確かめるかがある。テストで確かめられる部分だけを作り、確かめられない部分にテストが無くても、未達・不足としない）: ${unverifiable(build).join(', ')}`]),
   ...(input.docs.design.length === 0 ? [] : [`設計: ${input.docs.design.join('、')}`]),
   ...(input.docs.rules.length === 0 ? [] : [`規約と制約: ${input.docs.rules.join('、')}`]),
   `範囲: ${build.scope.length === 0 ? '受け入れ基準と設計が触れるファイル' : build.scope.join(', ')}`,
   ...(input.places === undefined ? [] : [`調べてある場所（ここから読む）: ${input.places}`]),
-  `確かめ方: ${input.tests}`,
+  `確かめ方: ${testsOf(build)}`,
 ].join('\n')
 
 /**
@@ -156,7 +182,7 @@ const assigned = (id) => {
 const alone = (id) => input.waves.some((ids) => ids.length === 1 && ids[0] === id)
 
 /** 書く側にだけ渡す。基準ごとの確認は、返り値に入れずに記録させ、PR の表は pr body が作る（メインの文脈を通さないため） */
-const task = (id) => `${brief(builds.get(id))}\n基準ごとの確認の記録: ${input.commands.criteria} --build ${id} --record （標準入力に1件1行。担当の基準ごとに「<基準の番号>: \`tests/…\` の「テスト名」」。確かめていなければ「<基準の番号>: 未確認: 理由」。直しでテストを変えたら、その基準を書き直す。設計や基準と違えた点・解釈で決めた点は「違えた点: …」、無ければ「違えた点: なし」。渡された指摘のうち直さなかったものは「直さなかった指摘: [重要度] ファイル:行 要点 — 理由」）${alone(id) ? '\n範囲の外でも、全体のテストを通すのに要る数行（操作の一覧の表に足した行など）は書いてよい。違えた点に書く' : ''}${handed(id)}`
+const task = (id) => `${brief(builds.get(id))}\n基準ごとの確認の記録: ${input.commands.criteria} --build ${id} --record （標準入力に1件1行。${builds.get(id).criteria.length === 0 ? '担当の基準は無いので、基準の行は書かない。' : '担当の基準ごとに「<基準の番号>: \`tests/…\` の「テスト名」」。確かめていなければ「<基準の番号>: 未確認: 理由」。直しでテストを変えたら、その基準を書き直す。'}設計や基準と違えた点・解釈で決めた点は「違えた点: …」、無ければ「違えた点: なし」。渡された指摘のうち直さなかったものは「直さなかった指摘: [重要度] ファイル:行 要点 — 理由」）${alone(id) ? '\n範囲の外でも、全体のテストを通すのに要る数行（操作の一覧の表に足した行など）は書いてよい。違えた点に書く' : ''}${handed(id)}`
 
 function merge(id, received) {
   const at = (field) => `${id} の ${field}`
@@ -283,18 +309,34 @@ const leftover = (ids, works) => works.forEach((work, index) => {
   for (const decision of work?.decisions ?? []) reports.get(ids[index]).remarks.push(`直しのあとも判断が残っている: ${decision.what}`)
 })
 
+/**
+ * 検証で落ちたところの担当。失敗の出力に、そのビルドが変えたファイル・ビルドの番号・担当の基準が出ているビルドに絞る
+ * （段の全ビルドに1体ずつ起動すると、関係の無いビルドの担当まで読み直す）。出力からは決められなければ、段の全ビルド
+ */
+function ownersOf(ids, failure) {
+  if (ids.length === 1) return ids
+  const plain = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const named = ids.filter((id) => reports.get(id).files.some((file) => failure.includes(file))
+    || new RegExp(`(?<![A-Za-z0-9])${id}(?![0-9])`).test(failure)
+    || builds.get(id).criteria.some((criterion) => new RegExp(`${plain(criterion)}(?![0-9])`).test(failure)))
+  if (named.length === 0 || named.length === ids.length) return ids
+  log(`検証で落ちたところの直しを、出力に出ている ${named.join(', ')} に絞ります`)
+  return named
+}
+
 /** コミットして検証を通す。落ちたら1回だけ直し、それでも落ちればユーザーに上げる。直しを、検証を通さずに終えないために、書いたあとは必ずここを通る */
 async function verified(ids, since, name, key) {
   let checked = await check(ids, since, name)
   for (let round = 0; checked !== null && !checked.passed; round += 1) {
     const failure = `全体の検証が落ちた: ${checked.failure}`
-    if (round === 0) leftover(ids, await fix(ids.map((id) => ({ id, items: [`${failure}（自分の担当に関わるところだけ直す）`] }))))
+    const owners = ownersOf(ids, checked.failure)
+    if (round === 0) leftover(owners, await fix(owners.map((id) => ({ id, items: [`${failure}（自分の担当に関わるところだけ直す）`] }))))
     else {
       const answerKey = `${ids.join('+')}:${key}:${round}`
       const answer = answerTo(answerKey)
       if (answer === undefined) { for (const id of ids) stop(id, answerKey, '直しても検証が通らない', checked.failure); return null }
       if (answer.action === 'accept') { for (const id of ids) reports.get(id).remarks.push(`検証が通らないまま、ユーザーが受け入れた: ${cited(answerKey)}`); return checked }
-      leftover([ids[0]], await fix([{ id: ids[0], items: [failure, `ユーザーの答え: ${given(answerKey)}`] }]))
+      leftover([owners[0]], await fix([{ id: owners[0], items: [failure, `ユーザーの答え: ${given(answerKey)}`] }]))
     }
     if (stops.length > 0) return null
     checked = await check(ids, since, '検証で落ちたところの直し')
@@ -344,9 +386,10 @@ async function wave(ids, since) {
       found.get(owner).push(number(finding))
     }
     const others = elsewhere(id).filter((build) => build.when !== '前の段で作った').flatMap((build) => build.criteria)
+    const outside = [...others, ...(input.unverifiable ?? [])]
     for (const unmet of review.unmet) {
       const ids = unmet.match(/(?:US|P)-\d+\.\d+/g) ?? []
-      if (ids.length > 0 && ids.every((criterion) => others.includes(criterion))) { log(`担当の外の基準なので、${id} の未達に数えません: ${ids.join(', ')}`); continue }
+      if (ids.length > 0 && ids.every((criterion) => outside.includes(criterion))) { log(`担当の外か、ビルドの中では確かめられない基準なので、${id} の未達に数えません: ${ids.join(', ')}`); continue }
       found.get(id).push(number({ severity: '高', confidence: '高', where: '受け入れ基準', what: unmet, evidence: 'レビュー', fix: '基準を満たす', userRisk: false, consent: '' }))
     }
   })
@@ -456,7 +499,9 @@ function nextStep() {
   const keys = [...new Set(stops.map((entry) => entry.answerKey).filter((key) => key !== null))]
   const risky = stops.some((entry) => entry.reason.includes(RISK_LEFT))
   const asks = keys.length === 0 ? [] : [
-    `stops の reason と detail を読む。${questions === undefined ? '依頼と合意の下書き' : 'チケット・questions.md・設計'}から答えが決まるものはそれで答え、決まらないものだけを1回にまとめてユーザーに尋ねて記録する`,
+    questions === undefined
+      ? 'stops の reason と detail を読む。依頼と合意の下書きから答えが決まるものはそれで答え、決まらないものだけを1回にまとめてユーザーに尋ねて記録する'
+      : 'stops の reason と detail を読む。チケット・questions.md・設計から答えが決まるものは、questions.md に「**AI の答え**」として根拠と一緒に書いて答える。失うものがある選択（推奨と違う・危険を残す・未達）と、決まらないものは、AI が決めずに1回にまとめてユーザーに尋ね、「**回答**」に書く',
     ...(risky ? [questions === undefined
       ? `「残すならユーザーの同意が要る」危険は、同じ危険への同意の在処（${CONSENT.place}）を答えに書けるときだけ、尋ねずに進める（${SAME_RISK}）。合意に無い危険を受け入れるなら、ユーザーに尋ね、受け入れを下書きの「同意する文面」に足して scope から合意（P1）を取り直し、答えに「同意する文面」と書く`
       : `「残すならユーザーの同意が要る」危険は、同じ危険への同意の番号（Q9 など）を答えに書けるときだけ、尋ねずに進める（${SAME_RISK}）`] : []),

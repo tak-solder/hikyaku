@@ -202,6 +202,7 @@ test("step hook stop: ユーザーへの問いで終えるなら引き止めず�
   const plain = hook(directory, { session_id: SESSION, last_assistant_message: "design-delta.md を書きました。" });
   assert.equal(plain?.decision, "block");
   assert.match(plain?.reason ?? "", /問いの全文を書いて/);
+  assert.match(plain?.reason ?? "", /終える前に PushNotification（あれば）で、何を待っているかを1行で知らせてください/, "止まっても通知が出ないと、ユーザーが気づけない");
 });
 
 test("asksUser: 答えを待つと締めたメッセージは問いと読み、次に知らせるだけの報告は読まない", () => {
