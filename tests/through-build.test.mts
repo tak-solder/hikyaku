@@ -681,6 +681,8 @@ test("parseBuilds・planWaves: 範囲のテスト（確かめる）を読み、�
   const builds = parseBuilds("## ビルド\n\n- B1: 骨組み（基準: なし / 依存: なし / 触る: src/types/** / 確かめる: `npx tsc --noEmit`）\n- B2: API（基準: US-1.1 / 依存: B1 / 触る: src/api/** / 確かめる: npm test -- tests/api, tests/shared）\n");
   assert.deepEqual(builds.map((item) => [item.id, item.criteria, item.tests]), [["B1", [], "npx tsc --noEmit"], ["B2", ["US-1.1"], "npm test -- tests/api, tests/shared"]]);
   assert.throws(() => parseBuilds("## ビルド\n- B1: a（基準: なし / 試す: x）\n"), /「ビルド」の欄を読めません: 試す: x/);
+  const annotated = parseBuilds("## ビルドの中では確かめられない基準 （無ければ「なし」）\n\n- B9: 節が違う（基準: なし）\n\n## ビルド （1つなら省く。並行に進められるか、1体に収まらないときに分ける）\n- B1: a（基準: US-1.1 / 依存: なし / 触る: src/a.ts）\n\n## インターフェース\n\n- B8: 節が違う（基準: なし）\n");
+  assert.deepEqual(annotated.map((item) => item.id), ["B1"], "見出しに雛形の括弧書きが残っていても読み、名前の似た節とは取り違えない");
   const files = ["src/api/users.ts", "src/ui/list.tsx"];
   const plan = (...scopes: string[][]) => planWaves(scopes.map((scope, index) => ({ id: `B${index + 1}`, goal: "g", criteria: [], dependsOn: [], scope })), files);
   assert.deepEqual(plan(["src/api/**"], ["src/ui/**"]), { waves: [["B1", "B2"]], notices: [] });

@@ -19,7 +19,8 @@ import { hasDesignEntries, INTERFACE_HEADING, UNVERIFIABLE_HEADING, unverifiable
 import { agreedItems, agreementProblem, draftPath, readDraft } from "./patch-agreement.mts";
 import { overlaps, repositoryFiles } from "./risk.mts";
 import { splitList } from "./rules.mts";
-import { definedCriteria, markdownSection } from "./traceability.mts";
+import { sectionEntries } from "./promotions.mts";
+import { definedCriteria } from "./traceability.mts";
 import type { CycleContext } from "./workspace.mts";
 
 interface PlannedBuild {
@@ -65,9 +66,10 @@ const none = (value: string): boolean => /^(なし|無し|-|—)?$/.test(value.t
 
 /** 「## ビルド」の節。`- B1: 目的（基準: US-1.1, US-1.2 / 依存: なし / 触る: src/a/** / 確かめる: npm test -- tests/a）` の形の行を読む。`確かめる` は省ける */
 export function parseBuilds(design: string): PlannedBuild[] {
-  const section = markdownSection(design, "ビルド") ?? "";
+  // 見出しに雛形の括弧書きを残した形（`## ビルド （1つなら省く。…）`）も読む。読み落とすと、分けた設計が黙って1つのビルドになる
+  const inSection = sectionEntries(design, "ビルド").lines;
   const builds: PlannedBuild[] = [];
-  for (const line of section.split("\n").map((raw) => raw.trim()).filter((raw) => /^[-*]\s+B\d/.test(raw))) {
+  for (const line of design.split(/\r?\n/).filter((_, index) => inSection.has(index)).map((raw) => raw.trim()).filter((raw) => /^[-*]\s+B\d/.test(raw))) {
     const match = LINE.exec(line);
     if (match === null) throw new HikyakuError(`design-delta.md の「ビルド」の行を読めません: ${line}`, `形: ${SHAPE}`);
     const fields = new Map((match[3] as string).split(/\s\/\s/).map((part) => {
