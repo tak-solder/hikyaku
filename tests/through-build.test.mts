@@ -896,3 +896,15 @@ test("build workflow: 検証のコマンド（commands.check）の無い入力�
   assert.deepEqual([result.started, calls.length], [false, 0]);
   assert.match(result.reason ?? "", /commands（build input で作り直す。途中のビルドは --continuing）/);
 });
+
+test("build workflow: 専任の指摘は、場所が絶対パスでも、そのファイルを変えたビルドに返す", async () => {
+  const two = input({ security: true, builds: [build("B1"), build("B2", { criteria: ["US-2.1"] })], waves: [["B1", "B2"]] });
+  const reply = (where: string): Reply => (call) =>
+    call.label.startsWith("実装") ? work({ files: [`src/${call.label.slice(-2)}/x.ts`] }) : call.label.startsWith("セキュリティ") ? { findings: [{ ...review("中").findings[0], where }], unmet: [] } : standard(call);
+  const fixes = async (where: string) => labels((await workflow(two, reply(where))).calls).filter((label) => label.startsWith("直し"));
+  assert.deepEqual(await fixes("src/B2/x.ts:12"), ["直し B2"]);
+  assert.deepEqual(await fixes("/repo/src/B2/x.ts:12"), ["直し B2"], "絶対パスの指摘を、段の先頭のビルドに渡さない（範囲の外なので直せない）");
+  assert.deepEqual(await fixes("README.md:3、/repo/src/B2/x.ts:9（関数 f）"), ["直し B2"], "いくつか並んだ場所のうち、変えたファイルを指すもの");
+  assert.deepEqual(await fixes("/repo/src/B2/x.tsx:1"), ["直し B1"], "名前の途中までの一致は、そのファイルではない");
+  assert.deepEqual(await fixes("docs/guide.md:1"), ["直し B1"], "どのビルドの変えたファイルも指していなければ、段の先頭");
+});

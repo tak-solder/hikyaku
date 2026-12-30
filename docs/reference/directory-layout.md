@@ -4,7 +4,7 @@
 リポジトリルート/
 ├── .hikyaku.config            # 振る舞いの設定（必須）。ドキュメントの所在は含まない
 ├── AGENTS.md                  # 永続ドキュメントの索引ブロックが埋め込まれる
-├── .tmp/                      # 作業中の控え（コミットしない）
+├── .tmp/                      # 作業中の控え（コミットしない。サイクルか patch を始めると、まるごと git の除外に入る）
 │   ├── hikyaku-pr-{phase}.md  #   PR の本文の下書き（pr create が PR を作ったあとに消す。patch の下書きは合意として使い続けるので消さない）
 │   ├── hikyaku-build-*.json   #   ビルドの入力・答え・Run ID の控え
 │   ├── hikyaku-criteria-*.json     # 基準ごとの確認の記録（build criteria）

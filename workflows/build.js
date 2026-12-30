@@ -109,6 +109,13 @@ const each = (items, start) => parallel(items.map((item) => () => start(item)))
 const read = async (prompt, options) => (await run(prompt, options)) ?? run(prompt, { ...options, label: `${options.label}:やり直し` })
 const lines = (items) => items.map((item) => `- ${item}`).join('\n')
 const isCommit = (value) => typeof value === 'string' && /^[0-9a-f]{7,64}$/.test(value)
+const plain = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/**
+ * 指摘の場所（「ファイル:行」。レビューは絶対パスで書くこともあり、複数のファイルを並べることもある）が指している、そのビルドの
+ * 変えたファイルのうち、いちばん長いパスの長さ。指していなければ 0。先頭の一致（startsWith）で見ると、絶対パスの指摘がどのビルドにも
+ * 当たらず、段の先頭のビルドに渡って、範囲の外なので直せないまま止まる
+ */
+const pointed = (where, files) => Math.max(0, ...files.filter((file) => new RegExp(`(?<![\\w.-])${plain(file)}(?![\\w.-])`).test(where)).map((file) => file.length))
 
 /** 次の指示とメインに載る文字列の上限。欄の description にも書く。切ったら log に出す */
 const LIMITS = { short: 300, text: 800, output: 4000 }
@@ -334,7 +341,6 @@ const leftover = (ids, works) => works.forEach((work, index) => {
  */
 function ownersOf(ids, failure) {
   if (ids.length === 1) return ids
-  const plain = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const named = ids.filter((id) => reports.get(id).files.some((file) => failure.includes(file))
     || new RegExp(`(?<![A-Za-z0-9])${id}(?![0-9])`).test(failure)
     || builds.get(id).criteria.some((criterion) => new RegExp(`${plain(criterion)}(?![0-9])`).test(failure)))
@@ -351,7 +357,6 @@ function ownersOf(ids, failure) {
 function beyond(ids, failure) {
   if (ids.length === 1) return []
   const head = (path) => path.split('*')[0]
-  const plain = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   // glob は、その頭のディレクトリで始まる、出力に出ている実際のパスで見る（後の段が親の glob を持つと、この段の範囲のファイルまで外と読むため）
   const named = (entry) => (!entry.includes('*') ? (failure.includes(entry) ? [entry] : [])
     : head(entry).endsWith('/') ? failure.match(new RegExp(`${plain(head(entry))}[^\\s:'"\`()<>,]+`, 'g')) ?? [] : [])
@@ -423,8 +428,9 @@ async function wave(ids, since) {
     const review = reviews[index]
     if (review === null) { stop(id, null, 'レビューのエージェントが終わらなかった（再開するとやり直す）', ''); return }
     for (const finding of review.findings) {
-      // 専任の指摘は、そのファイルを変えたビルドに返す
-      const owner = kind === 'change' ? id : (ids.find((candidate) => reports.get(candidate).files.some((file) => finding.where.startsWith(file))) ?? id)
+      // 専任の指摘は、そのファイルを変えたビルドに返す（どのビルドの変えたファイルも指していなければ、段の先頭）
+      const hits = ids.map((candidate) => pointed(finding.where, reports.get(candidate).files))
+      const owner = kind === 'change' || Math.max(...hits) === 0 ? id : ids[hits.indexOf(Math.max(...hits))]
       found.get(owner).push(number(finding))
     }
     const others = elsewhere(id).filter((build) => build.when !== '前の段で作った').flatMap((build) => build.criteria)

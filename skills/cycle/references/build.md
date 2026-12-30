@@ -27,7 +27,7 @@ HK build input U --tests "<全体のテスト && 型検査 && lint>" [--rules <�
 変えないと起きることを添えて尋ねる。残す危険への同意は「失うもの」を付けて questions.md に書き、`constraints` の「受け入れたこと」に入れる。
 
 ```bash
-HK build input U --answer "<answerKey>=fix|accept:<結論の1文（Q13）>" && git add -A && git commit -qm "<何の答えか>"
+HK build input U --answer "<answerKey>=fix|accept:<結論の1文（Q13）>" && git add <変えた文書> && git commit -qm "<何の答えか>"
 ```
 
 再開は、同じ `name: "hikyaku:build"` に、出力の `resumeFromRunId` と、起動したときの `args` に `answers` だけを足したものを渡す。終わったエージェントは
