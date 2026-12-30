@@ -45,6 +45,11 @@ test("start: デフォルトブランチに居ればブランチを作って切�
 
   // 2回目はそのブランチに居るので何もしない
   assert.equal(start(directory, "through").data["branch"].status, "ok");
+
+  // 作業中の控えの置き場（.tmp/）は、まるごと git の除外に入る。メインのセッションが自分で置いた下書きも、git add -A で入らない
+  write(directory, ".tmp/g10-draft.md", "下書き\n");
+  assert.doesNotMatch(git(directory, "status", "--porcelain", "-uall"), /\.tmp/);
+  assert.equal(readFileSync(join(directory, ".git/info/exclude"), "utf8").split("\n").filter((line) => line === "/.tmp/").length, 1, "何度始めても、1行だけ");
 });
 
 test("start: --dry-run はブランチも栞も作らない", (t) => {
@@ -55,6 +60,7 @@ test("start: --dry-run はブランチも栞も作らない", (t) => {
   assert.equal(data["dryRun"], true);
   assert.equal(git(directory, "branch", "--show-current"), "main");
   assert.equal(existsSync(join(directory, "docs/hikyaku/.hikyaku.local")), false);
+  assert.doesNotMatch(existsSync(join(directory, ".git/info/exclude")) ? readFileSync(join(directory, ".git/info/exclude"), "utf8") : "", /^\/\.tmp\/$/m, "除外にも足さない");
   assert.match(succeeds(directory, "start", "through", "--dry-run"), /--dry-run のため作っていません/);
 });
 

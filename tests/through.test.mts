@@ -509,6 +509,8 @@ test("through: design の done の報告で、ビルドの段と、重なって�
   const serial = done("- B1: API（基準: US-1.1 / 依存: なし / 触る: src/**）\n- B2: 画面（基準: US-1.2 / 依存: なし / 触る: src/ui/**）\n");
   assert.equal(serial.status, 0, serial.stderr);
   assert.match(serial.stdout, /ビルドの段: B1 → B2（2 ビルド・2 段。段の中は並行）\n {2}B1 と B2 は触るファイルが重なりうるので、並行にせず順に進める（src\/\*\* と src\/ui\/\*\*）\n並行に進むビルドがありません。[^\n]*組み直すかは決めてよい/);
+  const heavy = done("- B1: 骨組み（基準: なし / 依存: なし / 触る: src/types.ts）\n- B2: API（基準: なし / 依存: B1 / 触る: src/api/**）\n- B3: 画面（基準: なし / 依存: B1 / 触る: src/ui/**）\n- B4: 結合（基準: US-1.1, US-1.2 / 依存: B2, B3 / 触る: tests/e2e/**）\n");
+  assert.match(heavy.stdout, /段の中は並行）\n {2}最後の B4 が、基準 2 件のうち 2 件を1体で受け持つ。[^\n]*骨組みが機能ごとのファイルに分ければ[^\n]*\n段を減らせるなら/, "基準が最後の1体に集まっていれば、機能ごとに並べる分け方を示す");
   const layered = done("- B1: 骨組み（基準: なし / 依存: なし / 触る: src/types.ts）\n- B2: API（基準: なし / 依存: B1 / 触る: src/api/**）\n- B3: 画面（基準: US-1.2 / 依存: B1 / 触る: src/ui/**）\n- B4: 結合（基準: US-1.1 / 依存: B2, B3 / 触る: tests/e2e/**）\n");
   assert.match(layered.stdout, /ビルドの段: B1 → B2 \+ B3 → B4（4 ビルド・3 段。段の中は並行）\n段を減らせるなら/);
   assert.equal(next(directory).step, "build");

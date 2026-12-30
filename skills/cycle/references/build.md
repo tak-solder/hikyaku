@@ -27,7 +27,7 @@ HK build input U --tests "<全体のテスト && 型検査 && lint>" [--rules <�
 変えないと起きることを添えて尋ねる。残す危険への同意は「失うもの」を付けて questions.md に書き、`constraints` の「受け入れたこと」に入れる。
 
 ```bash
-HK build input U --answer "<answerKey>=fix|accept:<結論の1文（Q13）>" && git add -A && git commit -qm "<何の答えか>"
+HK build input U --answer "<answerKey>=fix|accept:<結論の1文（Q13）>" && git add <変えた文書> && git commit -qm "<何の答えか>"
 ```
 
 再開は、同じ `name: "hikyaku:build"` に、出力の `resumeFromRunId` と、起動したときの `args` に `answers` だけを足したものを渡す。終わったエージェントは
@@ -50,8 +50,8 @@ HK build input U --answer "<answerKey>=fix|accept:<結論の1文（Q13）>" && g
 1. `build-worker` に、目的・受け入れ基準（担当が無ければ、設計の「インターフェース」の節と突き合わせると伝える）と設計と規約のパス・範囲・
    確かめるコマンド（`builds` の `tests`。無ければ範囲のテストだけ。ビルドが1つなら全体）と、基準ごとの確認・違えた点・
    直さなかった指摘を記録するコマンド（`HK build criteria U --build B1 --record`。行の形は `--help`）を渡す
-2. コミットして全体のテストと `HK build criteria U --build B1 --check` を実行し、`HK diff facts U --since <段の前のコミット>` を見る
-3. `change-reviewer` に、基準のコミット・文書のパス・担当の基準・後の段か別の担当に回した基準と `unverifiable` の基準（未達に数えない）・作った側の申告を渡す。出力が「起動する」なら `security-reviewer` も同じメッセージで起動し、
+2. `printf '%s\n' <変えたファイル> | HK build check U --build B1 --since <段の前のコミット>` で、コミット・全体のテスト・基準の検査を1回で行う
+3. `change-reviewer` に、基準のコミット・文書のパス・担当の基準・後の段か別の担当に回した基準と `unverifiable` の基準（未達に数えない）・作った側の申告を渡す。2 の `securityRequired` が true なら `security-reviewer` も同じメッセージで起動し、
    `change-reviewer` には「専任が見る」と伝える
 4. 指摘を全件、同じ `build-worker` に返す（`SendMessage` で再開する）。低は、数行で直せるものだけ。データや操作に届く危険が直らずに残れば尋ねる
 5. 直しをコミットし、2 をもう1回行う

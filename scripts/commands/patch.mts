@@ -11,7 +11,7 @@ import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { gitSync, listKnownBranches, listRemoteBranches } from "../lib/git.mts";
 import { emit, table } from "../lib/output.mts";
 import { currentMonth, currentPatchPhase, PATCHES_DIR, patchRecordExists, patchUnitDirectory } from "../lib/patch.mts";
-import { addGitExclude, readProgress } from "../lib/progress.mts";
+import { addGitExclude, readProgress, TMP_EXCLUDE_LINE } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
 import { defaultBaseOf, resolvableRef, scopeFor, verifyBranch } from "../lib/scope.mts";
 import { currentEvents } from "../lib/steps/engine.mts";
@@ -123,7 +123,7 @@ register({
         mkdirSync(dirname(record), { recursive: true });
         writeFileSync(record, "", "utf8");
       }
-      for (const line of [DRAFT_EXCLUDE_LINE, CRITERIA_EXCLUDE_LINE]) addGitExclude(config.repoRoot, line);
+      for (const line of [TMP_EXCLUDE_LINE, DRAFT_EXCLUDE_LINE, CRITERIA_EXCLUDE_LINE]) addGitExclude(config.repoRoot, line);
     }
     const sessionTitle = renderSessionTitle(config.session.title, phase, "", defaultTitleFor(phase, undefined, flagString(args, "build-title")));
     const notices = [

@@ -7,6 +7,7 @@ import { gitSync } from "../lib/git.mts";
 import { writeLocalState } from "../lib/local.mts";
 import { emit } from "../lib/output.mts";
 import { deriveState, phaseLabel } from "../lib/phase.mts";
+import { addGitExclude, TMP_EXCLUDE_LINE } from "../lib/progress.mts";
 import { register } from "../lib/registry.mts";
 import { dueRevisits, revisitLine, type Revisit } from "../lib/revisits.mts";
 import { requirePhase, verifyBranch, type BranchCheck } from "../lib/scope.mts";
@@ -62,7 +63,11 @@ register({
     const cycle = context.name;
     const dryRun = flagBoolean(args, "dry-run");
 
-    if (!dryRun) writeLocalState(config.hikyakuRoot, cycle);
+    if (!dryRun) {
+      writeLocalState(config.hikyakuRoot, cycle);
+      // どのセッションも最初にここを通る。作業中の控え（.tmp/）を、下書きを書く前に除外しておく
+      addGitExclude(config.repoRoot, TMP_EXCLUDE_LINE);
+    }
 
     const check = await verifyBranch(config, phase, cycle);
     let branch = settleBranch(check, flagBoolean(args, "keep-branch"));

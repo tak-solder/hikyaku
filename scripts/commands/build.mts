@@ -3,8 +3,10 @@
 import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
 import { isPatchPhase, type Phase } from "../lib/branch.mts";
 import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseRecordLines, readCriteria, readNotes, recordCriteria, unmetShapeProblems, unreported } from "../lib/criteria-record.mts";
+import { BUILD_CHECK_EXCLUDE_LINE, buildCheckLog, commitFiles, failureExcerpt, gitLiteral, runTests, type BuildCheck } from "../lib/build-check.mts";
 import { BUILD_RUN_EXCLUDE_LINE, buildRunFile, compactAnswers, findRunId, parseAnswers, readBuildRun, writeBuildRun, type BuildRun } from "../lib/build-run.mts";
 import { appendMark, BUILD_MARKS_EXCLUDE_LINE, buildTiming, formatDuration, markTiming, recordsUnreadable, type AgentTiming, type BuildTiming, type MarkTiming } from "../lib/build-timing.mts";
+import { collectDiffFacts, factsUnit } from "../lib/diff-facts.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { gitSync } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
@@ -12,6 +14,7 @@ import { patchUnitDirectory } from "../lib/patch.mts";
 import { addGitExclude, readProgress } from "../lib/progress.mts";
 import { aiLosses, cycleQuestions, syncAnswers } from "../lib/question-answers.mts";
 import { register } from "../lib/registry.mts";
+import { judgeSecurity } from "../lib/security-signals.mts";
 import { CURRENT_SESSION_VARIABLE } from "../lib/session.mts";
 import { pluginVersion } from "../lib/paths.mts";
 import { splitList } from "../lib/rules.mts";
@@ -230,13 +233,95 @@ register({
       emit({ criteria: Object.fromEntries(records), notes }, () => (records.size + notes.length === 0 ? "記録はありません" : [...[...records].map(([id, text]) => `${id}: ${text}`), ...notes].join("\n")));
       return;
     }
-    const silent = unreported(repoRoot, unit, ids.length === 0 ? [...planned.keys()] : ids);
-    const problems = [...criteriaProblems(repoRoot, expected, records), ...(silent.length === 0 ? [] : [`違えた点の報告がありません（無ければ「違えた点: なし」）: ${silent.join(", ")}`])];
-    const open = expected.filter((id) => isOpen(records.get(id) ?? ""));
+    const { problems, open } = criteriaCheck(repoRoot, unit, planned, ids, expected, records);
     emit({ ok: problems.length === 0, problems, open }, () =>
       [...problems, `記録: ${expected.filter((id) => records.has(id)).length} / ${expected.length} 件${notes.length === 0 ? "" : `。違えた点・直さなかった指摘 ${notes.length} 件（--notes）`}`, ...open.map((id) => `確かめていない: ${id}: ${records.get(id)}`)].join("\n"),
     );
     if (problems.length > 0) throw new ValidationError(problems);
+  },
+});
+
+/** 担当の基準に記録があり、指しているファイルが在り、違えた点が報告されているか（build criteria --check と build check が使う） */
+function criteriaCheck(repoRoot: string, unit: string, planned: Map<string, string[]>, ids: string[], expected: string[], records: Map<string, string>): { problems: string[]; open: string[] } {
+  const silent = unreported(repoRoot, unit, ids.length === 0 ? [...planned.keys()] : ids);
+  const problems = [...criteriaProblems(repoRoot, expected, records), ...(silent.length === 0 ? [] : [`違えた点の報告がありません（無ければ「違えた点: なし」）: ${silent.join(", ")}`])];
+  return { problems, open: expected.filter((id) => isOpen(records.get(id) ?? "")) };
+}
+
+register({
+  name: "build check",
+  summary: "ビルドの段の終わりの検証を1回で行う: 渡されたファイルのコミット・全体のテスト・基準の記録の検査・セキュリティ専任が要るかの判定",
+  usage: "hikyaku build check <through|patch-YYYYMM-slug> [<cycle>] --build <B1,...> --since <コミット> [--message <コミットの要約>] [--tests <コマンド>] [--dry-run] [--root <path>]",
+  options: ["build", "since", "message", "tests"],
+  maxOperands: 2,
+  writes: true,
+  details: [
+    "Workflow（hikyaku:build）の検証役（build-checker）が実行します。次を順に行い、結果を1行の JSON で返します。",
+    "",
+    "  1. 標準入力のファイル（1行に1つ。リポジトリルートから）だけをコミットする。無ければ何もコミットしない（作業ツリーの全部はステージしない）",
+    "  2. 全体のテストのコマンドを実行する（build input --tests に渡したもの。--tests で上書きできる）",
+    "  3. --build のビルドの、基準ごとの確認の記録を検査する（build criteria --check と同じ）",
+    "  4. --since からの差分で、セキュリティ専任のレビューが要るかを判定する（diff facts --format security と同じ）",
+    "",
+    "  commit            いまの HEAD",
+    "  passed            2 と 3 がどちらも通ったか（1 のコミットに失敗したときも false）",
+    "  failure           落ちたときの、失敗が分かる部分（失敗の印のある行からの数行と、出力の末尾）。全文は .tmp/hikyaku-check-<作業単位>.log",
+    "  securityRequired  専任のレビューが要るか。判定できなければ true",
+    "  securityEvidence  当たった区分と場所",
+    "",
+    "テストが落ちても終了コードは 0 です（成否は passed で返す）。引数や控えが足りないときだけ、エラーで終わります。",
+    "--dry-run は、コミットするファイルと実行するコマンドを示すだけで、何も実行しません。",
+  ].join("\n"),
+  run: async ({ args, operands }) => {
+    const { phase, scope } = target(args, operands);
+    const { repoRoot } = scope.config;
+    const unit = criteriaUnit(phase, scope.context);
+    const planned = plannedCriteria(repoRoot, phase, scope.context);
+    const ids = splitList(flagString(args, "build") ?? "").map((id) => id.trim()).filter((id) => id !== "");
+    if (ids.length === 0) throw new HikyakuError("--build に、検証する段のビルドを指定してください", "例: --build B2,B3");
+    const unknown = ids.filter((id) => !planned.has(id));
+    if (unknown.length > 0) throw new HikyakuError(`設計に無いビルドです: ${unknown.join(", ")}`, `使用できる値: ${[...planned.keys()].join(" | ")}`);
+    const since = flagString(args, "since");
+    if (since === undefined || !/^[0-9a-f]{7,64}$/.test(since)) throw new HikyakuError("--since に、段の前のコミット ID を指定してください");
+    const tests = flagString(args, "tests")?.trim() || readBuildRun(repoRoot, unit)?.args.tests;
+    if (tests === undefined || tests === "") throw new HikyakuError("全体のテストのコマンドが分かりません", "build input --tests … でビルドの入力を作るか、--tests で渡してください。");
+    const message = flagString(args, "message")?.trim() || `${unit} のビルド（${ids.join(", ")}）`;
+    const files = [...new Set((await readStdin()).split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== ""))];
+    const log = buildCheckLog(unit);
+    if (flagBoolean(args, "dry-run")) {
+      emit({ dryRun: true, commit: files, message, tests, builds: ids, since, log }, () =>
+        [`コミットします（--dry-run）: ${files.length === 0 ? "なし" : files.join(", ")}`, `実行します: ${tests}`, `検査します: ${ids.join(", ")} の基準の記録、${since} からの差分のセキュリティの判定`].join("\n"));
+      return;
+    }
+    addGitExclude(repoRoot, BUILD_CHECK_EXCLUDE_LINE);
+    const commit = commitFiles(repoRoot, files, message);
+    const ran = runTests(repoRoot, tests, log);
+    const defined = [...new Set([...planned.values()].flat())];
+    const expected = defined.filter((id) => ids.some((build) => planned.get(build)?.includes(id)));
+    // 短いもの（コミットと基準の記録の問題）を先に置く。Workflow は長い failure の後ろを残して切るので、テストの抜き出しを残りの長さに収める
+    const failures = [...(commit.problem === undefined ? [] : [commit.problem]), ...criteriaCheck(repoRoot, unit, planned, ids, expected, readCriteria(repoRoot, unit, ids)).problems];
+    if (ran.status !== 0) {
+      const room = Math.max(1200, 3600 - failures.join("\n").length);
+      failures.push(`全体のテストが落ちた（終了コード ${ran.status ?? "なし（打ち切り）"}。全文: ${log}）\n${failureExcerpt(ran.output, room)}`);
+    }
+    // 判定できなければ、要る側に倒す（専任のレビューを黙って省かない）。security_review = off はユーザーの設定なので、倒さない
+    let security: { required: boolean; evidence: string };
+    try {
+      const { unit: factUnit, directory } = factsUnit(scope, phase);
+      const facts = await collectDiffFacts({ config: scope.config, phase: factUnit, buildDirectory: directory, cycleDirectory: scope.context?.directory ?? directory, base: { name: since, ref: since }, notices: [] });
+      const judged = await judgeSecurity(scope.config, phase === "through" ? directory : undefined, facts);
+      security = { required: judged.required, evidence: JSON.stringify(judged.signals) };
+    } catch (error) {
+      security = { required: scope.config.securityReview !== "off", evidence: `判定できなかった: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    const result: BuildCheck = {
+      commit: gitLiteral(repoRoot, ["rev-parse", "HEAD"]).output,
+      passed: failures.length === 0,
+      failure: failures.join("\n"),
+      securityRequired: security.required,
+      securityEvidence: security.evidence,
+    };
+    process.stdout.write(`${JSON.stringify(result)}\n`);
   },
 });
 

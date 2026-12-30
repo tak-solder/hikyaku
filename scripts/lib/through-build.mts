@@ -37,8 +37,8 @@ interface PlannedBuild {
 export interface BuildInput {
   /** 作業単位の名前（コミットの要約に使う） */
   unit: string;
-  /** 基準ごとの確認の記録（build criteria）と、差分の事実（diff facts）のコマンド。後ろにオプションだけを足して使う */
-  commands: { criteria: string; facts: string };
+  /** 基準ごとの確認の記録（build criteria）・差分の事実（diff facts）・段の終わりの検証（build check）のコマンド。後ろにオプションだけを足して使う */
+  commands: { criteria: string; facts: string; check: string };
   base: string;
   tests: string;
   /** 止まった理由への答えの本文を控えるファイル。args の answers には動きと番号だけを載せる */
@@ -147,7 +147,7 @@ function common(options: BuildOptions, unit: string, operand: string): Pick<Buil
   return {
     unit,
     answersFile: buildRunFile(unit),
-    commands: { criteria: `${options.cli} build criteria ${operand}`, facts: `${options.cli} diff facts ${operand}` },
+    commands: { criteria: `${options.cli} build criteria ${operand}`, facts: `${options.cli} diff facts ${operand}`, check: `${options.cli} build check ${operand}` },
     base: options.base,
     tests: options.tests,
     ...(options.security ? { security: true as const } : {}),
