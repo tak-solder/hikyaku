@@ -24,6 +24,12 @@ export const PROGRESS_FILE = "progress.jsonl";
 /** コミットしない記録（publish）。git の除外に入れる */
 const LOCAL_PROGRESS_FILE = "progress.local.jsonl";
 
+/**
+ * 作業中の控えの置き場。まるごと git の除外に入れる。Hikyaku が置くファイルの形だけを除外していると、メインのセッションが
+ * 自分で置いた下書き（.tmp/g10-draft.md など）が git add -A でコミットに入る（試験走行で起きた）
+ */
+export const TMP_EXCLUDE_LINE = "/.tmp/";
+
 export type StepResult = "done" | "skipped" | "approved" | "rejected" | "failed";
 export const STEP_RESULTS: StepResult[] = ["done", "skipped", "approved", "rejected", "failed"];
 /** 以前の版の記録にある結果（セッションの切り替え）。読むだけで、報告はできない。完了にも失敗にも数えない */

@@ -16,6 +16,7 @@ import {
   lintManual,
   MANUAL_LIMIT,
   MANUAL_TOTAL_LIMIT,
+  SKILL_LIMIT,
   type SkillSteps,
   type StepContext,
   type StepDefinition,
@@ -157,10 +158,14 @@ test("step lint: 手順書の大きさはファイルごとに1回だけ報告�
   const many: StepDefinition[] = ["a", "b", "c", "d"].map((id) => ({ id, kind: "run", title: "t" }));
   const total = lintManual(
     { steps: many, manual: Object.fromEntries(many.map(({ id }) => [id, `x/references/${id}.md`])) },
-    (path) => (path === "x/SKILL.md" ? part : `## ${path.slice("x/references/".length, -3)}\n${part}`),
+    (path) => (path === "x/SKILL.md" ? "x".repeat(SKILL_LIMIT - 100) : `## ${path.slice("x/references/".length, -3)}\n${part}`),
   );
   assert.equal(total.length, 1, total.join("\n"));
   assert.match(total[0] ?? "", new RegExp(`x/SKILL\\.md と段階ごとの手順書の合計が \\d+ バイトです（上限は ${MANUAL_TOTAL_LIMIT}）`));
+
+  // SKILL.md は、段階ごとの手順書より小さい上限で見る（圧縮のあとに付け直されるのは先頭だけ）
+  const skillOnly = lintManual({ steps: [{ id: "a", kind: "run", title: "t" }], manual: { a: "x/references/a.md" } }, (path) => (path === "x/SKILL.md" ? "x".repeat(SKILL_LIMIT + 1) : "## a\n"));
+  assert.deepEqual(skillOnly, [`skills/x/SKILL.md が ${SKILL_LIMIT + 1} バイトです（SKILL.mdの上限は ${SKILL_LIMIT}）`]);
 
   // 節が無い・ファイルが無い
   assert.deepEqual(lintManual({ steps: [{ id: "a", kind: "run", title: "t" }], manual: { a: "x/references/none.md" } }, () => undefined), ["skills/x/references/none.md に a の節（## a）がありません"]);

@@ -18,6 +18,8 @@ import { declarationArgs } from "../premises.mts";
 import type { ProgressEvent } from "../progress.mts";
 import { docChanges } from "../promotions.mts";
 import { acceptanceProblem, designFit, extraDocumentsProblem, plannedBefore, storiesProblem, type DesignFit } from "../through.mts";
+import { planBuilds, wavesLine, type BuildPlan } from "../through-build.mts";
+import { HikyakuError } from "../errors.mts";
 import { docReviewProblem } from "../doc-review.mts";
 import { designConsent, type DesignContext } from "./design-consent.mts";
 import { currentEvents, type SkillSteps, type StepContext } from "./engine.mts";
@@ -89,6 +91,49 @@ function pendingConsent(ctx: StepContext): Pending {
   return result;
 }
 
+/** 設計から決まるビルドと段。読めない・割り当てが足りないなら、理由（design の done を受け付けない） */
+function buildPlan(ctx: StepContext): BuildPlan | string {
+  if (ctx.cycle === undefined) return "サイクルを決められません";
+  try {
+    return planBuilds(ctx.config, ctx.cycle);
+  } catch (error) {
+    if (!(error instanceof HikyakuError)) throw error;
+    return [error.message, ...(error.hint === undefined ? [] : [error.hint])].join("。");
+  }
+}
+
+/**
+ * design の done に添える、ビルドの段の並び。段と直列にした組が build input で初めて見えると、G4 のあとで、組み直す機会が無い（#196）。
+ * 組み直すかは設計した側（LLM）が決める
+ */
+function waveReport(ctx: StepContext): string[] {
+  const plan = buildPlan(ctx);
+  if (typeof plan === "string" || plan.builds.length < 2) return [];
+  const serial = plan.waves.every((wave) => wave.length === 1);
+  return [
+    `ビルドの段: ${wavesLine(plan.waves)}（${plan.builds.length} ビルド・${plan.waves.length} 段。段の中は並行）`,
+    ...plan.notices.map((notice) => `  ${notice}`),
+    ...heavyTail(plan),
+    serial
+      ? "並行に進むビルドがありません。「触る」を狭める・共有物を骨組みのビルドに寄せる・要らない「依存」を外すと並べられるなら、「ビルド」の節を組み直して design を done で報告し直す（組み直すかは決めてよい）"
+      : "段を減らせるなら、「ビルド」の節を組み直して design を done で報告し直す（組み直すかは決めてよい）",
+  ];
+}
+
+/**
+ * 最後の段の1体が、基準の半分より多くを受け持つとき。並行になるのが下のレイヤーだけで、いちばん重い層が直列の1ビルドに集まっている
+ * （試験走行では、5ビルドのうち最後の1つが基準 41 件中 40 件を持ち、稼働の半分を超えた）。分け直すかは設計した側が決める
+ */
+function heavyTail(plan: BuildPlan): string[] {
+  const last = plan.waves.at(-1) ?? [];
+  const tail = last.length === 1 ? plan.builds.find((build) => build.id === last[0]) : undefined;
+  const total = new Set(plan.builds.flatMap((build) => build.criteria)).size;
+  if (tail === undefined || plan.builds.length < 3 || tail.criteria.length * 2 <= total) return [];
+  return [
+    `  最後の ${tail.id} が、基準 ${total} 件のうち ${tail.criteria.length} 件を1体で受け持つ。全機能が書き足すファイル（経路の表・入力の検査など）を骨組みが機能ごとのファイルに分ければ、機能ごとのビルドが最上位のレイヤーまで作り、基準を持って並べられる（最後に残すのは、つなぐ仕事と計測だけ）`,
+  ];
+}
+
 /** 段階ごとの手順書（skills/ からのパス） */
 function manualOf(stage: string, steps: string[]): Record<string, string> {
   return Object.fromEntries(steps.map((step) => [step, `cycle/references/${stage}.md`]));
@@ -132,6 +177,12 @@ export const THROUGH_STEPS: SkillSteps = {
       kind: "run",
       title: "設計（調査・ユーザーへの問い・design-delta.md）",
       produces: ["design/design-delta.md"],
+      // 「ビルド」の節を読めない・基準の割り当てが足りない設計を、G4 の前に止める（build input で初めて分かると、同意を取り直すことになる）
+      accepts: (ctx) => {
+        const plan = buildPlan(ctx);
+        return typeof plan === "string" ? plan : undefined;
+      },
+      reports: waveReport,
       // 設計が照らす宣言。無ければ「なし」（G4 が要るかは、報告のあとにスクリプトが判定する）
       args: (ctx) => ({
         app: ctx.config.app === undefined ? "なし" : { ...ctx.config.app.axes, areas: ctx.config.app.areas },

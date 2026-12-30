@@ -385,7 +385,7 @@ register({
         const lines = [`サイクル ${context.name}: 未決 ${summary.open.length} 件（期限が来た・過ぎた ${summary.due.length} 件）`];
         for (const item of summary.open) lines.push(`  ${itemLine(item)}`);
         for (const item of summary.rejected) lines.push(`  未解決の退け ${item.open.id}: ${item.open.summary}`);
-        if (all) lines.push("", `決まったこと ${decided.length} 件`, ...decided.map((item) => `  ${item.open.ask ?? item.open.id} ${item.open.summary}: ${(item.latest?.input ?? item.latest?.reason ?? "").replace(/\s*\n\s*/g, " ")}`));
+        if (all) lines.push("", `決まったこと ${decided.length} 件`, ...decided.map((item) => `  ${item.open.ask ?? item.open.id} ${item.open.summary}: ${(item.latest?.input ?? item.latest?.reason ?? "").replace(/\s*\n\s*/g, " ")}${item.latest === undefined || item.latest.by === "user" ? "" : `（決めた人: ${whoLabel(item.latest.by)}）`}`));
         if (ledger.orphans.length > 0) {
           lines.push(`  ! 事項がこのツリーに無い決定: ${ledger.orphans.map((record) => record.id).join(", ")}`);
         }

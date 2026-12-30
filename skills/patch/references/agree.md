@@ -77,9 +77,9 @@
 合意の記録が失われないように、作る前に Draft PR にする。以後、合意の正は PR の本文。
 
 ```bash
-git add -A && git commit -qm "<依頼の要約>: 合意を記録する" && git push -qu origin HEAD
+git add <記録のディレクトリ（patch start の unitDirectory）> && git commit -qm "<依頼の要約>: 合意を記録する" && git push -qu origin HEAD
 HK pr create U --body-file <draft> --build-title "<依頼の要約>" --json
-<directive の「報告」のコマンド> done --pr <URL> && git add -A && git commit -qm "PR を記録する"
+<directive の「報告」のコマンド> done --pr <URL> && git add <記録のディレクトリ> && git commit -qm "PR を記録する"
 ```
 
 すでに Draft PR があれば（合意を取り直した回）同じ PR が返る。本文は `HK pr update-body --pr <URL> --body-file <draft>` で直す。

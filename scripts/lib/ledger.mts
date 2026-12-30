@@ -5,7 +5,8 @@
  *
  *   open    事項。あとの段でユーザーが決めること（question。ledger open）、異議（objection。ledger object）、
  *           questions.md の答え（question / risk）と同意のゲートの承認（consent）（step report が写す。question-answers.mts）
- *   decide  決定（decided / consented / rejected / resolved）。決めるのはユーザーだけ
+ *   decide  決定（decided / consented / rejected / resolved）。決めるのはユーザー。ビルドが止まった理由に AI が尋ねずに
+ *           答えたもの（questions.md の `**AI の答え**`）だけ、by=ai で写す（失うものの無い decided に限る）
  *
  * 事項と決定は ID で結び、状態（決まったか・期限が来たか）は記録と progress.jsonl から毎回導く。
  * 状態を表す欄は持たない。同じ ID の2回目の open はエラー（決める人を変えるレコードは無い）。
@@ -50,8 +51,13 @@ export const HARMS: Harm[] = ["高", "中"];
  */
 export const OBJECTION_DECISIONS: Decision[] = ["consented", "decided"];
 
-/** 「誰が」。書けるのは user だけ。以前の記録には ai:<フェーズ> と supervisor もある（読むだけ） */
-type Who = "user" | LegacyWho;
+/**
+ * 「誰が」。ledger のコマンドが書けるのは user だけ。ai は、ビルドが止まった理由に AI が尋ねずに答えたもの（questions.md の
+ * `**AI の答え**`）で、question-answers.mts だけが書く。ユーザーの決定にも同意にも数えない（consentDecided）。
+ * 以前の記録には ai:<フェーズ> と supervisor もある（読むだけ）
+ */
+const AI = "ai";
+type Who = "user" | typeof AI | LegacyWho;
 
 export interface OpenRecord {
   record: "open";
@@ -143,7 +149,7 @@ function isRecord(value: unknown): value is LedgerRecord {
 // 誰が
 
 export function whoLabel(who: string): string {
-  return who === "user" ? "ユーザー" : legacyWhoLabel(who) ?? who;
+  return who === "user" ? "ユーザー" : who === AI ? "AI" : legacyWhoLabel(who) ?? who;
 }
 
 /** 決めるのはユーザーだけで、ユーザーの答え（input）が要る */

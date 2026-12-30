@@ -3,20 +3,27 @@
 import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
 import { isPatchPhase, type Phase } from "../lib/branch.mts";
 import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseRecordLines, readCriteria, readNotes, recordCriteria, unmetShapeProblems, unreported } from "../lib/criteria-record.mts";
+import { BUILD_CHECK_EXCLUDE_LINE, buildCheckLog, commitFiles, failureExcerpt, gitLiteral, runTests, type BuildCheck } from "../lib/build-check.mts";
 import { BUILD_RUN_EXCLUDE_LINE, buildRunFile, compactAnswers, findRunId, parseAnswers, readBuildRun, writeBuildRun, type BuildRun } from "../lib/build-run.mts";
+import { appendMark, BUILD_MARKS_EXCLUDE_LINE, buildTiming, formatDuration, markTiming, recordsUnreadable, type AgentTiming, type BuildTiming, type MarkTiming } from "../lib/build-timing.mts";
+import { collectDiffFacts, factsUnit } from "../lib/diff-facts.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
 import { gitSync } from "../lib/git.mts";
 import { emit } from "../lib/output.mts";
-import { addGitExclude } from "../lib/progress.mts";
-import { answeredNumbers, syncAnswers } from "../lib/question-answers.mts";
+import { patchUnitDirectory } from "../lib/patch.mts";
+import { addGitExclude, readProgress } from "../lib/progress.mts";
+import { aiLosses, cycleQuestions, syncAnswers } from "../lib/question-answers.mts";
 import { register } from "../lib/registry.mts";
+import { judgeSecurity } from "../lib/security-signals.mts";
 import { CURRENT_SESSION_VARIABLE } from "../lib/session.mts";
 import { pluginVersion } from "../lib/paths.mts";
 import { splitList } from "../lib/rules.mts";
 import { requirePhase, resolvePrBase, scopeFor, type Scope } from "../lib/scope.mts";
 import { readStdin } from "../lib/stdin.mts";
 import { CLI } from "../lib/steps/directive.mts";
-import { buildInput, criteriaUnit, estimateAgents, patchBuildInput, plannedCriteria } from "../lib/through-build.mts";
+import { buildInput, criteriaUnit, estimateAgents, patchBuildInput, planBuilds, plannedCriteria, wavesLine } from "../lib/through-build.mts";
+import { formatK } from "../lib/tokens.mts";
+import { join } from "node:path";
 import type { CycleContext } from "../lib/workspace.mts";
 
 /** 対象の作業単位。通し実行か patch */
@@ -52,6 +59,8 @@ register({
     "  --continuing  前の実行を再開できないとき（別のセッションなど）。作業ツリーにある変更の続きから始める",
     "",
     "  --answer      止まった理由への答えを控えに足し、再開で渡す answers（動きと番号だけ。本文は控えを作業役が読む）と Run ID を出す（\"B1:レビュー=fix:Q13 の答えに沿う\"）",
+    "                サイクルでは、番号は questions.md に答えのあるものに限る。`**AI の答え**`（尋ねずに決めた答え）の番号は同意の在処にならず、",
+    "                「失うもの」のある AI の答えがあれば受け付けない（ユーザーに尋ねて `**回答**` に書き直す）。accept は、ユーザーの答えの番号を指していなければ受け付けない",
     "  --resume      起動したときの args と、ここまでの答えと、Run ID を出す（文脈の圧縮や中断のあとに、同じ入力で再開するため）",
     "",
     "起動の入力は .tmp/ に控えます。始めたビルドの控えがあるとき（実行が見つかる・基準のコミットから進んでいてビルドの記録がある・答えがある）に作り直そうとすると、",
@@ -70,17 +79,41 @@ register({
     if (flagBoolean(args, "resume") || answer !== undefined) {
       if (saved === undefined) throw new HikyakuError("起動したビルドの入力の控えがありません", "build input --tests … --continuing で、作業ツリーの続きから始めてください。");
       const run: BuildRun = { args: saved.args, answers: { ...saved.answers, ...(answer === undefined ? {} : parseAnswers(answer)) } };
-      if (answer !== undefined && phase === "through" && scope.context !== undefined) {
-        const known = answeredNumbers(scope.context.directory);
+      // サイクルでは、同意の在処になる問いの番号は、ユーザーの答え（`**回答**`）のあるものだけ。AI の答えの番号は載せない
+      const questions = phase === "through" && scope.context !== undefined ? cycleQuestions(scope.context.directory) : undefined;
+      if (answer !== undefined && questions !== undefined) {
+        const known = questions.map((question) => question.id);
         const missing = [...new Set(Object.values(parseAnswers(answer)).flatMap(({ text }) => text.match(/Q\d+/g) ?? []))].filter((number) => !known.includes(number));
-        if (missing.length > 0) throw new HikyakuError(`questions.md に答えがありません: ${missing.join(", ")}`, "ユーザーの答えを questions.md に書いてから、その番号で指してください。");
+        if (missing.length > 0) throw new HikyakuError(`questions.md に答えがありません: ${missing.join(", ")}`, "ユーザーの答えは `**回答**`、尋ねずに決めた答えは `**AI の答え**` で questions.md に書いてから、その番号で指してください。");
+        // 失うものがある選択は、ユーザーしか決められない。AI の答えのまま再開させない
+        const losing = aiLosses(questions);
+        if (losing.length > 0) {
+          throw new HikyakuError(
+            `AI の答えに「失うもの」があります: ${losing.map((question) => question.id).join(", ")}`,
+            "失うものがある選択（推奨と違う選択・リスクの受け入れ・未達）は、AI が決めずにユーザーに尋ねてください。答えを得たら `**AI の答え**` を `**回答**` に書き直します。",
+          );
+        }
+        // accept は、止まった理由（満たせない基準・通らない検証・残った高の指摘・残る危険）をそのまま受け入れる答えで、どれもユーザーが決める。
+        // 「失うもの」と書いたかという AI の申告に頼らず、ユーザーの答えを指していなければ受け付けない
+        const user = new Set(questions.filter((question) => question.by === "user").map((question) => question.id));
+        const unasked = Object.entries(parseAnswers(answer)).filter(([, { action, text }]) => action === "accept" && !(text.match(/Q\d+/g) ?? []).some((number) => user.has(number))).map(([key]) => key);
+        if (unasked.length > 0) {
+          throw new HikyakuError(
+            `accept（このまま受け入れる）に、ユーザーの答えがありません: ${unasked.join(", ")}`,
+            "受け入れるかはユーザーが決めます。尋ねて、答えを questions.md の `**回答**` に（受け入れたことになる中身は `**失うもの**` に）書き、その番号で指してください。すでに同じことに同意した答えがあれば、その番号を指します。",
+          );
+        }
       }
       if (answer !== undefined && !dryRun) {
         writeBuildRun(repoRoot, unit, run);
         if (phase === "through" && scope.context !== undefined) syncAnswers(scope.context.directory, { step: "build", session: process.env[CURRENT_SESSION_VARIABLE], hikyaku: pluginVersion() });
       }
       const runId = findRunId(run);
-      const input = { ...run.args, ...(Object.keys(run.answers).length === 0 ? {} : { answers: compactAnswers(run.answers) }) };
+      const answeredBy = questions === undefined ? undefined : {
+        consented: new Set(questions.filter((question) => question.by === "user").map((question) => question.id)),
+        ai: questions.filter((question) => question.by === "ai").map((question) => question.id),
+      };
+      const input = { ...run.args, ...(Object.keys(run.answers).length === 0 ? {} : { answers: compactAnswers(run.answers, answeredBy) }) };
       emit({ workflow: "hikyaku:build", resumeFromRunId: runId ?? null, args: input, dryRun }, () => [
         `resumeFromRunId: ${runId ?? "（見つかりません。起動の結果か完了の通知にある Run ID を使う）"}`,
         ...(answer === undefined
@@ -115,20 +148,24 @@ register({
     if (base === undefined || base === "") throw new HikyakuError("差分の基準のコミットを決められません", "企画と設計をコミットしてから実行してください。");
     const security = flagBoolean(args, "security") || scope.config.securityReview === "on";
     if (flagBoolean(args, "security") && scope.config.securityReview === "off") throw new HikyakuError("security_review = off のサイクルでは --security を使えません", "ユーザーの設定なので、専任のレビューが要ると思えばユーザーに尋ねてください。");
-    const options = { cli: CLI, base, tests, rules: splitList(flagString(args, "rules") ?? ""), security, continuing };
+    // 実行の記録を読めない環境でだけ、エージェントに開始と終了の印を記録させる（所要を導く代わりの手。条件はここで決め、LLM には選ばせない）
+    const unreadable = recordsUnreadable(process.env);
+    const options = { cli: CLI, base, tests, rules: splitList(flagString(args, "rules") ?? ""), security, continuing, marks: unreadable !== undefined };
     const { input, notices } = phase === "through"
       ? buildInput(scope.config, scope.context as CycleContext, options)
       : { input: patchBuildInput(scope.config, phase, "合意した変更を作る", { ...options, places: flagString(args, "places") }), notices: [] };
     if (!dryRun) {
       addGitExclude(repoRoot, BUILD_RUN_EXCLUDE_LINE);
+      if (unreadable !== undefined) addGitExclude(repoRoot, BUILD_MARKS_EXCLUDE_LINE);
       writeBuildRun(repoRoot, unit, { args: input, answers: {} });
     }
+    if (unreadable !== undefined) notices.push(`実行の記録を読めないので（${unreadable}）、エージェントに開始と終了の印を記録させる（build timing が読む）`);
     const agents = estimateAgents(input.waves, security);
     const limit = scope.config.agents.buildLimit;
     const confirm = limit !== undefined && agents.most > limit;
     emit({ workflow: "hikyaku:build", args: input, agents, confirm, notices }, () =>
       [
-        `段: ${input.waves.map((wave) => wave.join(" + ")).join(" → ")}`,
+        `段: ${wavesLine(input.waves)}`,
         `エージェント: 指摘が無ければ ${agents.usual} 体、多くて ${agents.most} 体ほど`,
         confirm
           ? `[agents] build_limit（${limit} 体）を超えうるので、始める前にユーザーに尋ねる`
@@ -196,12 +233,231 @@ register({
       emit({ criteria: Object.fromEntries(records), notes }, () => (records.size + notes.length === 0 ? "記録はありません" : [...[...records].map(([id, text]) => `${id}: ${text}`), ...notes].join("\n")));
       return;
     }
-    const silent = unreported(repoRoot, unit, ids.length === 0 ? [...planned.keys()] : ids);
-    const problems = [...criteriaProblems(repoRoot, expected, records), ...(silent.length === 0 ? [] : [`違えた点の報告がありません（無ければ「違えた点: なし」）: ${silent.join(", ")}`])];
-    const open = expected.filter((id) => isOpen(records.get(id) ?? ""));
+    const { problems, open } = criteriaCheck(repoRoot, unit, planned, ids, expected, records);
     emit({ ok: problems.length === 0, problems, open }, () =>
       [...problems, `記録: ${expected.filter((id) => records.has(id)).length} / ${expected.length} 件${notes.length === 0 ? "" : `。違えた点・直さなかった指摘 ${notes.length} 件（--notes）`}`, ...open.map((id) => `確かめていない: ${id}: ${records.get(id)}`)].join("\n"),
     );
     if (problems.length > 0) throw new ValidationError(problems);
   },
 });
+
+/** 担当の基準に記録があり、指しているファイルが在り、違えた点が報告されているか（build criteria --check と build check が使う） */
+function criteriaCheck(repoRoot: string, unit: string, planned: Map<string, string[]>, ids: string[], expected: string[], records: Map<string, string>): { problems: string[]; open: string[] } {
+  const silent = unreported(repoRoot, unit, ids.length === 0 ? [...planned.keys()] : ids);
+  const problems = [...criteriaProblems(repoRoot, expected, records), ...(silent.length === 0 ? [] : [`違えた点の報告がありません（無ければ「違えた点: なし」）: ${silent.join(", ")}`])];
+  return { problems, open: expected.filter((id) => isOpen(records.get(id) ?? "")) };
+}
+
+register({
+  name: "build check",
+  summary: "ビルドの段の終わりの検証を1回で行う: 渡されたファイルのコミット・全体のテスト・基準の記録の検査・セキュリティ専任が要るかの判定",
+  usage: "hikyaku build check <through|patch-YYYYMM-slug> [<cycle>] --build <B1,...> --since <コミット> [--message <コミットの要約>] [--tests <コマンド>] [--dry-run] [--root <path>]",
+  options: ["build", "since", "message", "tests"],
+  maxOperands: 2,
+  writes: true,
+  details: [
+    "Workflow（hikyaku:build）の検証役（build-checker）が実行します。次を順に行い、結果を1行の JSON で返します。",
+    "",
+    "  1. 標準入力のファイル（1行に1つ。リポジトリルートから）だけをコミットする。無ければ何もコミットしない（作業ツリーの全部はステージしない）",
+    "  2. 全体のテストのコマンドを実行する（build input --tests に渡したもの。--tests で上書きできる）",
+    "  3. --build のビルドの、基準ごとの確認の記録を検査する（build criteria --check と同じ）",
+    "  4. --since からの差分で、セキュリティ専任のレビューが要るかを判定する（diff facts --format security と同じ）",
+    "",
+    "  commit            いまの HEAD",
+    "  passed            2 と 3 がどちらも通ったか（1 のコミットに失敗したときも false）",
+    "  failure           落ちたときの、失敗が分かる部分（失敗の印のある行からの数行と、出力の末尾）。全文は .tmp/hikyaku-check-<作業単位>.log",
+    "  securityRequired  専任のレビューが要るか。判定できなければ true",
+    "  securityEvidence  当たった区分と場所",
+    "",
+    "テストが落ちても終了コードは 0 です（成否は passed で返す）。引数や控えが足りないときだけ、エラーで終わります。",
+    "--dry-run は、コミットするファイルと実行するコマンドを示すだけで、何も実行しません。",
+  ].join("\n"),
+  run: async ({ args, operands }) => {
+    const { phase, scope } = target(args, operands);
+    const { repoRoot } = scope.config;
+    const unit = criteriaUnit(phase, scope.context);
+    const planned = plannedCriteria(repoRoot, phase, scope.context);
+    const ids = splitList(flagString(args, "build") ?? "").map((id) => id.trim()).filter((id) => id !== "");
+    if (ids.length === 0) throw new HikyakuError("--build に、検証する段のビルドを指定してください", "例: --build B2,B3");
+    const unknown = ids.filter((id) => !planned.has(id));
+    if (unknown.length > 0) throw new HikyakuError(`設計に無いビルドです: ${unknown.join(", ")}`, `使用できる値: ${[...planned.keys()].join(" | ")}`);
+    const since = flagString(args, "since");
+    if (since === undefined || !/^[0-9a-f]{7,64}$/.test(since)) throw new HikyakuError("--since に、段の前のコミット ID を指定してください");
+    const tests = flagString(args, "tests")?.trim() || readBuildRun(repoRoot, unit)?.args.tests;
+    if (tests === undefined || tests === "") throw new HikyakuError("全体のテストのコマンドが分かりません", "build input --tests … でビルドの入力を作るか、--tests で渡してください。");
+    const message = flagString(args, "message")?.trim() || `${unit} のビルド（${ids.join(", ")}）`;
+    const files = [...new Set((await readStdin()).split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== ""))];
+    const log = buildCheckLog(unit);
+    if (flagBoolean(args, "dry-run")) {
+      emit({ dryRun: true, commit: files, message, tests, builds: ids, since, log }, () =>
+        [`コミットします（--dry-run）: ${files.length === 0 ? "なし" : files.join(", ")}`, `実行します: ${tests}`, `検査します: ${ids.join(", ")} の基準の記録、${since} からの差分のセキュリティの判定`].join("\n"));
+      return;
+    }
+    addGitExclude(repoRoot, BUILD_CHECK_EXCLUDE_LINE);
+    const commit = commitFiles(repoRoot, files, message);
+    const ran = runTests(repoRoot, tests, log);
+    const defined = [...new Set([...planned.values()].flat())];
+    const expected = defined.filter((id) => ids.some((build) => planned.get(build)?.includes(id)));
+    // 短いもの（コミットと基準の記録の問題）を先に置く。Workflow は長い failure の後ろを残して切るので、テストの抜き出しを残りの長さに収める
+    const failures = [...(commit.problem === undefined ? [] : [commit.problem]), ...criteriaCheck(repoRoot, unit, planned, ids, expected, readCriteria(repoRoot, unit, ids)).problems];
+    if (ran.status !== 0) {
+      const room = Math.max(1200, 3600 - failures.join("\n").length);
+      failures.push(`全体のテストが落ちた（終了コード ${ran.status ?? "なし（打ち切り）"}。全文: ${log}）\n${failureExcerpt(ran.output, room)}`);
+    }
+    // 判定できなければ、要る側に倒す（専任のレビューを黙って省かない）。security_review = off はユーザーの設定なので、倒さない
+    let security: { required: boolean; evidence: string };
+    try {
+      const { unit: factUnit, directory } = factsUnit(scope, phase);
+      const facts = await collectDiffFacts({ config: scope.config, phase: factUnit, buildDirectory: directory, cycleDirectory: scope.context?.directory ?? directory, base: { name: since, ref: since }, notices: [] });
+      const judged = await judgeSecurity(scope.config, phase === "through" ? directory : undefined, facts);
+      security = { required: judged.required, evidence: JSON.stringify(judged.signals) };
+    } catch (error) {
+      security = { required: scope.config.securityReview !== "off", evidence: `判定できなかった: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    const result: BuildCheck = {
+      commit: gitLiteral(repoRoot, ["rev-parse", "HEAD"]).output,
+      passed: failures.length === 0,
+      failure: failures.join("\n"),
+      securityRequired: security.required,
+      securityEvidence: security.evidence,
+    };
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+  },
+});
+
+/** その作業単位の、設計（patch は scope）の報告に添えた見込み（--peak）のうち最後のもの */
+function estimatedPeak(phase: Phase, scope: Scope): number | undefined {
+  const directory = phase === "through" ? scope.context?.directory : join(scope.config.hikyakuRoot, patchUnitDirectory(phase) as string);
+  if (directory === undefined) return undefined;
+  try {
+    return readProgress(directory).findLast((event) => event.peak !== undefined && event.result === "done")?.peak;
+  } catch {
+    return undefined;
+  }
+}
+
+const who = (agent: Pick<AgentTiming, "kind" | "builds" | "nth" | "retry">): string =>
+  `${agent.kind}${agent.builds.length === 0 ? "" : ` ${agent.builds.join(", ")}`}${agent.nth > 1 ? `（${agent.nth}回目）` : ""}${agent.retry ? "（やり直し）" : ""}`;
+
+function renderTiming(timing: BuildTiming, context: { estimate: number | undefined; limit: number }): string {
+  const { totals } = timing;
+  const peakOf = timing.agents.find((agent) => agent.contextPeak !== null && agent.contextPeak === totals.contextMax);
+  const lines = [
+    `作業単位: ${timing.unit}（実行 ${timing.runs.map((run) => `${run.runId}${run.launches === null ? "" : `・起動 ${run.launches} 回`}`).join(" / ")}）`,
+    `全体: ${formatDuration(totals.wallMs)}（エージェントが動いていた ${formatDuration(totals.agentsMs)} / 停止 ${formatDuration(totals.stopsMs)} / エージェントのあいだ ${formatDuration(totals.betweenMs)}）`,
+    `テストのコマンド: ${totals.testRuns} 回・計 ${formatDuration(totals.testsMs)}　終わらなかった ${totals.unfinished} 体　やり直し ${totals.retries} 回　文脈の圧縮 ${totals.compactions} 回`,
+    `文脈: 設計の見込み ${formatK(context.estimate)} / 上限 ${formatK(context.limit)} / 実績の最大 ${totals.contextMax === null ? "—" : `${formatK(totals.contextMax)}${peakOf === undefined ? "" : `（${who(peakOf)}）`}`}`,
+    "",
+    "エージェント（始めた順。所要 = テストのコマンド + ほかのコマンド + 残り（読む・考える・書く））",
+    ...timing.agents.map((agent) => [
+      `- ${who(agent)}: ${formatDuration(agent.durationMs)}`,
+      `テスト ${agent.tests.count} 回 ${formatDuration(agent.tests.ms)}`,
+      `ほかのコマンド ${agent.commands.count} 回 ${formatDuration(agent.commands.ms)}`,
+      `残り ${formatDuration(agent.restMs)}`,
+      ...(agent.firstWriteMs === null ? [] : [`最初の書き込みまで ${formatDuration(agent.firstWriteMs)}`]),
+      `文脈 ${agent.contextPeak === null ? "—" : formatK(agent.contextPeak)}`,
+      ...(agent.compactions === 0 ? [] : [`圧縮 ${agent.compactions} 回`]),
+      ...(agent.gapBeforeMs < 1000 ? [] : [`前のエージェントから ${formatDuration(agent.gapBeforeMs)}`]),
+      ...(agent.finished === false ? ["終わらなかった"] : []),
+    ].join(" / ")),
+  ];
+  if (timing.stops !== null && timing.stops.length > 0) {
+    lines.push("", "停止（止まってから、次のエージェントが始まるまで）");
+    timing.stops.forEach((stop, index) => lines.push(`- ${index + 1}: ${formatDuration(stop.totalMs)}（ユーザーの答えを待った ${formatDuration(stop.userWaitMs)} / メインが処理した ${formatDuration(stop.mainMs)}）`));
+  }
+  if (timing.findings.length > 0) {
+    lines.push("", "指摘の数（重要度ごと）");
+    for (const finding of timing.findings) lines.push(`- ${finding.kind} ${finding.builds.join(", ")}: 高 ${finding.高} / 中 ${finding.中} / 低 ${finding.低}${finding.未達 === 0 ? "" : ` / 未達の基準 ${finding.未達}`}`);
+  }
+  for (const notice of timing.notices) lines.push("", `注意: ${notice}`);
+  return lines.join("\n");
+}
+
+function renderMarks(timing: MarkTiming): string {
+  return [
+    `作業単位: ${timing.unit}（印から）`,
+    `全体: ${formatDuration(timing.totals.wallMs)}（エージェントが動いていた ${formatDuration(timing.totals.agentsMs)}）　終わりの印が無い ${timing.totals.unfinished} 体`,
+    "",
+    ...timing.agents.map((agent) => `- ${who(agent)}: ${agent.durationMs === null ? "終わりの印が無い" : formatDuration(agent.durationMs)}${agent.gapBeforeMs < 1000 ? "" : ` / 前のエージェントから ${formatDuration(agent.gapBeforeMs)}`}`),
+    ...timing.notices.flatMap((notice) => ["", `注意: ${notice}`]),
+  ].join("\n");
+}
+
+register({
+  name: "build timing",
+  summary: "ビルドの所要（エージェントごとの時間・テストのコマンドの時間・停止の時間・文脈の実績）を、Claude Code が残す実行の記録から導く",
+  usage: "hikyaku build timing <through|patch-YYYYMM-slug> [<cycle>] [--session <ID>] [--run <Run ID>] | --mark <ラベル> --edge start|end [--dry-run] [--root <path>] [--json]",
+  options: ["session", "run", "mark", "edge"],
+  maxOperands: 2,
+  writes: true,
+  details: [
+    "Workflow（hikyaku:build）の実行の記録と、エージェントごとの記録を読み、次を出します。出すのは時間・回数・量だけで、",
+    "コマンドの文字列やファイルの中身は出しません。結果は保存しません（状態は記録から導く）。",
+    "",
+    "  エージェントごと   種類・ビルド・何回目か・やり直し・終わらなかったか、所要、テストのコマンドの回数と時間、ほかのコマンドの時間、",
+    "                     残り（読む・考える・書く時間）、最初の書き込みまでの時間、文脈のピーク、文脈の圧縮の回数",
+    "  あいだの時間       前のエージェントが終わってから、次が始まるまで",
+    "  停止               止まってから次のエージェントが始まるまで。ユーザーの答えを待った時間と、メインのセッションが処理した時間",
+    "  指摘の数           レビューごとの、重要度ごとの数",
+    "  文脈               設計の報告の見込み（--peak）と上限（[context] limit）と、実績の最大",
+    "",
+    "テストのコマンドは、全体のテストのコマンド（build input --tests）と、ビルドの「確かめる」の、&& で分けた各部分の先頭の2語",
+    "（`npm test`・`npx tsc` など）を含むものです。",
+    "",
+    "  --session   そのセッションの記録だけを読む（省くと、この作業単位の実行を全部のセッションから探す）",
+    "  --run       その Run ID の実行だけを読む",
+    "",
+    "記録の形は Claude Code の公開された仕様ではありません。読めないときは readable: false と理由を返し、終了コード 2 で終わります。",
+    "記録は Claude Code の保存期間（既定では 30 日）を過ぎると消えます。",
+    "",
+    "いまのセッションの記録を読めない環境では、build input が入力に marks を入れ、エージェントが開始と終了の印を記録します。",
+    "",
+    "  --mark <ラベル> --edge start|end   印を .tmp/ に1行足す（エージェントが実行する。時刻はこのコマンドが付ける）",
+    "",
+    "実行の記録が見つからず、印があるときは、印から所要だけを出します（内訳・文脈・停止の内訳は分かりません）。",
+  ].join("\n"),
+  run: ({ args, operands }) => {
+    const { phase, scope } = target(args, operands);
+    const { repoRoot } = scope.config;
+    const unit = criteriaUnit(phase, scope.context);
+    const mark = flagString(args, "mark");
+    if (mark !== undefined) {
+      const edge = flagString(args, "edge");
+      if (edge !== "start" && edge !== "end") throw new HikyakuError("--edge は start か end で指定してください");
+      const dryRun = flagBoolean(args, "dry-run");
+      if (!dryRun) {
+        addGitExclude(repoRoot, BUILD_MARKS_EXCLUDE_LINE);
+        appendMark(repoRoot, unit, mark, edge);
+      }
+      emit({ marked: { label: mark, edge }, dryRun }, () => `${dryRun ? "記録します（--dry-run）" : "記録しました"}: ${mark} ${edge}`);
+      return;
+    }
+    const tests = [...new Set((phase === "through" && scope.context !== undefined ? safePlan(() => planBuilds(scope.config, scope.context as CycleContext).builds) : []).flatMap((build) => (build.tests === undefined ? [] : [build.tests])))];
+    const timing = buildTiming({
+      unit, env: process.env, buildTests: tests, session: flagString(args, "session"), run: flagString(args, "run"),
+      hasCommit: (commit) => /^[0-9a-f]{7,64}$/.test(commit) && gitSync(repoRoot, ["cat-file", "-e", `${commit}^{commit}`]) !== undefined,
+    });
+    const context = { estimate: estimatedPeak(phase, scope), limit: scope.config.context.limit };
+    if (timing.readable) {
+      emit({ ...timing, context: { ...context, estimate: context.estimate ?? null, max: timing.totals.contextMax } }, () => renderTiming(timing, context));
+      return;
+    }
+    const marks = markTiming(repoRoot, unit);
+    if (marks !== undefined) {
+      emit({ ...marks, recordsUnreadable: timing.reason }, () => renderMarks(marks));
+      return;
+    }
+    emit({ ...timing, context: { ...context, estimate: context.estimate ?? null } }, () =>
+      [`実行の記録を読めません: ${timing.reason}`, "記録を読めない環境では、次のビルドから、build input がエージェントに開始と終了の印を記録させます（--session / --run で場所を絞ると読めることがあります）。"].join("\n"));
+    throw new ValidationError([timing.reason]);
+  },
+});
+
+/** 設計を読めなくても（閉じたあと・書きかけ）、所要は出す */
+function safePlan<T>(read: () => T[]): T[] {
+  try {
+    return read();
+  } catch {
+    return [];
+  }
+}

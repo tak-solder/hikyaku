@@ -130,6 +130,8 @@ export interface G4Brief {
   risks?: string[];
   /** ユーザーに尋ねていない、ADR に残す判断（あれば G4 は同意） */
   decisions?: string[];
+  /** いつ・誰が確かめるかをユーザーに尋ねていない、ビルドの中では確かめられない基準（あれば G4 は同意） */
+  verifications?: string[];
   boundaries: BoundaryChanges | { error: string };
   undeclaredAreas: { name: string; touched: string[] }[];
   /** 裏取りできなかった（ADR を読めない）とき false */
@@ -214,6 +216,55 @@ export function unaskedRisks(designDirectory: string): string[] {
     .map((line) => line.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, ""))
     .filter((line) => !cites(line, answered).asked);
   return [...new Set([...listed, ...inline])].map((item) => unaskedLabel(item, answered));
+}
+
+/** design-delta.md の、ビルドの中では確かめられない基準の節（形は skills/cycle/references/design.md の雛形と組） */
+export const UNVERIFIABLE_HEADING = "ビルドの中では確かめられない基準";
+/** design-delta.md の、ビルドのあいだのインターフェースの節。基準を持たないビルドの突き合わせ先（同じ雛形と、through-build.mts の planBuilds と組） */
+export const INTERFACE_HEADING = "インターフェース";
+const CRITERION_ID = /(?:US|P)-\d+\.\d+/g;
+
+/**
+ * design-delta.md の節に、中身（「なし」と括弧書きだけの行・小見出しを除く。コードブロックは中身に数える）があるか。
+ * 型やスキーマをコードブロックだけで書いた節を、空と読まない
+ */
+export function hasSectionBody(design: string, heading: string): boolean {
+  const lines = design.split(/\r?\n/);
+  const mask = fenceMask(lines);
+  let level: number | undefined;
+  return lines.some((raw, index) => {
+    if (mask[index] === true) return level !== undefined && raw.trim() !== "" && !/^\s*(`{3,}|~{3,})/.test(raw);
+    const head = /^ {0,3}(#{1,6})\s+(.*)$/.exec(raw.trimEnd());
+    if (head) {
+      const depth = (head[1] as string).length;
+      if (headingMatches(head[2] as string, heading)) level = depth;
+      else if (level !== undefined && depth <= level) level = undefined;
+      return false;
+    }
+    const text = raw.trim().replace(/^(?:[-*+]|\d+[.)])\s+/, "");
+    return level !== undefined && text !== "" && !isNone(text) && !/^（[^（）]*）$/.test(text);
+  });
+}
+
+/**
+ * 設計が「ビルドの中では確かめられない」と挙げた基準（外部のサービスの実際の出力でしか確かめられないものなど）の番号。
+ * 作業役は未確認と記録し、レビューは未達に数えない（ビルドの中で止まっても、確かめる手段が無いため。#196）
+ */
+export function unverifiableIds(design: string): string[] {
+  // 項目の先頭に並べた番号だけ（`US-3.2, US-3.3: …`）。説明の中で触れただけの基準を、未達から外さない
+  const leading = (text: string): string[] => (/^\**((?:US|P)-\d+\.\d+(?:\s*[,、・]\s*(?:US|P)-\d+\.\d+)*)/.exec(text)?.[1] ?? "").match(CRITERION_ID) ?? [];
+  return [...new Set(designEntries(design, UNVERIFIABLE_HEADING).entries.flatMap((entry) => leading(entry.text)))];
+}
+
+/**
+ * 挙げた基準のうち、いつ・誰が確かめるかを、ユーザーの答え（`Q7` など）が指していないもの。ビルドの中で確かめないと決めるのは
+ * 要件の確かめ方を変えることなので、G4 までにユーザーが決める
+ */
+export function unaskedVerifications(designDirectory: string): string[] {
+  const answered = answeredIn(designDirectory);
+  return designEntries(readIfExists(join(designDirectory, DESIGN_DELTA)) ?? "", UNVERIFIABLE_HEADING).entries
+    .filter((entry) => !askedThroughout(entry, answered))
+    .map((entry) => unaskedLabel(entryText(entry), answered));
 }
 
 /** design-delta.md の、決めたことの節（形は skills/cycle/references/design.md の雛形と組） */
@@ -374,6 +425,7 @@ export function renderG4Brief(brief: G4Brief, texts: G4Texts): string {
   if (brief.operations.length > 0) lines.push(`## ${OPERATIONS_HEADING}（同意が要る）`, "", ...brief.operations.map((item) => `- ${item}`), "");
   if (brief.risks !== undefined && brief.risks.length > 0) lines.push("## 残る危険（受け入れるかをユーザーが決める。同意が要る）", "", ...brief.risks.map((item) => `- ${item}`), "");
   if (brief.decisions !== undefined && brief.decisions.length > 0) lines.push("## ADR に残す判断（採るかをユーザーが決める。同意が要る）", "", ...brief.decisions.map((item) => `- ${item}`), "");
+  if (brief.verifications !== undefined && brief.verifications.length > 0) lines.push(`## ${UNVERIFIABLE_HEADING}（いつ・誰が確かめるかをユーザーが決める。同意が要る）`, "", ...brief.verifications.map((item) => `- ${item}`), "");
   if (!brief.verified) lines.push("! 設計の申告を裏取りできませんでした（このサイクルの ADR を読めない）。G4 は同意です", "");
   if (texts.outline !== undefined) {
     lines.push(`## 外との契約の変更（全文: ${texts.outline.path}。ユーザーにファイルで渡す）`, "", ...texts.outline.items.map((item) => `- ${item}`), "");

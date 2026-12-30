@@ -29,10 +29,23 @@ const pathOf = (repoRoot: string, unit: string): string => join(repoRoot, buildR
  */
 export const CONSENT_PLACES = /Q\d+|同意する文面|受け入れたこと/;
 
-/** Workflow の args に載せる答え。動き（fix か accept）と、本文にある同意の在処だけ */
-export function compactAnswers(answers: Record<string, BuildAnswer>): Record<string, string> {
-  return Object.fromEntries(Object.entries(answers).map(([key, { action, text }]) =>
-    [key, [action, ...new Set(text.match(new RegExp(CONSENT_PLACES.source, "g")) ?? [])].join(" ")]));
+/** answers に載せる、AI が尋ねずに決めた答えの番号のキー（答えのキーではない）。workflows/build.js の AI_KEY と同じ値 */
+export const AI_ANSWERS_KEY = "AI の答え";
+
+/** サイクルの questions.md の答え。consented はユーザーの答え（`**回答**`）のある番号、ai は AI が尋ねずに決めた答えの番号 */
+interface AnsweredBy { consented: Set<string>; ai: string[] }
+
+/**
+ * Workflow の args に載せる答え。動き（fix か accept）と、本文にある同意の在処だけ。
+ * サイクル（questions を渡したとき）では、在処になるのはユーザーの答えのある問いの番号だけ。AI が尋ねずに決めた答えの番号と、
+ * 答えの文に書いただけの「受け入れたこと」「同意する文面」は載せない（AI の書いた文で、同意があったことにしない）。
+ * AI の答えの番号は別のキーで渡し、レビューがそれを同意の在処として挙げても、Workflow が同意に数えないようにする
+ */
+export function compactAnswers(answers: Record<string, BuildAnswer>, questions?: AnsweredBy): Record<string, string> {
+  const place = (ref: string): boolean => questions === undefined || questions.consented.has(ref);
+  const compact = Object.fromEntries(Object.entries(answers).map(([key, { action, text }]) =>
+    [key, [action, ...[...new Set(text.match(new RegExp(CONSENT_PLACES.source, "g")) ?? [])].filter(place)].join(" ")]));
+  return questions === undefined || questions.ai.length === 0 ? compact : { ...compact, [AI_ANSWERS_KEY]: questions.ai.join(" ") };
 }
 
 export function readBuildRun(repoRoot: string, unit: string): BuildRun | undefined {
@@ -58,6 +71,7 @@ export function parseAnswers(source: string): Record<string, BuildAnswer> {
   const answers: Record<string, BuildAnswer> = {};
   for (const line of source.split("\n").map((raw) => raw.trim()).filter((raw) => raw !== "")) {
     const match = /^([^=]+)=(fix|accept)\s*[:：]\s*(.+)$/.exec(line);
+    if (match?.[1]?.trim() === AI_ANSWERS_KEY) throw new HikyakuError(`答えのキーに使えません: ${AI_ANSWERS_KEY}`);
     if (match === null) throw new HikyakuError(`答えを読めません: ${line}`, '形: --answer "B1:レビュー=fix:Q13 の答えに沿って直す"（キーは stops の answerKey。複数は改行で区切る）');
     answers[(match[1] as string).trim()] = { action: match[2] as BuildAnswer["action"], text: match[3] as string };
   }

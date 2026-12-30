@@ -3,7 +3,11 @@
  *
  * 並行にするのは、依存が無く、触るファイルも重ならないビルドだけ。Workflow の worktree の分離は使わない（既定で
  * リモートのデフォルトブランチから切られ、このサイクルの企画と設計が入らず、終わったあとの取り込みも要るため）。
- * 重なるビルドは、書いた順に直列にする
+ * 重なるビルドは、書いた順に直列にする。
+ *
+ * 並行に進めるために、ビルドは「骨組み → レイヤーごと → 結合」に分けられる（#196）。骨組みとレイヤーごとのビルドは受け入れ基準を
+ * 持たなくてよく、設計の「インターフェース」の節と突き合わせる。基準は、結合のビルドか最上位のレイヤーのビルドが受け持つ
+ * （どの基準も、どれかのビルドの担当であることは変わらない）
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -11,10 +15,12 @@ import { join, relative } from "node:path";
 import { buildRunFile } from "./build-run.mts";
 import type { ResolvedConfig } from "./config.mts";
 import { HikyakuError } from "./errors.mts";
+import { hasSectionBody, INTERFACE_HEADING, UNVERIFIABLE_HEADING, unverifiableIds } from "./gate-brief.mts";
 import { agreedItems, agreementProblem, draftPath, readDraft } from "./patch-agreement.mts";
 import { overlaps, repositoryFiles } from "./risk.mts";
 import { splitList } from "./rules.mts";
-import { definedCriteria, markdownSection } from "./traceability.mts";
+import { sectionEntries } from "./promotions.mts";
+import { definedCriteria } from "./traceability.mts";
 import type { CycleContext } from "./workspace.mts";
 
 interface PlannedBuild {
@@ -23,14 +29,16 @@ interface PlannedBuild {
   criteria: string[];
   dependsOn: string[];
   scope: string[];
+  /** そのビルドの範囲のテストのコマンド（`確かめる:`）。作業役はこれだけを実行し、全体のテストは段の終わりに検証役が流す */
+  tests?: string;
 }
 
 /** Workflow の入力。workflows/build.js が読む */
 export interface BuildInput {
   /** 作業単位の名前（コミットの要約に使う） */
   unit: string;
-  /** 基準ごとの確認の記録（build criteria）と、差分の事実（diff facts）のコマンド。後ろにオプションだけを足して使う */
-  commands: { criteria: string; facts: string };
+  /** 基準ごとの確認の記録（build criteria）・差分の事実（diff facts）・段の終わりの検証（build check）のコマンド。後ろにオプションだけを足して使う */
+  commands: { criteria: string; facts: string; check: string };
   base: string;
   tests: string;
   /** 止まった理由への答えの本文を控えるファイル。args の answers には動きと番号だけを載せる */
@@ -39,6 +47,10 @@ export interface BuildInput {
   builds: PlannedBuild[];
   /** 順に進める段。段の中は並行 */
   waves: string[][];
+  /** 設計が「ビルドの中では確かめられない」と挙げた基準の番号。テストが無くても、作業役は未確認と記録し、レビューは未達に数えない */
+  unverifiable?: string[];
+  /** 実行の記録を読めないので、エージェントに開始と終了の印を記録させる（build timing が読む）。コマンドの前半（後ろにラベルと start|end を足す） */
+  marks?: string;
   /** true なら、判定に関わらずセキュリティ専任のレビューを起動する（LLM は足すことだけできる） */
   security?: true;
   /** 調べてある、変える場所・倣う先例・直すテスト（patch。作業役が探し直して、ファイルを全文で読まないように） */
@@ -48,23 +60,27 @@ export interface BuildInput {
 }
 
 const LINE = /^[-*]\s+(B\d+)\s*[:：]\s*(.+?)（(.+)）\s*$/;
-const FIELD = /^(基準|依存|触る)\s*[:：]\s*(.*)$/;
+const FIELD = /^(基準|依存|触る|確かめる)\s*[:：]\s*(.*)$/;
+const SHAPE = "- B1: 目的（基準: US-1.1, US-1.2 / 依存: なし / 触る: src/a/**, tests/a/** / 確かめる: npm test -- tests/a）";
 const none = (value: string): boolean => /^(なし|無し|-|—)?$/.test(value.trim());
 
-/** 「## ビルド」の節。`- B1: 目的（基準: US-1.1, US-1.2 / 依存: なし / 触る: src/a/**）` の形の行を読む */
+/** 「## ビルド」の節。`- B1: 目的（基準: US-1.1, US-1.2 / 依存: なし / 触る: src/a/** / 確かめる: npm test -- tests/a）` の形の行を読む。`確かめる` は省ける */
 export function parseBuilds(design: string): PlannedBuild[] {
-  const section = markdownSection(design, "ビルド") ?? "";
+  // 見出しに雛形の括弧書きを残した形（`## ビルド （1つなら省く。…）`）も読む。読み落とすと、分けた設計が黙って1つのビルドになる
+  const inSection = sectionEntries(design, "ビルド").lines;
   const builds: PlannedBuild[] = [];
-  for (const line of section.split("\n").map((raw) => raw.trim()).filter((raw) => /^[-*]\s+B\d/.test(raw))) {
+  for (const line of design.split(/\r?\n/).filter((_, index) => inSection.has(index)).map((raw) => raw.trim()).filter((raw) => /^[-*]\s+B\d/.test(raw))) {
     const match = LINE.exec(line);
-    if (match === null) throw new HikyakuError(`design-delta.md の「ビルド」の行を読めません: ${line}`, "形: - B1: 目的（基準: US-1.1, US-1.2 / 依存: なし / 触る: src/a/**, tests/a/**）");
+    if (match === null) throw new HikyakuError(`design-delta.md の「ビルド」の行を読めません: ${line}`, `形: ${SHAPE}`);
     const fields = new Map((match[3] as string).split(/\s\/\s/).map((part) => {
       const field = FIELD.exec(part.trim());
-      if (field === null) throw new HikyakuError(`design-delta.md の「ビルド」の欄を読めません: ${part}`, "欄は 基準・依存・触る です（区切りは前後に空白のある /）。");
+      if (field === null) throw new HikyakuError(`design-delta.md の「ビルド」の欄を読めません: ${part}`, "欄は 基準・依存・触る・確かめる です（区切りは前後に空白のある /）。");
       return [field[1] as string, (field[2] as string).replaceAll("`", "")] as const;
     }));
     const values = (name: string): string[] => (none(fields.get(name) ?? "") ? [] : splitList(fields.get(name) as string).map((value) => value.trim()));
-    builds.push({ id: match[1] as string, goal: match[2] as string, criteria: values("基準"), dependsOn: values("依存"), scope: values("触る") });
+    // コマンドはカンマを含むので、区切らずにそのまま読む
+    const tests = none(fields.get("確かめる") ?? "") ? undefined : (fields.get("確かめる") as string).trim();
+    builds.push({ id: match[1] as string, goal: match[2] as string, criteria: values("基準"), dependsOn: values("依存"), scope: values("触る"), ...(tests === undefined ? {} : { tests }) });
   }
   return builds;
 }
@@ -83,10 +99,13 @@ export function planWaves(builds: PlannedBuild[], files: string[]): { waves: str
   builds.forEach((later, index) => {
     for (const earlier of builds.slice(0, index)) {
       if (reaches(later.id, earlier.id) || reaches(earlier.id, later.id)) continue;
-      const shared = later.scope.length === 0 || earlier.scope.length === 0 || later.scope.some((a) => earlier.scope.some((b) => overlaps(a, b, files)));
-      if (!shared) continue;
+      const open = [earlier, later].filter((build) => build.scope.length === 0).map((build) => `${build.id} の「触る」が空`);
+      const pairs = earlier.scope.flatMap((a) => later.scope.filter((b) => overlaps(a, b, files)).map((b) => (a === b ? a : `${a} と ${b}`)));
+      if (open.length === 0 && pairs.length === 0) continue;
       after.get(later.id)?.add(earlier.id);
-      notices.push(`${earlier.id} と ${later.id} は触るファイルが重なりうるので、並行にせず順に進める`);
+      // 重なったパスを添える（設計が、組み直すかを決められるように）。多ければ先頭だけ
+      const shown = open.length > 0 ? open.join("、") : `${pairs.slice(0, 3).join(" / ")}${pairs.length > 3 ? ` ほか ${pairs.length - 3} 組` : ""}`;
+      notices.push(`${earlier.id} と ${later.id} は触るファイルが重なりうるので、並行にせず順に進める（${shown}）`);
     }
   });
   const waves: string[][] = [];
@@ -122,17 +141,18 @@ export function plannedCriteria(repoRoot: string, phase: string, cycle: CycleCon
   return new Map([["B1", agreedItems(readDraft(repoRoot, phase) ?? "")]]);
 }
 
-export interface BuildOptions { cli: string; base: string; tests: string; rules: string[]; security: boolean; continuing: boolean }
+export interface BuildOptions { cli: string; base: string; tests: string; rules: string[]; security: boolean; continuing: boolean; marks: boolean }
 
-function common(options: BuildOptions, unit: string, operand: string): Pick<BuildInput, "unit" | "answersFile" | "commands" | "base" | "tests" | "security" | "continuing"> {
+function common(options: BuildOptions, unit: string, operand: string): Pick<BuildInput, "unit" | "answersFile" | "commands" | "base" | "tests" | "security" | "continuing" | "marks"> {
   return {
     unit,
     answersFile: buildRunFile(unit),
-    commands: { criteria: `${options.cli} build criteria ${operand}`, facts: `${options.cli} diff facts ${operand}` },
+    commands: { criteria: `${options.cli} build criteria ${operand}`, facts: `${options.cli} diff facts ${operand}`, check: `${options.cli} build check ${operand}` },
     base: options.base,
     tests: options.tests,
     ...(options.security ? { security: true as const } : {}),
     ...(options.continuing ? { continuing: true as const } : {}),
+    ...(options.marks ? { marks: `${options.cli} build timing ${operand} --mark` } : {}),
   };
 }
 
@@ -150,11 +170,19 @@ export function patchBuildInput(config: ResolvedConfig, phase: string, goal: str
   };
 }
 
-export function buildInput(
-  config: ResolvedConfig,
-  cycle: CycleContext,
-  options: BuildOptions,
-): { input: BuildInput; notices: string[] } {
+export interface BuildPlan {
+  builds: PlannedBuild[];
+  waves: string[][];
+  /** 重なりで直列にした組（重なったパスつき） */
+  notices: string[];
+  unverifiable: string[];
+}
+
+/**
+ * サイクルの設計から、ビルドと段を決める。design の done の報告（段の並びを、G4 の前に見せる）と build input が同じものを使う。
+ * 読めない行・無い依存・循環・割り当ての無い基準・突き合わせ先の無いビルドはエラー
+ */
+export function planBuilds(config: ResolvedConfig, cycle: CycleContext): BuildPlan {
   const path = (name: string): string => relative(config.repoRoot, join(cycle.directory, name)).split("\\").join("/");
   const read = (name: string): string => {
     const absolute = join(cycle.directory, name);
@@ -162,15 +190,40 @@ export function buildInput(
     return readFileSync(absolute, "utf8");
   };
   const criteria = [...new Set(definedCriteria(read("planning/user-stories.md")))];
-  const planned = parseBuilds(read("design/design-delta.md"));
+  const design = read("design/design-delta.md");
+  const planned = parseBuilds(design);
   const builds = planned.length > 0 ? planned : [{ id: "B1", goal: cycle.record.summary || "受け入れ基準を満たす", criteria, dependsOn: [], scope: [] }];
   const duplicated = builds.map((build) => build.id).filter((id, index, all) => all.indexOf(id) !== index);
   if (duplicated.length > 0) throw new HikyakuError(`「ビルド」の番号が重複しています: ${duplicated.join(", ")}`);
   const unknown = builds.flatMap((build) => build.criteria).filter((id) => !criteria.includes(id));
   if (unknown.length > 0) throw new HikyakuError(`user-stories.md に無い基準が「ビルド」にあります: ${unknown.join(", ")}`);
   const missing = criteria.filter((id) => !builds.some((build) => build.criteria.includes(id)));
-  if (missing.length > 0) throw new HikyakuError(`どのビルドにも割り当てられていない基準があります: ${missing.join(", ")}`);
+  if (missing.length > 0) throw new HikyakuError(`どのビルドにも割り当てられていない基準があります: ${missing.join(", ")}`, "骨組みとレイヤーごとのビルドは基準を持たなくてよいが、どの基準も、結合のビルドか最上位のレイヤーのビルドが受け持ちます。");
+  // 基準を持たないビルドは、設計の「インターフェース」の節と突き合わせる。節が無いと、作業役もレビューも突き合わせる先が無い
+  const bare = builds.filter((build) => build.criteria.length === 0).map((build) => build.id);
+  if (bare.length > 0 && !hasSectionBody(design, INTERFACE_HEADING)) {
+    throw new HikyakuError(
+      `受け入れ基準を持たないビルド（${bare.join(", ")}）の突き合わせ先がありません`,
+      `design-delta.md に「## ${INTERFACE_HEADING}」の節を書いてください（骨組みが作り、ほかのビルドが守る型・関数の形・スキーマ・生成物の作り方）。`,
+    );
+  }
+  const unverifiable = unverifiableIds(design);
+  const strange = unverifiable.filter((id) => !criteria.includes(id));
+  if (strange.length > 0) throw new HikyakuError(`user-stories.md に無い基準が「${UNVERIFIABLE_HEADING}」にあります: ${strange.join(", ")}`);
   const { waves, notices } = planWaves(builds, builds.length > 1 ? repositoryFiles(config) : []);
+  return { builds, waves, notices, unverifiable };
+}
+
+/** 段の並びの表示（`B1 → B2 + B3 → B4`） */
+export const wavesLine = (waves: string[][]): string => waves.map((wave) => wave.join(" + ")).join(" → ");
+
+export function buildInput(
+  config: ResolvedConfig,
+  cycle: CycleContext,
+  options: BuildOptions,
+): { input: BuildInput; notices: string[] } {
+  const path = (name: string): string => relative(config.repoRoot, join(cycle.directory, name)).split("\\").join("/");
+  const { builds, waves, notices, unverifiable } = planBuilds(config, cycle);
   return {
     input: {
       ...common(options, cycle.name, `through ${cycle.name}`),
@@ -181,6 +234,7 @@ export function buildInput(
       },
       builds,
       waves,
+      ...(unverifiable.length === 0 ? {} : { unverifiable }),
     },
     notices,
   };
