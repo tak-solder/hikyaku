@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: superseded
 ---
 
 # 事後同意は PR を作る直前の同意ゲートで取り、conductor では最後のビルドの子が取る

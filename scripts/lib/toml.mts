@@ -30,6 +30,8 @@ export function parseToml(source: string): TomlTable {
   const root: TomlTable = {};
   // [[x]] で作った配列。値として書かれた配列（x = [...]）と区別する
   const tableArrays = new Set<TomlValue[]>();
+  // 見出し（[x]）で書かれたテーブル。2回目の見出しを重複として止める
+  const declared = new Set<TomlTable>();
   let current: TomlTable = root;
   let pos = 0;
   let line = 1;
@@ -137,8 +139,13 @@ export function parseToml(source: string): TomlTable {
           if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length !== width) {
             fail(`不正な Unicode エスケープです: \\${esc}${hex}`);
           }
+          const code = Number.parseInt(hex, 16);
+          // Unicode のスカラー値だけを受け付ける（範囲の外は String.fromCodePoint が RangeError を投げ、サロゲートは不正な文字列になる）
+          if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+            fail(`Unicode エスケープが文字の範囲の外です: \\${esc}${hex}`);
+          }
           for (let i = 0; i < width; i += 1) advance();
-          out += String.fromCodePoint(Number.parseInt(hex, 16));
+          out += String.fromCodePoint(code);
         } else {
           fail(`不明なエスケープシーケンスです: \\${esc}`);
         }
@@ -327,6 +334,9 @@ export function parseToml(source: string): TomlTable {
         const target = descend(root, path.slice(0, -1))[leaf];
         if (Array.isArray(target)) fail(`キー ${path.join(".")} はテーブル配列か値として定義されています`);
         current = descend(root, path);
+        // 同じテーブルを2回書くと、片方だけを直して効いたつもりになる（TOML でも誤り）。親を後から書く形は許す
+        if (declared.has(current)) fail(`テーブルが重複しています: [${path.join(".")}]。上のほうに同じ見出しがあるので、その下にまとめてください（init の雛形には空の見出しがあります）`);
+        declared.add(current);
       }
       skipInlineSpace();
       if (!eof() && peek() !== "\n") fail("テーブル名の後に余分な文字があります");

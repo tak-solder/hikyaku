@@ -8,8 +8,12 @@ on:
     paths:
       - "scripts/**"
       - "tests/**"
-      # conductor lint がスキルのタグを読むため
+      # step lint とテストがスキルのファイルを読むため
       - "skills/**"
+      # tests/through-build.test.mts がビルドの Workflow を読んで動かすため
+      - "workflows/**"
+      # tests/premises.test.mts が、実例の ADR を「受け入れたこと」の書式で読めるかを確かめるため
+      - ".hikyaku/decisions/**"
       - "package.json"
       - "package-lock.json"
       - "tsconfig.json"
@@ -37,11 +41,9 @@ jobs:
         run: |
           node scripts/hikyaku.mts version
           node scripts/hikyaku.mts help > /dev/null
-          node scripts/hikyaku.mts doctor --json > /dev/null || true
-
-      # スキルに付けた問いの ID（（G8）/（ask: branch））と、conductor の ID の表の突き合わせ
-      - name: Conductor ask tags
-        run: node scripts/hikyaku.mts conductor lint
+          # doctor は、環境の検査（origin に届くかなど）に落ちると終了コード 1 になる。ここで確かめるのは、
+          # 途中で落ちずに検査の結果を JSON で出すことなので、終了コードではなく出力を見る
+          node scripts/hikyaku.mts doctor --json | node -e 'const { checks } = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (!Array.isArray(checks) || checks.length === 0) process.exit(1)'
 
       # ステップの定義（scripts/lib/steps/）と、スキルの指示ファイル（skills/<skill>/steps/）の対応
       - name: Step definitions

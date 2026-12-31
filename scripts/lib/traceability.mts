@@ -1,36 +1,33 @@
 /**
- * 受け入れ基準の追跡 — user-stories.md の受け入れ基準（US-N.M）と、
- * 各ビルドの issue.md が実現する受け入れ基準を突き合わせる。
+ * 受け入れ基準の読み取り — user-stories.md の受け入れ基準（US-N.M）の番号と出所を読む。
  *
- * 番号を振るかどうかはサイクルごとに決まる。user-stories.md に番号付きの
- * 受け入れ基準が1つも無ければ追跡しない（番号を導入する前に作ったサイクルを
- * 壊さないため）。
+ * PR の本文の「受け入れ基準ごとの確認」の表（through.mts の acceptanceProblem）と、ビルドの入力（through-build.mts）、
+ * G1 の提示（gate-brief.mts）が、同じ定義行の形を読む。
  */
 
-/** issue.md で、そのビルドが実現する受け入れ基準を列挙する節の見出し */
-export const ISSUE_CRITERIA_HEADING = "対応する受け入れ基準";
+import { fenceMask } from "./markdown.mts";
 
-const CRITERION = /US-\d+\.\d+/g;
-/** 受け入れ基準の定義行: `- [ ] US-1.1: ...`（チェック済みも含む） */
-const DEFINITION = /^\s*[-*]\s+\[[ xX]\]\s+(US-\d+\.\d+)\b/;
+/**
+ * 受け入れ基準の定義行: `- [ ] US-1.1: ...`（チェック済みも含む）。番号を太字にした形（`**US-1.1**:`・`**US-1.1:**`）も読む
+ * （読まないと、その基準が確認の表にもビルドの入力にも出ないまま落ちる）
+ */
+const DEFINITION = /^\s*[-*+]\s+\[[ xX]\]\s+(?:(US-\d+\.\d+)\b|(\*\*|__)(US-\d+\.\d+)(?:\2\s*[:：]?|[:：]\s*\2))/;
+/** チェックボックスの行（箇条書きの記号と、番号付き） */
+const CHECKBOX = /^\s*(?:[-*+]|\d+[.)])\s+\[[^\]]?\]/;
 
-/** 行ごとに、コードブロック（囲みの行を含む）の中かどうか */
-function fenceMask(lines: string[]): boolean[] {
-  const mask: boolean[] = [];
-  let fence: number | undefined;
-  for (const line of lines) {
-    const marker = /^\s*(`{3,})/.exec(line);
-    if (fence === undefined && marker) {
-      fence = marker[1]?.length;
-      mask.push(true);
-    } else if (fence !== undefined) {
-      if (new RegExp(`^\\s*\`{${fence},}\\s*$`).test(line)) fence = undefined;
-      mask.push(true);
-    } else {
-      mask.push(false);
-    }
-  }
-  return mask;
+/** 定義行の番号と、そのあとの文 */
+function definitionOf(line: string): { id: string; text: string } | undefined {
+  const match = DEFINITION.exec(line);
+  if (match === null) return undefined;
+  return { id: (match[1] ?? match[3]) as string, text: line.slice(match[0].length).replace(/^\s*[:：]\s*/, "").trim() };
+}
+
+/**
+ * 受け入れ基準の番号を含むチェックボックスの行なのに、定義行として読めない行（番号をバッククォートや角括弧で囲んだ形など）。
+ * 黙って読み飛ばすと基準が落ちるので、企画の完了のとき（through.mts の storiesProblem）に弾く
+ */
+export function unreadCriteria(userStories: string): string[] {
+  return proseLines(userStories).filter((line) => CHECKBOX.test(line) && /US-\d+\.\d+/.test(line) && definitionOf(line) === undefined).map((line) => line.trim());
 }
 
 /** コードブロックの外にある行だけを返す（テンプレートや例示の番号を拾わないため） */
@@ -46,87 +43,62 @@ const HEADING = /^(#{1,6})\s+(.*?)\s*$/;
 export function definedCriteria(userStories: string): string[] {
   const ids: string[] = [];
   for (const line of proseLines(userStories)) {
-    const match = DEFINITION.exec(line);
-    if (match?.[1]) ids.push(match[1]);
+    const definition = definitionOf(line);
+    if (definition !== undefined) ids.push(definition.id);
   }
   return ids;
 }
 
-/**
- * issue.md の「対応する受け入れ基準」節に書かれた番号。
- * 節が無ければ undefined（節があって番号が無いのとは区別する）。
- */
-export function referencedCriteria(issue: string): string[] | undefined {
-  let inSection = false;
-  let found = false;
-  const ids: string[] = [];
-  for (const line of proseLines(issue)) {
-    const heading = /^(#{1,6})\s+(.*?)\s*$/.exec(line);
-    if (heading) {
-      inSection = heading[2] === ISSUE_CRITERIA_HEADING;
-      if (inSection) found = true;
-      continue;
-    }
-    if (inSection) ids.push(...(line.match(CRITERION) ?? []));
-  }
-  return found ? ids : undefined;
+/** user-stories.md の受け入れ基準の出所（行末の `（出所: …）`）。形は skills/cycle/references/plan.md の雛形と組 */
+export interface SourcedCriterion {
+  id: string;
+  /** 番号と出所を除いた文 */
+  text: string;
+  /** 出所。書かれていなければ undefined */
+  source: string | undefined;
 }
 
-/**
- * test-spec.md で、受け入れ基準から一意に決まらず AI が解釈で決めた振る舞いのシナリオに付ける印。
- * シナリオの見出し（###）の末尾に付ける。G8 の提示（gate brief G8）がこの印のシナリオだけを示す
- */
-export const INTERPRETED_MARK = "（解釈）";
-/** 印の読み取り。半角の括弧で書かれた印も拾う（見落とすと、解釈した振る舞いが G8 で示されない） */
-const INTERPRETED = /[（(]\s*解釈\s*[）)]\s*$/;
+/** 行末の出所の欄。複数ならカンマ区切り */
+const SOURCE = /[（(]\s*出所\s*[:：]\s*([^）)]*?)\s*[）)]\s*$/;
+/** 出所の値のうち、AI が補ったもの */
+export const SUPPLEMENTED = "補完";
+/** 出所のうち、答えに含まれず AI が補った部分（`（出所: Q2、推測: 上限の 100）`） */
+export const GUESSED_PART = /推測\s*[:：]\s*(.+)$/;
+/** 受け入れ基準の外（概要・スコープ外など）で、AI が補ったことを示す印 */
+const SUPPLEMENT_MARK = /[（(]\s*(推測|解釈|補完)\s*[）)]/;
 
-/** test-spec.md のシナリオ（### 見出しの単位） */
-export interface TestScenario {
-  /** 見出しの文字列（`### ` を除く） */
-  heading: string;
-  /** 見出しの次の行から、次の見出しの手前まで（前後の空行は除く） */
-  body: string;
-  interpreted: boolean;
-  /** 「- 対応:」の行に書かれた受け入れ基準の番号 */
-  criteria: string[];
-}
-
-/**
- * test-spec.md のシナリオ。コードブロックの中の見出しと番号は読まないが、本文にはコードブロックも含める
- * （解釈したシナリオの期待値がコードブロックで書かれていても、G8 で示す）
- */
-export function testSpecScenarios(testSpec: string): TestScenario[] {
-  const lines = testSpec.split("\n");
+/** 受け入れ基準と出所（字下げの続きの行も含める）、受け入れ基準の外で補った行。コードブロックの中は読まない */
+export function sourcedStories(source: string): { criteria: SourcedCriterion[]; marked: string[] } {
+  const lines = source.split("\n");
   const mask = fenceMask(lines);
-  const scenarios: TestScenario[] = [];
-  let current: { heading: string; lines: string[]; prose: string[] } | undefined;
-  const flush = () => {
-    if (current === undefined) return;
-    const body = current.lines.join("\n").trim();
-    const criteria: string[] = [];
-    for (const line of current.prose) {
-      if (/^\s*[-*]\s+対応\s*[:：]/.test(line)) criteria.push(...(line.match(CRITERION) ?? []));
-    }
-    scenarios.push({ heading: current.heading, body, interpreted: INTERPRETED.test(current.heading), criteria });
-    current = undefined;
-  };
+  const items: { id: string; text: string }[] = [];
+  const marked: string[] = [];
+  let open = false;
   lines.forEach((line, index) => {
-    const prose = mask[index] !== true;
-    const heading = prose ? HEADING.exec(line) : null;
-    // シナリオの中の小見出し（####）は本文として持つ（後ろの「- 対応:」を落とさないため）
-    if (heading && (heading[1]?.length ?? 0) <= 3) {
-      flush();
-      if (heading[1] === "###") current = { heading: heading[2] ?? "", lines: [], prose: [] };
+    if (mask[index] === true) return;
+    const definition = definitionOf(line);
+    if (definition !== undefined) {
+      items.push(definition);
+      open = true;
       return;
     }
-    current?.lines.push(line);
-    if (prose) current?.prose.push(line);
+    const current = items[items.length - 1];
+    if (open && current !== undefined && /^\s+[^\s*-]/.test(line)) {
+      current.text = `${current.text} ${line.trim()}`;
+      return;
+    }
+    open = false;
+    if (SUPPLEMENT_MARK.test(line)) marked.push(line.replace(/^\s*[-*]\s+/, "").trim());
   });
-  flush();
-  return scenarios;
+  const criteria = items.map(({ id, text }) => {
+    const mark = SOURCE.exec(text);
+    const value = mark?.[1]?.trim();
+    return { id, text: mark === null ? text : text.slice(0, mark.index).trim(), source: value === "" ? undefined : value };
+  });
+  return { criteria, marked };
 }
 
-/** issue.md の見出しの節（見出しの次の行から、同じかより上の階層の次の見出しの手前まで）。無ければ undefined */
+/** 見出しの節（見出しの次の行から、同じかより上の階層の次の見出しの手前まで）。無ければ undefined */
 export function markdownSection(source: string, title: string): string | undefined {
   const lines = source.split("\n");
   // コードブロックの中の `#` の行（シェルのコメントなど）は見出しとして読まない
@@ -144,64 +116,4 @@ export function markdownSection(source: string, title: string): string | undefin
     }
   }
   return lines.slice(start + 1, end).join("\n").trim();
-}
-
-export interface TraceabilityIssue {
-  /** buildID */
-  id: string;
-  /** issue.md の本文。読めなかったビルドは渡さない */
-  text: string;
-}
-
-export interface TraceabilityProblem {
-  /** 問題のあるビルド。サイクル全体の問題なら undefined */
-  build?: string;
-  message: string;
-}
-
-/**
- * 番号の重複、存在しない番号への参照、どのビルドにも割り当てられていない
- * 受け入れ基準を返す。番号が定義されていなければ何も検査しない。
- */
-export function validateTraceability(
-  defined: string[],
-  issues: TraceabilityIssue[],
-): TraceabilityProblem[] {
-  if (defined.length === 0) return [];
-  const problems: TraceabilityProblem[] = [];
-
-  const seen = new Set<string>();
-  for (const id of defined) {
-    if (seen.has(id)) problems.push({ message: `受け入れ基準の番号が重複しています: ${id}` });
-    seen.add(id);
-  }
-
-  // ビルド分割の前（tasklist が空）は割り当てが無くて当然なので、網羅は見ない
-  if (issues.length === 0) return problems;
-
-  const covered = new Set<string>();
-  for (const issue of issues) {
-    const ids = referencedCriteria(issue.text);
-    if (ids === undefined) {
-      problems.push({
-        build: issue.id,
-        message: `issue.md に「${ISSUE_CRITERIA_HEADING}」の節がありません`,
-      });
-      continue;
-    }
-    for (const id of ids) {
-      if (!seen.has(id)) {
-        problems.push({ build: issue.id, message: `user-stories.md に無い受け入れ基準を参照しています: ${id}` });
-      }
-      covered.add(id);
-    }
-  }
-
-  const missing = [...seen].filter((id) => !covered.has(id));
-  if (missing.length > 0) {
-    problems.push({
-      message: `どのビルドにも割り当てられていない受け入れ基準があります: ${missing.join(", ")}`,
-    });
-  }
-  return problems;
 }

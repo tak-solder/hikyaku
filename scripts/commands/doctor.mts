@@ -2,19 +2,17 @@
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { flagString } from "../lib/args.mts";
-import { loadConfig, type ResolvedConfig } from "../lib/config.mts";
-import { defaultAllowedTools } from "../lib/conductor.mts";
-import { conflictLine, permissionConflicts, readSettingsRules, settingsFiles } from "../lib/permissions.mts";
+import { IGNORED_HINT, loadConfig, type ResolvedConfig } from "../lib/config.mts";
+import { legacyError, legacyPlaces } from "../lib/config-migrate.mts";
 import { ValidationError } from "../lib/errors.mts";
 import { isTracked } from "../lib/git.mts";
 import { LOCAL_FILE, localPath } from "../lib/local.mts";
 import { displayWidth, emit, padDisplay } from "../lib/output.mts";
-import { findHikyakuRoot, pluginRoot, pluginVersion, repoRoot } from "../lib/paths.mts";
+import { findHikyakuRoot, pluginVersion, repoRoot } from "../lib/paths.mts";
 import { register } from "../lib/registry.mts";
-import { projectGuidePath, TOKEN_GUIDE_DIR, TOKEN_GUIDE_FILE, tokenGuideProblems } from "../lib/tokens.mts";
 
 const run = promisify(execFile);
 
@@ -63,7 +61,7 @@ async function checkGit(): Promise<Check> {
       status: "warn",
       detail:
         `origin に到達できません: ${message}\n` +
-        "    着手中ブランチの検出ができなくなりますが、着手可能・待機の判定には影響しません。",
+        "    着手中ブランチの検出ができなくなりますが、手順の判定には影響しません。",
     };
   }
 }
@@ -72,17 +70,15 @@ register({
   name: "doctor",
   summary: "Node のバージョン・設定・ワークスペースの健全性を確認する",
   usage: "hikyaku doctor [--root <path>] [--json]",
+  options: [],
   details: [
     "確認する項目:",
     "  - Node.js が v22.18.0 以上か（型剥がしがフラグ無しで動くか）",
-    "  - リポジトリルートの .hikyaku.config があり、解析でき、廃止キーが残っていないか",
+    "  - リポジトリルートの .hikyaku.config があり、解析でき、v2 以前の設定が残っていないか",
     "  - HIKYAKU_ROOT が解決でき、必須ファイルが揃っているか",
-    `  - ${TOKEN_GUIDE_DIR}/${TOKEN_GUIDE_FILE} があるか（無ければ標準のガイドで動く）と、その版の宣言が本文と合っているか`,
-    "  - v2 の BP 基準表（bp-guide/）が残っていないか（v3 では読まれない）",
+    "  - v2 以前の置き場（bp-guide/）が残っていないか（読まない。先に v3 に更新して移行を終える）",
     "  - .hikyaku.local が git 管理下に入っていないか（他人の栞を掴む事故になる）",
-    "  - Claude Code の settings（ユーザー・プロジェクト・ローカル）の permissions.ask / deny が、conductor の子に",
-    "    許可するツールや、子が auto の判定で実行する git の操作と重ならないか（ask は子では尋ねられずに拒否され、",
-    "    deny は allow より優先する。警告のみ）",
+    "  - v4 で廃止した設定（[conductor] など）が残っていないか（効かないので警告のみ）",
     "  - origin に到達できるか（着手中ブランチの検出に使う）",
     "",
     "問題が見つかった場合は終了コード 2 で終了します。",
@@ -118,8 +114,8 @@ register({
         status: "ok",
         detail:
           config.sources.length > 0
-            ? `${config.sources.join(", ")}（profile: ${config.profile}）`
-            : `設定ファイルなし・既定値のみ（profile: ${config.profile}）`,
+            ? config.sources.join(", ")
+            : "設定ファイルなし・既定値のみ",
       });
     } catch (error) {
       checks.push({
@@ -160,24 +156,11 @@ register({
               },
         );
       }
-      const guideName = `${TOKEN_GUIDE_DIR}/${TOKEN_GUIDE_FILE}`;
-      const guideProblems = tokenGuideProblems(hikyakuRoot);
-      checks.push(
-        !existsSync(projectGuidePath(hikyakuRoot))
-          ? { name: guideName, status: "ok", detail: "無し（標準のガイドで見積もります。close-cycle か /hikyaku:token-guide が補正するときに作ります）" }
-          : guideProblems.length === 0
-            ? { name: guideName, status: "ok", detail: "あり（このワークスペースのガイドで見積もります）" }
-            : { name: guideName, status: "warn", detail: guideProblems.map((p) => p.message).join("\n    ") },
-      );
-      // v2 の BP 基準表。v3 は読まないので、残っていると「調整したのに効かない」と誤解される
-      if (existsSync(join(hikyakuRoot, "bp-guide"))) {
-        checks.push({
-          name: "bp-guide/",
-          status: "warn",
-          detail:
-            "v2 の BP 基準表です。v3 は読みません（予測ピークは token-guide で見積もります）。\n" +
-            "    README.md にリポジトリ固有の数え方を書いていたら、/hikyaku:token-guide でガイドに移してから削除してください（docs/migration/v2-to-v3.md）",
-        });
+      // 読み込みを止めない v2 以前の置き場（BP 基準表）。読まないので、残っていると「調整したのに効かない」と誤解される
+      const stale = legacyPlaces(hikyakuRoot).filter((place) => !place.blocks).map((place) => relative(hikyakuRoot, place.path));
+      if (stale.length > 0) {
+        const guidance = legacyError(stale);
+        checks.push({ name: "v2 以前の置き場", status: "warn", detail: `${guidance.message}。いまの版は読みません。${guidance.hint ?? ""}` });
       }
     }
 
@@ -196,7 +179,9 @@ register({
       );
     }
 
-    checks.push(checkPermissions(root, loaded));
+    if (loaded !== undefined && loaded.ignored.length > 0) {
+      checks.push({ name: "廃止した設定", status: "warn", detail: `${loaded.ignored.join("\n    ")}\n    効きません。${IGNORED_HINT}` });
+    }
     checks.push(await checkGit());
 
     const failures = checks.filter((c) => c.status === "error");
@@ -212,29 +197,6 @@ register({
     }
   },
 });
-
-/**
- * settings の ask / deny と、conductor の子に許可するツールの重なり（#49）。Claude Code の判定は再現しきれないので
- * 警告にとどめる。設定を読めなければ [conductor] allowed_tools は空として、既定の許可だけと比べる
- */
-function checkPermissions(root: string, config: ResolvedConfig | undefined): Check {
-  const configured = config?.conductor.allowedTools ?? [];
-  const settings = readSettingsRules(settingsFiles(config?.repoRoot ?? root));
-  const conflicts = permissionConflicts([...defaultAllowedTools(pluginRoot()), ...configured], configured, settings.rules);
-  const lines = [...settings.problems, ...conflicts.map(conflictLine)];
-  if (lines.length === 0) {
-    return {
-      name: "settings の ask / deny",
-      status: "ok",
-      detail: "conductor の子に許可するツールと重なる規則はありません（Bash の完全一致・前方一致の規則どうしだけを比べています）",
-    };
-  }
-  return {
-    name: "settings の ask / deny",
-    status: "warn",
-    detail: `${lines.join("\n    ")}\n    子に使わせるなら、その規則を settings から外すか、子に許可しないかを決めてください`,
-  };
-}
 
 function symbol(status: Check["status"]): string {
   if (status === "ok") return "✓";

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { resolvableRef } from "../scripts/lib/stack.mts";
+import { resolvableRef } from "../scripts/lib/scope.mts";
 import { cli, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 
 function git(cwd: string, ...args: string[]): string {
@@ -31,27 +31,28 @@ test("branch verify: origin/HEAD の参照が無ければ origin に問い合わ
   withOriginWithoutHead(directory, temporaryDirectory(t));
   const head = join(directory, ".git", "refs", "remotes", "origin", "HEAD");
   assert.equal(existsSync(head), false);
-  git(directory, "switch", "--quiet", "-c", "hikyaku/001-test/build-01");
+  git(directory, "switch", "--quiet", "-c", "hikyaku/001-test/through");
 
-  const result = cli(directory, "branch", "verify", "build-01", "001", "--json");
+  const result = cli(directory, "branch", "verify", "through", "001", "--json");
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
-  assert.deepEqual([output.ok, output.baseBranch, output.prBase, output.baseResolved], [true, "trunk", "trunk", true]);
+  assert.deepEqual([output.ok, output.baseBranch, output.startPointRef, output.baseResolved], [true, "trunk", "origin/trunk", true]);
+  for (const gone of ["startPoint", "prBase"]) assert.equal(gone in output, false, gone);
   assert.equal(existsSync(head), false, "git remote set-head 相当の書き込みをしない");
 });
 
 test("branch verify: デフォルトブランチを決められなければ、ブランチ名が合っていても終了コード 2", (t) => {
   const directory = workspace(t, true);
-  git(directory, "switch", "--quiet", "-c", "hikyaku/001-test/build-01");
-  const result = cli(directory, "branch", "verify", "build-01", "001", "--json");
+  git(directory, "switch", "--quiet", "-c", "hikyaku/001-test/through");
+  const result = cli(directory, "branch", "verify", "through", "001", "--json");
   assert.equal(result.status, 2, result.stderr);
   const output = JSON.parse(result.stdout);
-  assert.deepEqual([output.ok, output.prBase, output.baseResolved], [true, null, false]);
+  assert.deepEqual([output.ok, output.baseBranch, output.baseResolved], [true, null, false]);
   assert.match(result.stderr, /base_branch|set-head/);
 
   // base_branch を設定すれば決まる
   write(directory, ".hikyaku.config", 'hikyaku_root = "docs/hikyaku"\nbase_branch = "main"\n');
-  const configured = cli(directory, "branch", "verify", "build-01", "001", "--json");
+  const configured = cli(directory, "branch", "verify", "through", "001", "--json");
   assert.equal(configured.status, 0, configured.stderr);
   assert.equal(JSON.parse(configured.stdout).baseResolved, true);
 });

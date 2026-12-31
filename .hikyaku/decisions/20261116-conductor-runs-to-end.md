@@ -1,5 +1,5 @@
 ---
-status: implemented
+status: superseded
 ---
 
 # conductor は、ユーザーに上げる問いを記録に積み、依存しないビルドを先に進める

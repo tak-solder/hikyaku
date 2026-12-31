@@ -26,7 +26,7 @@ import { repository, temporaryDirectory, testEnvironment } from "./helpers.mts";
 
 const axes = (exposure: string, data: string, impact: string) => ({ exposure, data, impact }) as AppAxes;
 const declaration = (value: AppAxes, overrides: Partial<AppDeclaration> = {}): AppDeclaration => ({
-  axes: value, mergeGate: undefined, areas: [], ...overrides,
+  axes: value, areas: [], ...overrides,
 });
 
 // ---------------------------------------------------------------------------
@@ -95,16 +95,6 @@ test("strictest: 重い領域は和で、同じ name はパスの和と軸の最
   assert.deepEqual(a.areas[0]?.paths, ["src/auth/**"], "元の宣言は書き換えない");
 });
 
-test("strictest: merge_gate は両方が user のときだけ user（緩める向きの値なので論理積）", () => {
-  const user = declaration(axes("personal", "none", "low"), { mergeGate: "user" });
-  const none = declaration(axes("personal", "none", "low"));
-  assert.equal(strictest(user, user)?.mergeGate, "user");
-  assert.equal(strictest(user, none)?.mergeGate, undefined);
-  const alone = strictest(user, undefined);
-  assert.equal(alone?.mergeGate, undefined, "片方に宣言が無ければ、作業ツリーで足した merge_gate は効かない");
-  assert.deepEqual(alone?.axes, user.axes);
-});
-
 // ---------------------------------------------------------------------------
 // パスの照合
 
@@ -115,6 +105,12 @@ test("overlaps: 字義どおりのパスはもう片方の glob で照合し、�
   assert.equal(overlaps("src/auth", "src/auth/*.ts", files), true);
   assert.equal(overlaps("src/auth/", "src/auth/login.ts", files), true);
   assert.equal(overlaps("src/new/file.ts", "src/new/**", []), true, "まだ無いファイルでも照合できる");
+  // ファイル名の決まった部分が食い違う glob は、同じディレクトリでも重ならない（機能ごとにファイルを分けたビルドを並行にできるように）
+  assert.equal(overlaps("src/import-*.ts", "src/export-*.ts", []), false);
+  assert.equal(overlaps("src/*.test.ts", "src/*.md", []), false);
+  assert.equal(overlaps("src/import-*.ts", "src/import-job-*.ts", []), true, "前の部分が片方の続きなら、当たりうる");
+  assert.equal(overlaps("src/*.ts", "src/a-*.ts", []), true);
+  assert.equal(overlaps("src/**", "src/a-*.ts", []), true);
 });
 
 test("overlaps: / を含まない名前はどの階層のファイル名にも当たる glob として、ファイル一覧で照合する", () => {
@@ -148,6 +144,17 @@ test("overlaps: まだ無いファイルでも、片方のディレクトリに�
 test("touchedPaths: バッククォートで囲んだパスと glob を拾う", () => {
   const markdown = "`scripts/lib/risk.mts` を足し、`src/auth/**` と `package.json` を触る。`*.sql` も。`./docs/a.md` も";
   assert.deepEqual(touchedPaths(markdown), ["scripts/lib/risk.mts", "src/auth/**", "package.json", "*.sql", "docs/a.md"]);
+});
+
+test("touchedPaths: 行番号を外して読み、パスの区切りの頭の括弧はパスの一部として読む", () => {
+  const markdown = "`src/api/routes.ts:40` と `src/a.ts:12-30`、`src/b.ts:7:3`、`package.json:5`。`src/(group)/page.tsx` と `app/(shop)/(cart)/**`、`(marketing)/about.tsx`";
+  assert.deepEqual(touchedPaths(markdown), ["src/api/routes.ts", "src/a.ts", "src/b.ts", "package.json", "src/(group)/page.tsx", "app/(shop)/(cart)/**", "(marketing)/about.tsx"]);
+  assert.equal(overlaps("src/(group)/**", "src/(group)/page.tsx", []), true);
+});
+
+test("touchedPaths: 行番号や括弧を許しても、呼び出し・時刻・ポート・キーは拾わない", () => {
+  const markdown = "`fn(a/b)` `Math.floor(x/2)` `render()` `list.map(f)` `foo(*args)` `10:30` `localhost:3000` `127.0.0.1:8080` `area:auth` `node:test` `key:40` `src/(a/b)/c.ts`";
+  assert.deepEqual(touchedPaths(markdown), []);
 });
 
 test("touchedPaths: 空白・URL・オプション・プレースホルダを含む語は、パスの形でも拾わない", () => {
@@ -230,28 +237,27 @@ test("effectiveDeclaration: 作業ブランチで宣言を緩めても、基準�
   assert.deepEqual(effective.notices, []);
 });
 
-test("effectiveDeclaration: スタックした前フェーズのブランチで緩めても緩まない", (t) => {
+test("effectiveDeclaration: サイクルのブランチで緩め、そこから切った patch のブランチでも緩まない", (t) => {
   const directory = repoWith(t, appConfig("public", "none", "low"));
   withOrigin(t, directory);
-  loosen(directory, "hikyaku/001-x/architect", appConfig("personal", "none", "low"));
-  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/build-01");
+  loosen(directory, "hikyaku/001-x/through", appConfig("personal", "none", "low"));
+  git(directory, "checkout", "-q", "-b", "hikyaku/patch/202611/y");
   const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low")));
   assert.equal(effective.declaration?.axes.exposure, "public");
 });
 
-test("effectiveDeclaration: conductor ブランチで緩めても緩まない", (t) => {
+test("effectiveDeclaration: サイクルのブランチで緩めても緩まない", (t) => {
   const directory = repoWith(t, appConfig("personal", "personal-or-secret", "low"));
   withOrigin(t, directory);
-  loosen(directory, "hikyaku/001-x/conductor", appConfig("personal", "none", "low"));
-  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/build-02");
-  const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low")));
+  const source = loosen(directory, "hikyaku/001-x/through", appConfig("personal", "none", "low"));
+  const effective = effectiveDeclaration(configOf(directory, source));
   assert.equal(effective.declaration?.axes.data, "personal-or-secret");
 });
 
 test("effectiveDeclaration: base_branch を自分のブランチに書き換えても、デフォルトブランチ側で緩まない", (t) => {
   const directory = repoWith(t, appConfig("personal", "none", "high"));
   withOrigin(t, directory);
-  const branch = "hikyaku/001-x/build-01";
+  const branch = "hikyaku/001-x/through";
   const source = loosen(directory, branch, appConfig("personal", "none", "low", `base_branch = "${branch}"\n`));
   const effective = effectiveDeclaration(configOf(directory, source, branch));
   assert.equal(effective.declaration?.axes.impact, "high");
@@ -261,19 +267,19 @@ test("effectiveDeclaration: base_branch を自分のブランチに書き換え�
 
 test("effectiveDeclaration: origin/HEAD が Hikyaku のブランチを指すと、その基準は読めない扱い", (t) => {
   const directory = repoWith(t, appConfig("public", "none", "low"));
-  const conductor = "hikyaku/001-x/conductor";
-  git(directory, "checkout", "-q", "-b", conductor);
+  const other = "hikyaku/001-x/through";
+  git(directory, "checkout", "-q", "-b", other);
   put(directory, ".hikyaku.config", appConfig("personal", "none", "low"));
-  commit(directory, "conductor");
+  commit(directory, "other");
   git(directory, "checkout", "-q", "main");
-  withOrigin(t, directory, conductor);
-  git(directory, "remote", "set-head", "origin", conductor);
-  git(directory, "checkout", "-q", "-b", "hikyaku/001-x/build-01", conductor);
+  withOrigin(t, directory, other);
+  git(directory, "remote", "set-head", "origin", other);
+  git(directory, "checkout", "-q", "-b", "hikyaku/patch/202611/y", other);
   const effective = effectiveDeclaration(configOf(directory, appConfig("personal", "none", "low"), "main"));
   assert.equal(effective.declaration?.axes.exposure, "public");
-  const fallback = effective.baselines.find((baseline) => baseline.branch === conductor);
+  const fallback = effective.baselines.find((baseline) => baseline.branch === other);
   assert.ok(fallback?.unavailable !== undefined);
-  assert.ok(effective.notices.some((notice) => notice.includes(conductor)));
+  assert.ok(effective.notices.some((notice) => notice.includes(other)));
 });
 
 test("effectiveDeclaration: 2つの基準が両方読めて食い違えば、作業ツリーを含めた軸ごとの最大になる", (t) => {
@@ -399,9 +405,9 @@ test("effectiveDeclaration: 基準の TOML が壊れている・値が不正な�
 test("effectiveDeclaration: 既定の命名規則の Hikyaku のブランチは、サイクルの規則が違っても基準にしない", (t) => {
   const directory = repoWith(t, appConfig("public", "none", "low"));
   withOrigin(t, directory);
-  const other = "hikyaku/002-y/conductor";
+  const other = "hikyaku/002-y/through";
   loosen(directory, other, appConfig("personal", "none", "low"));
-  git(directory, "checkout", "-q", "-b", "feat/001-x/build-01");
+  git(directory, "checkout", "-q", "-b", "feat/001-x/through");
   const config = { ...configOf(directory, appConfig("personal", "none", "low"), other), branch: { prefix: "feat", separator: "/" } } as ResolvedConfig;
   const effective = effectiveDeclaration(config);
   assert.equal(effective.declaration?.axes.exposure, "public");

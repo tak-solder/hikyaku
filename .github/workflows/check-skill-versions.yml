@@ -19,13 +19,15 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
 
-      - name: Detect changes in skills, agents, scripts, hooks, or plugin manifest
+      - name: Detect changes in skills, agents, scripts, hooks, workflows, or plugin manifest
         id: changes
         run: |
+          # プラグインの挙動を決めるディレクトリ。どれかが base と違えば、version の更新を求める。
           # 片方にしかないディレクトリ（追加・削除）は、diff -rq がエラーで終わって
           # 出力が空になるので、変更ありとして扱う。
+          targets=(skills agents scripts hooks workflows .claude-plugin)
           changed=false
-          for dir in skills agents scripts hooks .claude-plugin; do
+          for dir in "${targets[@]}"; do
             if [ -d "current/$dir" ] && [ -d "base/$dir" ]; then
               out=$(diff -rq "current/$dir/" "base/$dir/" 2>/dev/null || true)
             elif [ -d "current/$dir" ] || [ -d "base/$dir" ]; then
@@ -39,12 +41,17 @@ jobs:
               echo "$out"
             fi
           done
-          echo "changed=$changed" >>"$GITHUB_OUTPUT"
+          listed=$(printf '%s/, ' "${targets[@]}")
+          {
+            echo "changed=$changed"
+            echo "listed=${listed%, }"
+          } >>"$GITHUB_OUTPUT"
 
       - name: Check version (main)
         if: github.base_ref == 'main'
         env:
           CHANGED: ${{ steps.changes.outputs.changed }}
+          LISTED: ${{ steps.changes.outputs.listed }}
         run: |
           # main はリリースする版だけを受け取る。プレリリース（-beta.N）のままでは通さない。
           current=$(jq -r '.version' current/.claude-plugin/plugin.json)
@@ -55,7 +62,7 @@ jobs:
           echo "Claude Code plugin version: $current"
 
           if [ "$CHANGED" != "true" ]; then
-            echo "No changes in skills/, agents/, scripts/, hooks/, or .claude-plugin/ — skipping version bump check."
+            echo "No changes in $LISTED — skipping version bump check."
             exit 0
           fi
 
@@ -64,7 +71,7 @@ jobs:
           echo "Current version: $current"
 
           if [ "$current" = "$base" ]; then
-            echo "::error::skills/, agents/, scripts/, hooks/, or .claude-plugin/ has changes but version was not bumped. Please update the version in .claude-plugin/plugin.json."
+            echo "::error::$LISTED のどれかに変更がありますが、version が上がっていません。.claude-plugin/plugin.json の version を更新してください。"
             exit 1
           fi
 
@@ -93,6 +100,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           CHANGED: ${{ steps.changes.outputs.changed }}
+          LISTED: ${{ steps.changes.outputs.listed }}
         run: |
           # beta/* はリリース前の次の版を積む場所。版の本体はブランチ名で決まり
           # （beta/v3 なら 3.0.0、beta/v3.1 なら 3.1.0）、PR ごとに -beta.N の N を上げる。
@@ -110,7 +118,7 @@ jobs:
           echo "Current version: $current"
 
           if [ "$CHANGED" != "true" ]; then
-            echo "No changes in skills/, agents/, scripts/, hooks/, or .claude-plugin/ — skipping version bump check."
+            echo "No changes in $LISTED — skipping version bump check."
             exit 0
           fi
 
@@ -126,7 +134,7 @@ jobs:
           if [[ "$base" =~ $pattern ]]; then
             base_n="${BASH_REMATCH[1]}"
             if [ "$cur_n" -le "$base_n" ]; then
-              echo "::error::skills/, agents/, scripts/, hooks/, .claude-plugin/ を変更したので、version を ${expected}-beta.$((base_n + 1)) 以上に上げてください（base: $base、現在: $current）"
+              echo "::error::$LISTED のどれかを変更したので、version を ${expected}-beta.$((base_n + 1)) 以上に上げてください（base: $base、現在: $current）"
               exit 1
             fi
           fi

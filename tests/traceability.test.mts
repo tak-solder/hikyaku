@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { definedCriteria, referencedCriteria, validateTraceability } from "../scripts/lib/traceability.mts";
+import { definedCriteria, sourcedStories, unreadCriteria } from "../scripts/lib/traceability.mts";
 
 const stories = [
   "# ユーザーストーリー",
@@ -18,52 +18,41 @@ const stories = [
   "",
 ].join("\n");
 
-const issue = (criteria: string | undefined): string =>
-  ["# Build 01: 認証", "", "## やること", "- US-7.7 への言及は節の外", "",
-    ...(criteria === undefined ? [] : ["## 対応する受け入れ基準", "", criteria, ""]),
-    "## 受け入れ基準", "- [ ] 完了条件", ""].join("\n");
-
 test("追跡: 定義はチェックボックス行の先頭の番号だけを拾い、コードブロックは無視する", () => {
   assert.deepEqual(definedCriteria(stories), ["US-1.1", "US-1.2"]);
 });
 
-test("追跡: issue.md の番号は「対応する受け入れ基準」節の中だけを拾い、節の有無を区別する", () => {
-  assert.deepEqual(referencedCriteria(issue("- US-1.1, US-1.2")), ["US-1.1", "US-1.2"]);
-  assert.deepEqual(referencedCriteria(issue("なし（基盤整備のみ）")), []);
-  assert.equal(referencedCriteria(issue(undefined)), undefined);
-});
-
-test("追跡: 番号が定義されていないサイクルは検査しない", () => {
-  assert.deepEqual(validateTraceability([], [{ id: "1", text: issue(undefined) }]), []);
-});
-
-test("追跡: ビルド分割の前は網羅を見ず、番号の重複だけを報告する", () => {
-  const problems = validateTraceability(["US-1.1", "US-1.1"], []);
-  assert.equal(problems.length, 1);
-  assert.match(problems[0]?.message ?? "", /重複/);
-});
-
-test("追跡: 節の欠落・存在しない番号・未割り当てを報告し、全部割り当てれば問題なし", () => {
-  const defined = ["US-1.1", "US-1.2", "US-2.1"];
-  const problems = validateTraceability(defined, [
-    { id: "1", text: issue("- US-1.1\n- US-3.1") },
-    { id: "2", text: issue(undefined) },
+test("追跡: 番号を太字にした定義行も読み、~~~ のコードブロックは無視する", () => {
+  const source = [
+    "- [ ] **US-1.1**: 太字の番号（出所: チケット）",
+    "- [x] **US-1.2:** コロンまで太字（出所: Q2）",
+    "+ [ ] __US-1.3__ 下線の太字（出所: 補完）",
+    "- [ ] US-1.4: **強調**から始まる文（出所: チケット）",
+    "~~~markdown",
+    "- [ ] US-8.1: 例",
+    "```",
+    "- [ ] US-8.2: ~~~ の中の ``` では閉じない",
+    "~~~",
+    "- [ ] US-1.5: コードブロックのあと",
+  ].join("\n");
+  assert.deepEqual(definedCriteria(source), ["US-1.1", "US-1.2", "US-1.3", "US-1.4", "US-1.5"]);
+  assert.deepEqual(sourcedStories(source).criteria.map((item) => [item.text, item.source]), [
+    ["太字の番号", "チケット"], ["コロンまで太字", "Q2"], ["下線の太字", "補完"], ["**強調**から始まる文", "チケット"], ["コードブロックのあと", undefined],
   ]);
-  assert.deepEqual(
-    problems.map((p) => [p.build, p.message.replace(/:.*$/, "")]),
-    [
-      ["1", "user-stories.md に無い受け入れ基準を参照しています"],
-      ["2", "issue.md に「対応する受け入れ基準」の節がありません"],
-      [undefined, "どのビルドにも割り当てられていない受け入れ基準があります"],
-    ],
-  );
-  assert.match(problems[2]?.message ?? "", /US-1\.2, US-2\.1$/);
+  assert.deepEqual(unreadCriteria(source), []);
+});
 
-  assert.deepEqual(
-    validateTraceability(defined, [
-      { id: "1", text: issue("- US-1.1, US-1.2") },
-      { id: "2", text: issue("- US-2.1") },
-    ]),
-    [],
-  );
+test("追跡: 番号を含むチェックボックスの行なのに定義として読めない行を挙げる", () => {
+  const source = [
+    "- [ ] US-1.1: 読める（US-1.2 と同じ条件）",
+    "- [ ] `US-1.2`: バッククォート",
+    "- [ ] [US-1.3] 角括弧",
+    "1. [ ] US-1.4: 番号付き",
+    "- [ ] ~~US-1.5: 取り消し~~",
+    "- US-1.6 に触れただけの行",
+    "```",
+    "- [ ] `US-9.1`: 例",
+    "```",
+  ].join("\n");
+  assert.deepEqual(unreadCriteria(source), ["- [ ] `US-1.2`: バッククォート", "- [ ] [US-1.3] 角括弧", "1. [ ] US-1.4: 番号付き", "- [ ] ~~US-1.5: 取り消し~~"]);
 });

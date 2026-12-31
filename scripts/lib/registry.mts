@@ -8,7 +8,7 @@
 import { GLOBAL_FLAGS, type ParsedArgs } from "./args.mts";
 import { HikyakuError } from "./errors.mts";
 
-export interface CommandContext {
+interface CommandContext {
   args: ParsedArgs;
   /** サブコマンド名を除いた位置引数 */
   operands: string[];
@@ -26,10 +26,11 @@ export interface Command {
   /**
    * 受け付けるオプション（グローバルオプション以外、-- を除いた名前）。
    * 宣言したコマンドでは、ここに無いオプションと maxOperands を超える位置引数を
-   * 実行前に拒否する。指定したつもりの値が黙って落ちたまま書き込みが成功するのを防ぐ
+   * 実行前に拒否する。指定したつもりの値が黙って落ちたまま書き込みが成功するのを防ぐ。
+   * オプションが無ければ空の配列を書く
    */
-  options?: readonly string[];
-  /** 受け付ける位置引数の最大数（options を宣言したときだけ使う。既定 0） */
+  options: readonly string[];
+  /** 受け付ける位置引数の最大数（既定 0） */
   maxOperands?: number;
   run: (ctx: CommandContext) => void | Promise<void>;
 }
@@ -40,7 +41,7 @@ export function register(command: Command): void {
   commands.set(command.name, command);
 }
 
-export function allCommands(): Command[] {
+function allCommands(): Command[] {
   return [...commands.values()];
 }
 
@@ -72,14 +73,13 @@ export function resolveCommand(positional: string[]): { command: Command; operan
 }
 
 /**
- * options を宣言したコマンドについて、不明なオプションと余分な位置引数を拒否する。
+ * 不明なオプションと余分な位置引数を拒否する。
  *
  * parseArgs は知らないオプションも受け取るため、ここで弾かないと
  * "--deps 1,2"（空白を含む1引数）や --depz のタイプミスが黙って無視される。
  */
 export function assertArguments(command: Command, args: ParsedArgs, operands: string[]): void {
   const options = command.options;
-  if (options === undefined) return;
 
   for (const flag of args.flags.keys()) {
     if (GLOBAL_FLAGS.has(flag) || options.includes(flag)) continue;
@@ -114,8 +114,6 @@ export function renderOverview(version: string): string {
     "",
     "グローバルオプション:",
     "  --root <path>      HIKYAKU_ROOT を明示指定する",
-    "  --cwd <path>       そのディレクトリで実行したものとして扱う（worktree の中を読むとき）。ファイルを指す引数は移る前の場所から解決する",
-    "  --profile <name>   profile を上書きする（express | economy | standard | thorough）",
     "  --json             機械可読な JSON で出力する",
     "  --dry-run          書き込みを行わず、何が起きるかだけを表示する",
     "  --help             ヘルプを表示する",

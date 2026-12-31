@@ -73,3 +73,16 @@ test("TOML: テーブル配列の要素の下の [a.b] は最後の要素に降�
 test("TOML: エラーに問題がある行番号を含める", () => {
   assert.throws(() => parseToml("# コメント\nx = 1\nx = 2"), { name: "TomlError", line: 3 });
 });
+
+test("TOML: 同じテーブルを2回書いたら止め、親を後から書く形とテーブル配列の中の同名は許す", () => {
+  assert.throws(() => parseToml("[context]\nmodel = \"a\"\n[review]\n[context]\nmax_parallel = 2\n"), (error: unknown) => error instanceof TomlError && /テーブルが重複しています: \[context\]/.test(error.message));
+  assert.deepEqual(parseToml("[a.b]\nx = 1\n[a]\ny = 2\n"), { a: { b: { x: 1 }, y: 2 } });
+  assert.deepEqual(parseToml("[[a]]\n[a.b]\nx = 1\n[[a]]\n[a.b]\nx = 2\n"), { a: [{ b: { x: 1 } }, { b: { x: 2 } }] });
+});
+
+test("TOML: Unicode エスケープの範囲の外とサロゲートは、スタックトレースではなく TomlError にする", () => {
+  assert.deepEqual(parseToml(String.raw`a = "\u3042\U0001F600"`), { a: "あ😀" });
+  for (const value of [String.raw`"\UFFFFFFFF"`, String.raw`"\U00110000"`, String.raw`"\uD800"`, String.raw`"\UDFFF"`.replace("U", "u")]) {
+    assert.throws(() => parseToml(`a = ${value}`), (error: unknown) => error instanceof TomlError && /文字の範囲の外/.test(error.message), value);
+  }
+});

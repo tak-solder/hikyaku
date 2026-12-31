@@ -1,0 +1,148 @@
+/**
+ * フェーズの解決と、PR のマージ先の導出。
+ *
+ * PR のマージ先（pr base）と、差分を測る基準は同じ答えでなければならない。基準がずれると、PR に含まれない
+ * 差分を測る。導出をここに1つだけ置くのはそのため。サイクルも patch も PR は1本で、ほかのブランチには積まない。
+ */
+
+import { flagString, type ParsedArgs } from "./args.mts";
+import { branchName, isCyclelessPhase, isPatchPhase, isPhase, parseBranch, type ParsedBranch, type Phase } from "./branch.mts";
+import { loadConfig, type ResolvedConfig } from "./config.mts";
+import { HikyakuError } from "./errors.mts";
+import { currentBranch, defaultBranch, isAncestor, localSha } from "./git.mts";
+import { openCycle, type CycleContext } from "./workspace.mts";
+
+export function requirePhase(raw: string | undefined): Phase {
+  if (raw === undefined) {
+    throw new HikyakuError(
+      "フェーズを指定してください",
+      "使用できる値: init | through | patch-YYYYMM-slug",
+    );
+  }
+  if (!isPhase(raw)) {
+    throw new HikyakuError(
+      `フェーズの値が不正です: ${raw}`,
+      "使用できる値: init | through | patch-YYYYMM-slug（slug は英小文字・数字・ハイフン）",
+    );
+  }
+  return raw;
+}
+
+export interface Scope {
+  /** サイクル固有設定を重ねた設定。init と patch ではリポジトリルートの設定 */
+  config: ResolvedConfig;
+  cycle: string | undefined;
+  /** through では対象サイクル */
+  context: CycleContext | undefined;
+}
+
+/**
+ * 対象サイクルと、そのサイクルの設定を決める。
+ * init と patch はサイクルに属さないのでリポジトリルートの設定だけを使う。
+ *
+ * 明示指定があっても解決を通す。[branch] / [pr] / [session] はサイクル側で
+ * 上書きできるため、サイクルディレクトリを特定しないと名前を組み立てられない。
+ * 引数を ID や slug で渡されたときにディレクトリ名へ正規化されるのも、
+ * 解決を通す副次的な効果（`002` から `002-billing` のブランチ名が出る）。
+ */
+export function scopeFor(args: ParsedArgs, phase: Phase, operand: string | undefined): Scope {
+  if (isPatchPhase(phase) && operand !== undefined) {
+    throw new HikyakuError(`${phase} にサイクル（${operand}）は指定できません`, "patch はサイクルに属しません。サイクルの指定を外してください。");
+  }
+  if (isPatchPhase(phase) || isCyclelessPhase(phase)) {
+    return {
+      config: loadConfig({ root: flagString(args, "root") }),
+      cycle: undefined,
+      context: undefined,
+    };
+  }
+  const opened = openCycle(args, operand);
+  return { config: opened.config, cycle: opened.context.name, context: opened.context };
+}
+
+/**
+ * ブランチ名を、ローカルで解決できる ref に直す。
+ *
+ * 追跡参照しか無いブランチ名をそのまま git merge-base に渡すと解決に失敗し、
+ * コミット済み差分が空のまま扱われる（= 差分ゼロに見える）。
+ * ローカルのブランチが追跡参照より遅れているだけなら追跡参照を使う。古いローカルの main を基準にすると、
+ * fetch で取り込んだ他の PR の変更まで差分に混ざる。ローカルにしか無いコミットがあるときはローカルを使う
+ */
+export async function resolvableRef(
+  repoRoot: string,
+  branch: string,
+): Promise<string | undefined> {
+  const tracking = `origin/${branch}`;
+  const [local, remote] = await Promise.all([localSha(repoRoot, branch), localSha(repoRoot, tracking)]);
+  if (local !== undefined) {
+    if (remote !== undefined && remote !== local && (await isAncestor(repoRoot, local, remote))) return tracking;
+    return branch;
+  }
+  return remote === undefined ? undefined : tracking;
+}
+
+/**
+ * ベースブランチ（base_branch か、デフォルトブランチ）。ブランチを切る元で、PR のマージ先でもある。
+ * 特定できなければ undefined
+ */
+export function defaultBaseOf(config: ResolvedConfig): string | undefined {
+  return config.baseBranch ?? defaultBranch(config.repoRoot);
+}
+
+interface PrBase {
+  /** PR の base に渡すブランチ名 */
+  base: string;
+  /** ローカルで解決できる ref（git merge-base / git diff に渡す） */
+  ref: string | undefined;
+}
+
+/**
+ * PR のマージ先と、その ref を導出する。
+ *
+ * **PR を作るときも、差分を測るときも、基準はこの1つ。**
+ */
+export async function resolvePrBase(scope: Scope): Promise<PrBase> {
+  const { config } = scope;
+  const base = defaultBaseOf(config);
+
+  if (base === undefined) {
+    throw new HikyakuError(
+      "PR のマージ先を決められません",
+      "base_branch を設定するか、origin/HEAD が解決できる状態にしてください。",
+    );
+  }
+
+  return { base, ref: await resolvableRef(config.repoRoot, base) };
+}
+
+export interface BranchCheck {
+  ok: boolean;
+  expected: string;
+  actual: string | undefined;
+  parsed: ParsedBranch | undefined;
+  /** ベースブランチ（defaultBaseOf）。ブランチを切る元で、PR のマージ先でもある。特定できなければ undefined */
+  base: string | undefined;
+  /** base の、ローカルで解決できる ref */
+  baseRef: string | undefined;
+  /** base に居るか。base が分からなければ null（推測しない） */
+  onBaseBranch: boolean | null;
+}
+
+/**
+ * いま居るブランチを、フェーズの命名規則と突き合わせる（branch verify と start が共有する）。
+ * 毎フェーズの冒頭とコミット直前に走るので fetch しない
+ */
+export async function verifyBranch(
+  config: ResolvedConfig,
+  phase: Phase,
+  cycle: string | undefined,
+): Promise<BranchCheck> {
+  const expected = branchName(config.branch, phase, cycle);
+  const actual = currentBranch(config.repoRoot);
+  const parsed = actual === undefined ? undefined : parseBranch(config.branch, actual);
+  const base = defaultBaseOf(config);
+  const baseRef = base === undefined ? undefined : await resolvableRef(config.repoRoot, base);
+  const onBaseBranch = base === undefined || actual === undefined ? null : actual === base;
+
+  return { ok: actual === expected, expected, actual, parsed, base, baseRef, onBaseBranch };
+}

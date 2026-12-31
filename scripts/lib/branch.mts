@@ -14,45 +14,29 @@ import { HikyakuError } from "./errors.mts";
 /** フェーズは閉じた集合。これがブランチ名の解析を成立させている */
 export type Phase =
   | "init"
-  | "token-guide"
-  | "create"
-  | "plan"
-  | "architect"
-  | "close"
-  | "conductor"
-  | `build-${string}`
+  | "through"
   | `patch-${string}`;
 
-/**
- * サイクルに属さないフェーズ。ブランチ名は {prefix}{sep}{phase} になる。
- * init はワークスペースの初期化、token-guide は予測ピークのガイドの校正（どちらもサイクル横断）
- */
-export const CYCLELESS_PHASES = ["init", "token-guide"] as const;
+/** サイクルに属さないフェーズ。ブランチ名は {prefix}{sep}{phase} になる。init はワークスペースの初期化 */
+const CYCLELESS_PHASES = ["init"] as const;
 
-/**
- * conductor はフェーズではなく、/hikyaku:conductor がサイクルの作業を集める統合ブランチ。
- * 各フェーズのブランチはここから切り、PR もここへ向ける。ブランチ名の解析と
- * スタック元の導出に参加させるため、フェーズと同じ閉じた集合に入れる
- */
-export const FIXED_PHASES = ["init", "token-guide", "create", "plan", "architect", "close", "conductor"] as const;
+/** through はサイクル（企画から CLOSE までを1つのセッションと1本の PR で行う）の作業単位 */
+export const FIXED_PHASES = ["init", "through"] as const;
 
 export function isCyclelessPhase(phase: string): boolean {
   return (CYCLELESS_PHASES as readonly string[]).includes(phase);
 }
 
-const BUILD_PHASE = /^build-\d{2,}$/;
-
 /**
  * patch（/hikyaku:patch）の作業単位。patch-{YYYYMM}-{slug}。
  *
- * サイクルに属さないことも、進行中のサイクルに属すこともある。どちらでもブランチ名は
- * {prefix}{sep}patch{sep}{YYYYMM}{sep}{slug} で、記録は patches/{YYYYMM}/{slug}/ に置く
- * （サイクルに属すならサイクルのディレクトリの下、属さないなら HIKYAKU_ROOT の下）。
+ * サイクルに属さない。ブランチ名は {prefix}{sep}patch{sep}{YYYYMM}{sep}{slug} で、
+ * 記録は HIKYAKU_ROOT の patches/{YYYYMM}/{slug}/ に置く。
  * 年月を名前に含めるのは、記録の場所をブランチ名から一意に導くため（別の月の同じ slug と区別する）
  */
 const PATCH_PHASE = /^patch-(\d{4}(?:0[1-9]|1[0-2]))-([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 
-export interface PatchId {
+interface PatchId {
   /** YYYYMM */
   month: string;
   slug: string;
@@ -72,12 +56,7 @@ export function patchPhase(id: PatchId): Phase {
 }
 
 export function isPhase(value: string): value is Phase {
-  return (FIXED_PHASES as readonly string[]).includes(value) || BUILD_PHASE.test(value) || PATCH_PHASE.test(value);
-}
-
-export function buildPhase(buildId: string | number): Phase {
-  const id = typeof buildId === "number" ? String(buildId) : buildId;
-  return `build-${id.padStart(2, "0")}` as Phase;
+  return (FIXED_PHASES as readonly string[]).includes(value) || PATCH_PHASE.test(value);
 }
 
 export interface BranchNaming {
@@ -86,8 +65,8 @@ export interface BranchNaming {
 }
 
 /**
- * init / token-guide はサイクルに属さないので {prefix}{sep}{phase} になる。
- * patch はサイクルの有無に関わらず {prefix}{sep}patch{sep}{YYYYMM}{sep}{slug}
+ * init はサイクルに属さないので {prefix}{sep}{phase} になる。
+ * patch もサイクルに属さず、{prefix}{sep}patch{sep}{YYYYMM}{sep}{slug} になる
  */
 export function branchName(naming: BranchNaming, phase: Phase, cycle?: string): string {
   const patch = parsePatchPhase(phase);
@@ -128,7 +107,7 @@ export function parseBranch(naming: BranchNaming, name: string): ParsedBranch | 
   }
 
   // patch はサイクルより先に見る。サイクル名は数字で始まるので patch とは重ならないが、
-  // slug が close などのフェーズ名で終わると、末尾から剥がす解析では取り違える
+  // slug が through で終わると、末尾から剥がす解析では取り違える
   const patchHead = `patch${separator}`;
   if (rest.startsWith(patchHead)) {
     const tail = rest.slice(patchHead.length);
@@ -151,18 +130,7 @@ export function parseBranch(naming: BranchNaming, name: string): ParsedBranch | 
     }
   }
 
-  const buildTail = new RegExp(`${escapeRegExp(separator)}(build-\\d{2,})$`);
-  const match = buildTail.exec(rest);
-  if (match?.[1]) {
-    const cycle = rest.slice(0, match.index);
-    return cycle === "" ? undefined : { cycle, phase: match[1] as Phase };
-  }
-
   return undefined;
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 /**
@@ -203,13 +171,12 @@ export function renderPrTitle(
 }
 
 /**
- * {title} の既定値。--build-title（builder・patch の依頼の要約）が優先で、無ければ conductor に限り
- * サイクルの要約（cycles.md の summary）を使う。conductor の最後の PR はサイクル全体を表し、
- * ビルドのような個別の題を持たないため。ほかのフェーズには入れない
+ * {title} の既定値。--build-title（patch の依頼の要約）が優先で、無ければサイクル（through）に限り
+ * サイクルの要約（cycles.md の summary）を使う。ほかのフェーズには入れない
  */
 export function defaultTitleFor(phase: Phase, cycleSummary: string | undefined, buildTitle: string | undefined): string | undefined {
   if (buildTitle !== undefined) return buildTitle;
-  return phase === "conductor" && cycleSummary !== undefined && cycleSummary !== "" ? cycleSummary : undefined;
+  return phase === "through" && cycleSummary !== undefined && cycleSummary !== "" ? cycleSummary : undefined;
 }
 
 /** タイトルに出すフェーズ名。patch は年月と slug を落とす（{title} に依頼の要約が入るため） */
@@ -226,7 +193,6 @@ export function renderSessionTitle(template: string, phase: Phase, cycle: string
   return renderPrTitle(template, {
     cycle,
     phase: phaseTitleLabel(phase),
-    buildId: /^build-(\d+)$/.exec(phase)?.[1],
     title,
   });
 }

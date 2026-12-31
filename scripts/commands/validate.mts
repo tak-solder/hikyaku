@@ -4,17 +4,12 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { flagString } from "../lib/args.mts";
 import { loadConfig } from "../lib/config.mts";
-import { cycleDir, cycleDirName, loadCycles } from "../lib/cycles.mts";
+import { cycleDir, cycleDirName, dependencyLoops, dependencyTarget, duplicateCycleIds, loadCycles } from "../lib/cycles.mts";
 import { loadGuide, RENAMED_FILES, validateGuide } from "../lib/docs.mts";
 import { HikyakuError, ValidationError } from "../lib/errors.mts";
-import { ISSUE_UNSAFE_HEADING, RESOLVED_BY_LABEL, resolveUnsafeSplit, validateUnsafeSplits } from "../lib/integrity.mts";
 import { emit } from "../lib/output.mts";
 import { documentFiles, idRanges, persistentAcceptances, premisesReview, reviewLines } from "../lib/premises.mts";
 import { register } from "../lib/registry.mts";
-import { TOKEN_GUIDE_DIR, TOKEN_GUIDE_FILE, tokenGuideProblems } from "../lib/tokens.mts";
-import { buildDirName, loadTasklist, validateGraph } from "../lib/tasklist.mts";
-import { definedCriteria, ISSUE_CRITERIA_HEADING, validateTraceability } from "../lib/traceability.mts";
-import type { TraceabilityIssue } from "../lib/traceability.mts";
 
 interface Problem {
   scope: string;
@@ -41,24 +36,15 @@ function markdownFiles(directory: string): string[] {
 
 register({
   name: "validate",
-  summary: "document-guide・cycles.md・各 tasklist の整合性をまとめて検証する",
+  summary: "document-guide・cycles.md・サイクルの設定の整合性をまとめて検証する",
   usage: "hikyaku validate [<cycle>] [--base <ref>] [--root <path>] [--json]",
   details: [
     "検証する内容:",
     "  - 読み込まれなくなった旧名のファイルが残っていないか",
     "  - document-guide.md のパスが実在するか（docs validate と同じ）",
-    `  - ${TOKEN_GUIDE_DIR}/${TOKEN_GUIDE_FILE} があれば、先頭の version と hash があり、hash が本文と合っているか`,
-    "    （本文を変えたのに tokens stamp で版を上げていない状態を止める）",
-    "  - cycles.md の依存先サイクルが存在するか、循環していないか",
+    "  - cycles.md の依存先サイクルが存在するか、循環していないか、同じ ID のサイクルが無いか",
     "  - 各サイクルのディレクトリが存在するか",
-    "  - 各 tasklist.md の依存グラフに循環や存在しない依存が無いか",
-    "  - tasklist.md に登録されたビルドの issue.md が存在するか",
-    "  - user-stories.md の受け入れ基準に番号（US-N.M）があれば、番号が重複していないか、",
-    `    issue.md の「${ISSUE_CRITERIA_HEADING}」が存在しない番号を参照していないか、`,
-    "    どのビルドにも割り当てられていない受け入れ基準が無いか",
-    `  - issue.md に「${ISSUE_UNSAFE_HEADING}」があれば、そのサイクルで安全でない分割が許されているか、`,
-    `    「${RESOLVED_BY_LABEL}」のビルドが実在し、そのビルドに依存しているか`,
-    "    （デフォルトブランチが分からない環境では、許されているかの検査だけを省きます）",
+    "  - 進行中のサイクルの設定に、廃止したキーが残っていないか",
     "",
     "スキル内の検証は Hikyaku が書いたものしか見ませんが、これを CI から",
     "呼べば人間が手で編集した内容の不整合も拾えます。",
@@ -71,7 +57,7 @@ register({
     "  - decisions・constraints の「受け入れたこと」の節にあって、箇条書きでない行と、",
     "    （拠り所: …）の中身が参照の書式に合わない行",
     "  - --base <ref> を付けると、その ref から変わった宣言（[app]・[[app.areas]]）と、",
-    "    それを拠り所にした受け入れ（hikyaku ledger premises --changed-from <ref> と同じ）",
+    "    それを拠り所にした受け入れ（未決事項の記録と、ADR・constraints の「受け入れたこと」の行）",
   ].join("\n"),
   options: ["base"],
   maxOperands: 1,
@@ -95,8 +81,6 @@ register({
     for (const problem of validateGuide(loadGuide(config.hikyakuRoot), config.repoRoot)) {
       problems.push({ scope: `document-guide/${problem.entry}`, message: problem.message });
     }
-
-    problems.push(...tokenGuideProblems(config.hikyakuRoot));
 
     const records = loadCycles(config.hikyakuRoot);
     const ids = new Set(records.map((record) => record.id));
@@ -124,9 +108,11 @@ register({
         continue;
       }
 
-      for (const dep of record.dependsOn) {
+      for (const value of record.dependsOn) {
+        // 依存列は ID のほか、ディレクトリ名や slug でも書かれうる
+        const dep = dependencyTarget(records, value)?.id ?? value;
         if (!ids.has(dep)) {
-          problems.push({ scope: `cycles/${name}`, message: `依存先のサイクルが存在しません: ${dep}` });
+          problems.push({ scope: `cycles/${name}`, message: `依存先のサイクルが存在しません: ${value}` });
         }
         if (dep === record.id) {
           problems.push({ scope: `cycles/${name}`, message: "自分自身に依存しています" });
@@ -141,41 +127,19 @@ register({
       // ID の範囲の警告は、進行中のサイクル（引数があればそのサイクル）だけ。閉じたサイクルは履歴
       if (filter !== undefined || record.status === "active") targetCycles.push(directory);
 
-      const builds = loadTasklist(directory);
-      for (const problem of validateGraph(builds)) {
-        problems.push({ scope: `${name}/tasklist`, message: problem.message });
-      }
-      // ディレクトリではなく issue.md の有無を見る。git は空ディレクトリを追跡
-      // しないため、ディレクトリの存在は clone 後に再現しない
-      const issues: TraceabilityIssue[] = [];
-      for (const build of builds) {
-        const issuePath = join(directory, buildDirName(build.id), "issue.md");
-        if (!existsSync(issuePath)) {
-          problems.push({
-            scope: `${name}/${buildDirName(build.id)}`,
-            message: "tasklist.md に登録されていますが issue.md がありません",
-          });
-          continue;
-        }
-        issues.push({ id: build.id, text: readFileSync(issuePath, "utf8") });
-      }
-
-      problems.push(...validateCycleUnsafeSplits(config.hikyakuRoot, directory, name, builds, issues, record.status === "active"));
-
-      const storiesPath = join(directory, "planning", "user-stories.md");
-      if (existsSync(storiesPath)) {
-        const defined = definedCriteria(readFileSync(storiesPath, "utf8"));
-        for (const problem of validateTraceability(defined, issues)) {
-          problems.push({
-            scope:
-              problem.build === undefined ? `${name}/user-stories` : `${name}/${buildDirName(problem.build)}`,
-            message: problem.message,
-          });
-        }
-      }
+      problems.push(...cycleConfigProblems(config.hikyakuRoot, directory, name, record.status === "active"));
     }
 
-    for (const cycle of findCycleDependencyLoops(records)) {
+    // 並行するサイクルが同じ ID を取り、マージの衝突を両方残して解くと起きる。ID での指定がどちらを指すか決まらない
+    for (const id of duplicateCycleIds(records)) {
+      const names = records.filter((record) => record.id === id).map(cycleDirName);
+      problems.push({
+        scope: "cycles",
+        message: `ID ${id} のサイクルが複数あります（${names.join("・")}）。後から作ったほうの ID を、cycles.md の行・ディレクトリ名・ブランチ名で付け直してください`,
+      });
+    }
+
+    for (const cycle of dependencyLoops(records)) {
       problems.push({
         scope: "cycles",
         message: `サイクル間の依存に循環があります: ${cycle.join(" → ")}`,
@@ -232,15 +196,8 @@ register({
   },
 });
 
-/** サイクル設定を重ねて安全でない分割の可否を決め、issue.md の記録を検査する */
-function validateCycleUnsafeSplits(
-  hikyakuRoot: string,
-  directory: string,
-  name: string,
-  builds: ReturnType<typeof loadTasklist>,
-  issues: TraceabilityIssue[],
-  active: boolean,
-): Problem[] {
+/** サイクル設定を読めるか。進行中のサイクルでは、廃止したキーが残っていないかも見る（閉じたサイクルの設定は履歴として許す） */
+function cycleConfigProblems(hikyakuRoot: string, directory: string, name: string, active: boolean): Problem[] {
   let cycleConfig;
   try {
     cycleConfig = loadConfig({ root: hikyakuRoot, cycleDir: directory, closedCycle: !active });
@@ -248,42 +205,5 @@ function validateCycleUnsafeSplits(
     if (!(error instanceof HikyakuError)) throw error;
     return [{ scope: `${name}/.hikyaku.config`, message: error.message }];
   }
-  // 閉じたサイクルの設定に残った v2 のキー（bp_max など）は履歴として許す。進行中のサイクルでは
-  // v3 の作業が止まるので、ここでも知らせる
-  const retired = active
-    ? cycleConfig.retired.map((error) => ({ scope: `${name}/.hikyaku.config`, message: error.message }))
-    : [];
-  const decision = resolveUnsafeSplit(cycleConfig);
-  return [...retired, ...validateUnsafeSplits(builds, issues, decision).map((problem) => ({
-    scope: `${name}/${buildDirName(problem.build)}`,
-    message: problem.message,
-  }))];
-}
-
-function findCycleDependencyLoops(
-  records: { id: string; dependsOn: string[] }[],
-): string[][] {
-  const edges = new Map(records.map((record) => [record.id, record.dependsOn]));
-  const state = new Map<string, "visiting" | "done">();
-  const found: string[][] = [];
-  const stack: string[] = [];
-
-  const visit = (id: string): void => {
-    const current = state.get(id);
-    if (current === "done") return;
-    if (current === "visiting") {
-      found.push([...stack.slice(stack.indexOf(id)), id]);
-      return;
-    }
-    state.set(id, "visiting");
-    stack.push(id);
-    for (const next of edges.get(id) ?? []) {
-      if (edges.has(next)) visit(next);
-    }
-    stack.pop();
-    state.set(id, "done");
-  };
-
-  for (const record of records) visit(record.id);
-  return found;
+  return active ? cycleConfig.retired.map((error) => ({ scope: `${name}/.hikyaku.config`, message: error.message })) : [];
 }
