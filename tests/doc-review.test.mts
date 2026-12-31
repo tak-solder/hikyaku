@@ -97,7 +97,11 @@ test("docs review: 全件を決め、直すと決めた文書が変わるまで�
   edit("docs/adr/20260101-serialize.md", "status: implemented", "status: superseded");
   assert.equal(report(), "");
   assert.match(succeeds(directory, "docs", "review", "through", "001"), /3\. 数は保存しない.*→ そのまま/, "並べ直しても、決めたことは残る");
-  assert.match(succeeds(directory, "pr", "body", "through", "001"), /## 見直した既存の決まり[\s\S]*\*\*置き換える\*\* 更新は1件ずつ行う/);
+  const body = succeeds(directory, "pr", "body", "through", "001");
+  assert.match(body, /## 見直した既存の決まり[\s\S]*3 件（直す 1 件、置き換える 1 件、そのまま 1 件）[\s\S]*\*\*置き換える\*\* 更新は1件ずつ行う/);
+  // 「そのまま」は折りたたみ、照合の場所は写さない（既存の決まりが多いと、この節だけで本文の上限に迫る）
+  assert.match(body, /<details>\n<summary>そのままにしたもの（1 件）<\/summary>\n\n- `[^`\n]+`\n  - 数は保存しない: 再評価条件: 当たった。書き足す形でも、数える手間は変わらない。\n\n<\/details>/);
+  assert.doesNotMatch(body, /照合|src\/count\.ts:1|\*\*そのまま\*\*/);
 });
 
 test("docs review: 今回の答えで前提の種類が変わったものは、語が違い、ファイルが変わっていなくても並べる", (t) => {

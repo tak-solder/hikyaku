@@ -75,6 +75,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - **ビルドの検証で落ちたところの直し**: 失敗の出力に出ているビルド（変えたファイル・番号・担当の基準）だけに起動する。出力から決められないときは、これまでどおり段の全ビルドに起動する
 - **手順書の大きさの検査（開発用）**: `SKILL.md` は 8,000 バイトのまま、段階ごとの手順書は1ファイル 10,000 バイト、合計 36,000 バイトに緩めた（#196 の直しを試験走行で確かめるあいだ）
 
+- **PR の本文の「見直した既存の決まり」と「受け入れ基準ごとの確認」**: 開いて見せるのを、ユーザーが判断するものに絞った。「見直した既存の決まり」は、文書を変えたもの（直す・置き換える）だけを理由つきで並べ、「そのまま」は件数と、折りたたんだ一覧（文書ごとに項目の名前。再評価条件か外の前提に当たったものには結論を添える）にまとめる。照合の場所（`照合: …`）は本文に写さない。「受け入れ基準ごとの確認」は、確かめていない基準（未確認・未達）の行だけを開いて見せ、確かめた基準の表は折りたたむ。既存の決まりが 90 件近いリポジトリで、「そのまま」の行だけで本文の7〜8割を占め、GitHub の本文の上限に迫っていた
+
 ### Removed
 
 - **フェーズごとの進め方**: `/hikyaku:planner`（`/hikyaku:cycle` に改名）・`/hikyaku:architect`・`/hikyaku:builder`・`/hikyaku:close-cycle`・`/hikyaku:create-cycle`・`/hikyaku:navigator` と、内部スキルの build-manager・retrospective。フェーズ `plan`・`architect`・`build-NN`・`close`・`create` と、`tasklist.md`・`build-NN/` の文書（`issue.md`・`plan.md`・`test-spec.md`・`handoff.md`・`agreement.md`・`retrospective.md`）・`return.md`（差し戻し）

@@ -320,13 +320,39 @@ export function renderDocReview(review: DocReview): string {
   ].join("\n");
 }
 
-/** PR の本文に並べる節。見直したものが無ければ空 */
+/** 理由の終わりの「照合: …」。コードから引き直せる場所の並びなので、PR には写さない（原則7） */
+const withoutPlaces = (reason: string): string => reason.replace(/\s*[（(]?\s*照合\s*[:：].*$/, "").trim();
+
+/**
+ * PR の本文に並べる節。見直したものが無ければ空。
+ * 開いて見せるのは、文書を変えたもの（直す・置き換える）だけ。「そのまま」は件数にまとめ、一覧は折りたたむ（文書ごとに、項目の名前だけ。
+ * 再評価条件か外の前提に当たったものには、当たったかの結論を添える）。既存の決まりの多いリポジトリでは「そのまま」が大半を占め、
+ * 1件ずつ理由と照合の場所を並べると、この節だけで本文の上限に迫って、変えたものが埋もれた
+ */
 export function docReviewSection(repoRoot: string, unit: string): string {
   const review = readDocReview(repoRoot, unit);
   if (review === undefined || review.candidates.length === 0) return "";
-  const rows = review.candidates.flatMap((candidate) => {
+  const decided = review.candidates.flatMap((candidate) => {
     const decision = review.decisions[candidate.key];
-    return decision === undefined ? [] : [`- **${decision.action}** ${candidate.title}（\`${candidate.path}\`）: ${decision.reason}`];
+    return decision === undefined ? [] : [{ candidate, decision }];
   });
-  return rows.length === 0 ? "" : ["## 見直した既存の決まり", "", "今回の変更で古くなりうるものとして、スクリプトが手がかり（指すファイル・再評価条件の語・前提の種類）から並べた ADR と制約。", "", ...rows].join("\n");
+  if (decided.length === 0) return "";
+  const changed = decided.filter(({ decision }) => decision.action !== "そのまま");
+  const kept = decided.filter(({ decision }) => decision.action === "そのまま");
+  const count = (action: DocAction): number => decided.filter(({ decision }) => decision.action === action).length;
+  const counts = DOC_ACTIONS.filter((action) => count(action) > 0).map((action) => `${action} ${count(action)} 件`).join("、");
+  const keptPaths = [...new Set(kept.map(({ candidate }) => candidate.path))];
+  const keptLines = keptPaths.flatMap((path) => [
+    `- \`${path}\``,
+    ...kept.filter(({ candidate }) => candidate.path === path).map(({ candidate, decision }) => {
+      const note = candidate.conditionHit ? withoutPlaces(decision.reason) : "";
+      return `  - ${candidate.title}${note === "" ? "" : `: ${note}`}`;
+    }),
+  ]);
+  return [
+    "## 見直した既存の決まり", "",
+    `今回の変更で古くなりうるものとして、スクリプトが手がかり（指すファイル・再評価条件の語・前提の種類）から並べた ADR と制約 ${decided.length} 件（${counts}）。`,
+    ...(changed.length === 0 ? [] : ["", ...changed.map(({ candidate, decision }) => `- **${decision.action}** ${candidate.title}（\`${candidate.path}\`）: ${withoutPlaces(decision.reason)}`)]),
+    ...(kept.length === 0 ? [] : ["", "<details>", `<summary>そのままにしたもの（${kept.length} 件）</summary>`, "", ...keptLines, "", "</details>"]),
+  ].join("\n");
 }

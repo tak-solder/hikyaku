@@ -442,7 +442,8 @@ test("build criteria: ビルドごとに記録し、漏れと無いファイル�
   assert.doesNotMatch(shown, /tests\/a\.test\.ts/, "中身は出さない");
   const draft = () => readFileSync(join(directory, ".tmp/hikyaku-pr-through.md"), "utf8");
   const once = draft();
-  assert.match(once, /人の文[\s\S]*\| US-1\.1 \| `tests\/a\.test\.ts` の「a \\\| b」 \|\n\| US-1\.2 \| 未達。through\.1-aaaa/);
+  // 開いて見せるのは確かめていない行だけ。確かめた行は折りたたむ（基準が多いと、表が本文の大半を占める）
+  assert.match(once, /人の文[\s\S]*基準 2 件のうち、確かめていないもの（未確認・未達）が 1 件ある。\n\n\| 基準 \| 何で確かめたか \|\n\|---\|---\|\n\| US-1\.2 \| 未達。through\.1-aaaa[^\n]*\n\n<details>\n<summary>確かめた基準（1 件）<\/summary>\n\n\| 基準 \| 何で確かめたか \|\n\|---\|---\|\n\| US-1\.1 \| `tests\/a\.test\.ts` の「a \\\| b」 \|\n\n<\/details>/);
   succeeds(directory, "pr", "body", "through", "001", "--draft");
   assert.equal(draft(), once, "やり直しても増えない");
   const status = spawnSync("git", ["status", "--porcelain", "-uall"], { cwd: directory, encoding: "utf8", env: testEnvironment() }).stdout;

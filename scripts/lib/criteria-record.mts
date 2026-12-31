@@ -146,8 +146,21 @@ export function criteriaProblems(repoRoot: string, expected: string[], records: 
   return problems;
 }
 
-/** PR の本文の表。改行と縦棒は表を崩すので置き換える */
+/**
+ * PR の本文の表。改行と縦棒は表を崩すので置き換える。
+ * 開いて見せるのは、確かめていない基準（未確認・未達）の行だけで、確かめた基準の表は折りたたむ（基準の多いサイクルでは、
+ * 表だけで本文の4割を占め、確かめていない行が埋もれた）。行の形は変えない（through.mts の draftTableProblem が、行頭の縦棒で読む）
+ */
 export function criteriaTable(defined: string[], records: Map<string, string>): string {
-  const rows = defined.filter((id) => records.has(id)).map((id) => `| ${id} | ${(records.get(id) as string).replace(/\s*\n\s*/g, " ").replaceAll("|", "\\|")} |`);
-  return ["## 受け入れ基準ごとの確認", "", "| 基準 | 何で確かめたか |", "|---|---|", ...rows].join("\n");
+  const ids = defined.filter((id) => records.has(id));
+  const row = (id: string): string => `| ${id} | ${(records.get(id) as string).replace(/\s*\n\s*/g, " ").replaceAll("|", "\\|")} |`;
+  const head = ["| 基準 | 何で確かめたか |", "|---|---|"];
+  const open = ids.filter((id) => isOpen(records.get(id) as string));
+  const checked = ids.filter((id) => !open.includes(id));
+  return [
+    "## 受け入れ基準ごとの確認", "",
+    open.length === 0 ? `基準 ${ids.length} 件のどれにも、確かめた記録がある。` : `基準 ${ids.length} 件のうち、確かめていないもの（未確認・未達）が ${open.length} 件ある。`,
+    ...(open.length === 0 ? [] : ["", ...head, ...open.map(row)]),
+    ...(checked.length === 0 ? [] : ["", "<details>", `<summary>確かめた基準（${checked.length} 件）</summary>`, "", ...head, ...checked.map(row), "", "</details>"]),
+  ].join("\n");
 }
