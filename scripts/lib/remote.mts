@@ -61,7 +61,7 @@ export function staleCycleBranches(repoRoot: string, known: Set<string>, heads: 
 }
 
 /** 切る元のブランチが、origin でいまの HEAD に無いコミットまで進んでいれば、その名前 */
-export function advancedBase(config: ResolvedConfig): string | undefined {
+function advancedBase(config: ResolvedConfig): string | undefined {
   const base = defaultBaseOf(config);
   const sha = base === undefined ? undefined : remoteHeads(config.repoRoot)?.get(base);
   if (base === undefined || sha === undefined) return undefined;
