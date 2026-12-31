@@ -12,6 +12,8 @@
  *     G10 の同意が無ければ G10 が現れて pr を報告できない
  */
 
+import { cycleDirName, loadCycles } from "../cycles.mts";
+import { advancedBase, remoteHeads, staleCycleBranches } from "../remote.mts";
 import { closingUserItems, readLedger } from "../ledger.mts";
 import { join } from "node:path";
 import { declarationArgs } from "../premises.mts";
@@ -106,6 +108,33 @@ function buildPlan(ctx: StepContext): BuildPlan | string {
  * design の done に添える、ビルドの段の並び。段と直列にした組が build input で初めて見えると、G4 のあとで、組み直す機会が無い（#196）。
  * 組み直すかは設計した側（LLM）が決める
  */
+/**
+ * 切る元のブランチが origin で進んでいれば、PR の手順の入口で知らせる（並行していたサイクルが先にマージされた、など）。
+ * 取り込むかは受け取った側が決める（スクリプトは fetch もマージもしない）。まだ報告していない入口でだけ聞く
+ */
+function baseCommand(ctx: StepContext): string[] {
+  if (own(ctx, "pr").length > 0) return [];
+  const base = advancedBase(ctx.config);
+  if (base === undefined) return [];
+  return [`git fetch origin ${base} && git merge origin/${base}   切る元（${base}）が origin で進んでいる。生成物・マイグレーションの番号・同じファイルに関わるなら取り込み、全体のテストを流し直してから進める（関わらなければ、取り込まずに進めてよい）`];
+}
+
+/**
+ * design の done に添える、origin にあって手元が古い（か、無い）並行サイクルのブランチ。重なりの判定は手元にある設計しか読めないので、
+ * 古いことを知らせる（fetch するかは、受け取った側が決める）。origin に届かなければ何も出さない
+ */
+function staleReport(ctx: StepContext): string[] {
+  const heads = remoteHeads(ctx.config.repoRoot);
+  if (heads === undefined) return [];
+  const known = new Set(loadCycles(ctx.config.hikyakuRoot).map((record) => cycleDirName(record)));
+  const stale = staleCycleBranches(ctx.config.repoRoot, known, heads);
+  if (stale.length === 0) return [];
+  return [
+    `origin に、手元に無いか手元が古い、並行サイクルのブランチがある: ${stale.join(", ")}`,
+    `  触るファイルの重なりは、手元にある設計しか見ていない。確かめるなら git fetch origin ${stale.join(" ")} のあと、design を done で報告し直す`,
+  ];
+}
+
 function waveReport(ctx: StepContext): string[] {
   const plan = buildPlan(ctx);
   if (typeof plan === "string" || plan.builds.length < 2) return [];
@@ -182,7 +211,7 @@ export const THROUGH_STEPS: SkillSteps = {
         const plan = buildPlan(ctx);
         return typeof plan === "string" ? plan : undefined;
       },
-      reports: waveReport,
+      reports: (ctx) => [...waveReport(ctx), ...staleReport(ctx)],
       // 設計が照らす宣言。無ければ「なし」（G4 が要るかは、報告のあとにスクリプトが判定する）
       args: (ctx) => ({
         app: ctx.config.app === undefined ? "なし" : { ...ctx.config.app.axes, areas: ctx.config.app.areas },
@@ -263,6 +292,7 @@ export const THROUGH_STEPS: SkillSteps = {
       },
       args: declarationArgs,
       commands: (ctx) => [
+        ...baseCommand(ctx),
         ...(ctx.config.external.target === "none" ? [] : [`HK external sync ${cycleOf(ctx)}   cycle close の前に`]),
         "HK docs link   新しい永続ドキュメントを document-guide.md に載せたとき（--dry-run で差分だけ）",
       ],

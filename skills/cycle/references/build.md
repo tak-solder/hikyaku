@@ -11,7 +11,7 @@
 ### 起動
 
 ```bash
-HK build input U --tests "<全体のテスト && 型検査 && lint>" [--rules <関わる規約・constraints の節,…>] [--security]
+HK build input U --tests "<全体のテスト && 型検査 && lint>" [--format "<整形>"] [--rules <関わる規約・constraints の節,…>] [--security]
 ```
 
 出力の `args` を JSON の値のまま渡して、Workflow ツールを `name: "hikyaku:build"` で1回起動する。

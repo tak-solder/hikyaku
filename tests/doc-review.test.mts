@@ -77,10 +77,13 @@ test("docs review: 全件を決め、直すと決めた文書が変わるまで�
   const record = (text: string) => cliInput(directory, text, {}, "docs", "review", "through", "001", "--record");
   assert.match(report(), /見直していません.*docs review through 001-test/);
   assert.match(record("1: そのまま — x").stderr, /先に --record を付けずに/);
-  succeeds(directory, "docs", "review", "through", "001");
-  assert.match(record("3: そのまま — 再評価条件: 当たっていない").stderr, /1 件のうち、いまのコードと照らした場所が 0 件[\s\S]*文1: 毎回数える/, "読まずに残させない");
-  assert.match(record("3: そのまま — 再評価条件: 当たっていない。照合: src/count.ts:99").stderr, /無い場所です: src\/count\.ts:99/);
-  assert.match(record("3: そのまま — 再評価条件: 当たっていない。照合: ../x.ts:1").stderr, /無い場所です/);
+  const listed = succeeds(directory, "docs", "review", "through", "001");
+  // 文ごとの照合を求めるのは、名指ししているファイルが今回変わった文書だけ（ほかは理由だけで残せる。決まりが多いと、毎回ほぼ全件の照合になる）
+  assert.match(listed, /2\. 更新は1件ずつ行う[\s\S]*「そのまま」にするなら、照合の場所が 1 か所要る[\s\S]*3\. 数は保存しない/);
+  assert.doesNotMatch(listed.slice(listed.indexOf("3. 数は保存しない")), /照合の場所が \d+ か所要る|文1:/);
+  assert.match(record("2: そのまま — 変えていない").stderr, /1 件のうち、いまのコードと照らした場所が 0 件[\s\S]*文1: 次の状態を別に作り/, "読まずに残させない");
+  assert.match(record("2: そのまま — 変えていない。照合: src/store.ts:99").stderr, /無い場所です: src\/store\.ts:99/);
+  assert.match(record("2: そのまま — 変えていない。照合: ../x.ts:1").stderr, /無い場所です/);
   assert.match(record("3: そのまま — 数えるだけなので影響しない").stderr, /再評価条件か外の前提に/);
   assert.match(record("9: そのまま — x").stderr, /一覧に無い番号/);
   assert.match(record("1: そのまま").stderr, /行を読めません/);

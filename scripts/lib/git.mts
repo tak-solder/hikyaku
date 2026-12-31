@@ -6,7 +6,8 @@
  *
  * リモートに問い合わせるのは、デフォルトブランチの自動検出（origin/HEAD の参照が無いとき）と、
  * リモートにあるブランチの一覧（着手中の表示、同じ名前のブランチの検出）だけ。
- * リモートに届かなくてもワークフローは止めず、届かなかったことを値で返す。fetch はしない。
+ * リモートに届かなくてもワークフローは止めず、届かなかったことを値で返す。fetch はしない
+ * （手元の参照と差分の基準を動かさない。origin との食い違いに気づく処理は remote.mts、理由は .hikyaku/decisions/20261231-scripts-do-not-fetch.md）。
  */
 
 import { execFile, execFileSync } from "node:child_process";

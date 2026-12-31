@@ -15,6 +15,7 @@ import {
 import {
   cycleDir,
   cycleDirName,
+  cycleNamesInBranches,
   cyclesPath,
   dependencyLoop,
   dependencyTarget,
@@ -207,7 +208,7 @@ register({
     "",
     "--depends はサイクルの依存です。依存先が終わるまで、このサイクルは始められません。",
   ].join("\n"),
-  run: ({ args, operands }) => {
+  run: async ({ args, operands }) => {
     // サイクルディレクトリはこのコマンドが作る。まだサイクル設定は存在しえないので
     // 表示するブランチ名はベースの規則で組み立てる
     const config = loadConfig({ root: flagString(args, "root") });
@@ -229,8 +230,12 @@ register({
       if (!target) throw new HikyakuError(`依存先のサイクルが存在しません: ${dep}`);
     }
 
+    // 別のブランチで進行中のサイクルの番号を避ける（origin に聞くのはブランチの名前だけ。fetch はしない）
+    const remote = await listRemoteBranches(config.repoRoot);
+    const known = new Set(records.map((r) => cycleDirName(r)));
+    const elsewhere = cycleNamesInBranches(remote.names).filter((cycle) => !known.has(cycle)).sort();
     const record: CycleRecord = {
-      id: nextCycleId(records),
+      id: nextCycleId(records, elsewhere.map((cycle) => cycle.split("-")[0] as string)),
       slug,
       status: "active",
       // profile は廃止した（cycles.md の列は、以前のサイクルを読むために残す）
@@ -264,6 +269,8 @@ register({
         directory,
         dryRun,
         activeCycles: active.map((r) => cycleDirName(r)),
+        cyclesElsewhere: elsewhere,
+        ...(remote.unavailable === undefined ? {} : { remoteUnavailable: remote.unavailable }),
         askAtCreate: remaining,
         cycleConfig:
           cycleConfig === undefined
@@ -295,6 +302,10 @@ register({
             ...active.map((r) => `  - ${cycleDirName(r)}（${r.summary || "要約なし"}）`),
           );
         }
+        if (elsewhere.length > 0) {
+          lines.push("", "手元の一覧に無いサイクルのブランチが origin にあります。番号はその次にしました（設計の重なりは、fetch してから設計の報告で確かめられます）:", ...elsewhere.map((cycle) => `  - ${cycle}`));
+        }
+        if (remote.unavailable !== undefined) lines.push("", "origin に問い合わせられなかったので、番号は手元の一覧だけで決めました（別のブランチで進行中のサイクルと重なりえます）");
         if (dryRun) lines.push("", "(--dry-run のため書き込んでいません)");
         return lines.join("\n");
       },

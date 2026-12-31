@@ -170,6 +170,20 @@ export function patchBuildInput(config: ResolvedConfig, phase: string, goal: str
   };
 }
 
+/**
+ * 並行する段のビルドのうち、「確かめる」に全体のコマンド（--tests を && で分けた部分）と同じものが入っているもの。
+ * 作業役は同じ作業ツリーで並行に書くので、全体の型検査や lint を流すと、相手の書きかけで落ちる。同じ文字列だけを見る
+ * （範囲を絞った `tsc -p packages/a` は通す）
+ */
+export function wholeInParallel(input: Pick<BuildInput, "builds" | "waves">, tests: string): string[] {
+  const parts = (command: string): string[] => command.split("&&").map((part) => part.trim().replace(/\s+/g, " ")).filter((part) => part !== "");
+  const whole = new Set(parts(tests));
+  return input.waves.filter((wave) => wave.length > 1).flatMap((wave) => wave.flatMap((id) => {
+    const hit = parts(input.builds.find((build) => build.id === id)?.tests ?? "").filter((part) => whole.has(part));
+    return hit.length === 0 ? [] : [`${id}（${hit.join(" && ")}）`];
+  }));
+}
+
 export interface BuildPlan {
   builds: PlannedBuild[];
   waves: string[][];

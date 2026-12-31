@@ -92,6 +92,21 @@ export function commitFiles(repoRoot: string, files: string[], message: string):
   return done.status === 0 ? { committed: true } : { committed: false, problem: `git commit が失敗しました: ${done.output}` };
 }
 
+/**
+ * 整形のコマンドをシェルで実行し、変わったファイルのうち、since からこの段で変えたものを返す（コミットに足すため）。
+ * 整形の前から手元で変わっていたファイルは、since からの差分にあっても、標準入力に無ければ足さない（作業役が渡したものだけをコミットする決まりを保つ）
+ */
+export function formatFiles(repoRoot: string, command: string, since: string): { files: string[]; problem?: string } {
+  const dirty = (): string[] => gitLiteral(repoRoot, ["diff", "--name-only"]).output.split("\n").filter((line) => line !== "");
+  const before = new Set(dirty());
+  const result = spawnSync(command, { cwd: repoRoot, shell: true, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const staged = new Set(gitLiteral(repoRoot, ["diff", "--name-only", since, "HEAD"]).output.split("\n"));
+  const files = dirty().filter((file) => !before.has(file) && staged.has(file));
+  if (result.status === 0) return { files };
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.trim().split(/\r?\n/).slice(-TAIL).join("\n");
+  return { files, problem: `整形のコマンドが失敗した（終了コード ${result.status ?? "なし（打ち切り）"}）: ${command}\n${output}` };
+}
+
 /** 全体のテストのコマンドをシェルで実行し、出力の全文をファイルに書く（量が多くても、標準出力と標準エラーの順を保つ） */
 export function runTests(repoRoot: string, command: string, log: string): Ran {
   const path = join(repoRoot, log);

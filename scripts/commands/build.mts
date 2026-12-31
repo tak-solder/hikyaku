@@ -1,9 +1,9 @@
 /** build — 通し実行と patch のビルドを進める Workflow（workflows/build.js）に渡す入力と、基準ごとに何で確かめたかの記録 */
 
-import { flagBoolean, flagString, type ParsedArgs } from "../lib/args.mts";
+import { flagBoolean, flagString, flagStrings, type ParsedArgs } from "../lib/args.mts";
 import { isPatchPhase, type Phase } from "../lib/branch.mts";
 import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseRecordLines, readCriteria, readNotes, recordCriteria, unmetShapeProblems, unreported } from "../lib/criteria-record.mts";
-import { BUILD_CHECK_EXCLUDE_LINE, buildCheckLog, commitFiles, failureExcerpt, gitLiteral, runTests, type BuildCheck } from "../lib/build-check.mts";
+import { BUILD_CHECK_EXCLUDE_LINE, buildCheckLog, commitFiles, failureExcerpt, formatFiles, gitLiteral, runTests, type BuildCheck } from "../lib/build-check.mts";
 import { BUILD_RUN_EXCLUDE_LINE, buildRunFile, compactAnswers, findRunId, parseAnswers, readBuildRun, writeBuildRun, type BuildRun } from "../lib/build-run.mts";
 import { appendMark, BUILD_MARKS_EXCLUDE_LINE, buildTiming, formatDuration, markTiming, recordsUnreadable, type AgentTiming, type BuildTiming, type MarkTiming } from "../lib/build-timing.mts";
 import { collectDiffFacts, factsUnit } from "../lib/diff-facts.mts";
@@ -21,7 +21,7 @@ import { splitList } from "../lib/rules.mts";
 import { requirePhase, resolvePrBase, scopeFor, type Scope } from "../lib/scope.mts";
 import { readStdin } from "../lib/stdin.mts";
 import { CLI } from "../lib/steps/directive.mts";
-import { buildInput, criteriaUnit, estimateAgents, patchBuildInput, planBuilds, plannedCriteria, wavesLine } from "../lib/through-build.mts";
+import { buildInput, criteriaUnit, estimateAgents, patchBuildInput, planBuilds, plannedCriteria, wavesLine, wholeInParallel } from "../lib/through-build.mts";
 import { formatK } from "../lib/tokens.mts";
 import { join } from "node:path";
 import type { CycleContext } from "../lib/workspace.mts";
@@ -38,8 +38,8 @@ function target(args: ParsedArgs, operands: string[]): { phase: Phase; scope: Sc
 register({
   name: "build input",
   summary: "通し実行と patch のビルドを進める Workflow（hikyaku:build）の入力と、起動するエージェントの数の見込みを出す",
-  usage: "hikyaku build input <through|patch-YYYYMM-slug> [<cycle>] --tests <コマンド> [--rules <パス,...>] [--places <場所>] [--security] [--continuing] | --resume | --answer <キー=fix|accept:答え> [--dry-run] [--root <path>] [--json]",
-  options: ["tests", "rules", "places", "security", "continuing", "resume", "answer"],
+  usage: "hikyaku build input <through|patch-YYYYMM-slug> [<cycle>] --tests <コマンド> [--format <整形のコマンド>] [--rules <パス,...>] [--places <場所>] [--security] [--continuing] | --resume | --answer <キー=fix|accept:答え> [--dry-run] [--root <path>] [--json]",
+  options: ["tests", "format", "rules", "places", "security", "continuing", "resume", "answer"],
   maxOperands: 2,
   writes: true,
   details: [
@@ -53,12 +53,14 @@ register({
     "どのビルドにも割り当てられていない基準、無い依存、循環はエラーになります。",
     "",
     "  --tests       全体のテスト・型検査・lint のコマンド（&& でつなぐ）。実装と検証のエージェントが実行する",
+    "  --format      整形のコマンド（あれば。パッケージごとに違うなら && でつなぐ）。段の終わりの検証（build check）が、テストの前に流して、",
+    "                この段で変えたファイルの整形をコミットに含める（整形だけで直る lint の指摘で、検証をやり直さないため）",
     "  --rules       読ませる規約・constraints の節（パス、または パス#節）",
     "  --places      patch だけ。調べてある、変える場所（ファイル:関数）・倣う先例・直すテスト。作業役がここから読む",
     "  --security    差分の判定に関わらず、セキュリティ専任のレビューを起動する",
     "  --continuing  前の実行を再開できないとき（別のセッションなど）。作業ツリーにある変更の続きから始める",
     "",
-    "  --answer      止まった理由への答えを控えに足し、再開で渡す answers（動きと番号だけ。本文は控えを作業役が読む）と Run ID を出す（\"B1:レビュー=fix:Q13 の答えに沿う\"）",
+    "  --answer      止まった理由への答えを控えに足し、再開で渡す answers（動きと番号だけ。本文は控えを作業役が読む）と Run ID を出す（\"B1:レビュー=fix:Q13 の答えに沿う\"。答えが複数あれば、--answer を並べるか、改行で区切る）",
     "                サイクルでは、番号は questions.md に答えのあるものに限る。`**AI の答え**`（尋ねずに決めた答え）の番号は同意の在処にならず、",
     "                「失うもの」のある AI の答えがあれば受け付けない（ユーザーに尋ねて `**回答**` に書き直す）。accept は、ユーザーの答えの番号を指していなければ受け付けない",
     "  --resume      起動したときの args と、ここまでの答えと、Run ID を出す（文脈の圧縮や中断のあとに、同じ入力で再開するため）",
@@ -75,10 +77,12 @@ register({
     const unit = criteriaUnit(phase, scope.context);
     const saved = readBuildRun(repoRoot, unit);
     const dryRun = flagBoolean(args, "dry-run");
-    const answer = flagString(args, "answer");
+    // --answer は何回でも渡せる（1回に2つ並べると、後ろの1つだけが記録されて警告も出なかった）
+    const answers = flagStrings(args, "answer");
+    const answer = answers.length === 0 ? undefined : answers.join("\n");
     if (flagBoolean(args, "resume") || answer !== undefined) {
       if (saved === undefined) throw new HikyakuError("起動したビルドの入力の控えがありません", "build input --tests … --continuing で、作業ツリーの続きから始めてください。");
-      const run: BuildRun = { args: saved.args, answers: { ...saved.answers, ...(answer === undefined ? {} : parseAnswers(answer)) } };
+      const run: BuildRun = { ...saved, answers: { ...saved.answers, ...(answer === undefined ? {} : parseAnswers(answer)) } };
       // サイクルでは、同意の在処になる問いの番号は、ユーザーの答え（`**回答**`）のあるものだけ。AI の答えの番号は載せない
       const questions = phase === "through" && scope.context !== undefined ? cycleQuestions(scope.context.directory) : undefined;
       if (answer !== undefined && questions !== undefined) {
@@ -154,10 +158,18 @@ register({
     const { input, notices } = phase === "through"
       ? buildInput(scope.config, scope.context as CycleContext, options)
       : { input: patchBuildInput(scope.config, phase, "合意した変更を作る", { ...options, places: flagString(args, "places") }), notices: [] };
+    const wide = wholeInParallel(input, tests);
+    if (wide.length > 0) {
+      throw new HikyakuError(
+        `並行するビルドの「確かめる」に、全体のコマンドが入っています: ${wide.join("、")}`,
+        "並行する相手の書きかけで落ちます。design-delta.md の「ビルド」の行の「確かめる」を、そのビルドの範囲のテストだけに直してください（全体のテスト・型検査・lint は、段の終わりに検証役が流します）。",
+      );
+    }
     if (!dryRun) {
       addGitExclude(repoRoot, BUILD_RUN_EXCLUDE_LINE);
       if (unreadable !== undefined) addGitExclude(repoRoot, BUILD_MARKS_EXCLUDE_LINE);
-      writeBuildRun(repoRoot, unit, { args: input, answers: {} });
+      const format = flagString(args, "format")?.trim();
+      writeBuildRun(repoRoot, unit, { args: input, answers: {}, ...(format === undefined || format === "" ? {} : { format }) });
     }
     if (unreadable !== undefined) notices.push(`実行の記録を読めないので（${unreadable}）、エージェントに開始と終了の印を記録させる（build timing が読む）`);
     const agents = estimateAgents(input.waves, security);
@@ -258,6 +270,7 @@ register({
   details: [
     "Workflow（hikyaku:build）の検証役（build-checker）が実行します。次を順に行い、結果を1行の JSON で返します。",
     "",
+    "  0. 整形のコマンドがあれば（build input --format）実行する。整形で変わったファイルのうち、--since からこの段で変えたものを、1 のコミットに含める",
     "  1. 標準入力のファイル（1行に1つ。リポジトリルートから）だけをコミットする。無ければ何もコミットしない（作業ツリーの全部はステージしない）",
     "  2. 全体のテストのコマンドを実行する（build input --tests に渡したもの。--tests で上書きできる）",
     "  3. --build のビルドの、基準ごとの確認の記録を検査する（build criteria --check と同じ）",
@@ -283,23 +296,28 @@ register({
     if (unknown.length > 0) throw new HikyakuError(`設計に無いビルドです: ${unknown.join(", ")}`, `使用できる値: ${[...planned.keys()].join(" | ")}`);
     const since = flagString(args, "since");
     if (since === undefined || !/^[0-9a-f]{7,64}$/.test(since)) throw new HikyakuError("--since に、段の前のコミット ID を指定してください");
-    const tests = flagString(args, "tests")?.trim() || readBuildRun(repoRoot, unit)?.args.tests;
+    const saved = readBuildRun(repoRoot, unit);
+    const tests = flagString(args, "tests")?.trim() || saved?.args.tests;
+    const format = saved?.format;
     if (tests === undefined || tests === "") throw new HikyakuError("全体のテストのコマンドが分かりません", "build input --tests … でビルドの入力を作るか、--tests で渡してください。");
     const message = flagString(args, "message")?.trim() || `${unit} のビルド（${ids.join(", ")}）`;
     const files = [...new Set((await readStdin()).split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== ""))];
     const log = buildCheckLog(unit);
     if (flagBoolean(args, "dry-run")) {
-      emit({ dryRun: true, commit: files, message, tests, builds: ids, since, log }, () =>
-        [`コミットします（--dry-run）: ${files.length === 0 ? "なし" : files.join(", ")}`, `実行します: ${tests}`, `検査します: ${ids.join(", ")} の基準の記録、${since} からの差分のセキュリティの判定`].join("\n"));
+      emit({ dryRun: true, commit: files, message, ...(format === undefined ? {} : { format }), tests, builds: ids, since, log }, () =>
+        [...(format === undefined ? [] : [`整形します（--dry-run）: ${format}`]), `コミットします（--dry-run）: ${files.length === 0 ? "なし" : files.join(", ")}`, `実行します: ${tests}`, `検査します: ${ids.join(", ")} の基準の記録、${since} からの差分のセキュリティの判定`].join("\n"));
       return;
     }
     addGitExclude(repoRoot, BUILD_CHECK_EXCLUDE_LINE);
-    const commit = commitFiles(repoRoot, files, message);
+    // 整形はテストの前に流す。変わったファイルのうち、この段で変えたもの（--since からの差分にあるもの）だけをコミットに足す
+    // （整形のコマンドがリポジトリ全体に効いても、ユーザーの手元の変更や、段の外のファイルをコミットしない）
+    const formatted = format === undefined ? undefined : formatFiles(repoRoot, format, since);
+    const commit = commitFiles(repoRoot, [...files, ...(formatted?.files ?? [])], message);
     const ran = runTests(repoRoot, tests, log);
     const defined = [...new Set([...planned.values()].flat())];
     const expected = defined.filter((id) => ids.some((build) => planned.get(build)?.includes(id)));
     // 短いもの（コミットと基準の記録の問題）を先に置く。Workflow は長い failure の後ろを残して切るので、テストの抜き出しを残りの長さに収める
-    const failures = [...(commit.problem === undefined ? [] : [commit.problem]), ...criteriaCheck(repoRoot, unit, planned, ids, expected, readCriteria(repoRoot, unit, ids)).problems];
+    const failures = [...(formatted?.problem === undefined ? [] : [formatted.problem]), ...(commit.problem === undefined ? [] : [commit.problem]), ...criteriaCheck(repoRoot, unit, planned, ids, expected, readCriteria(repoRoot, unit, ids)).problems];
     if (ran.status !== 0) {
       const room = Math.max(1200, 3600 - failures.join("\n").length);
       failures.push(`全体のテストが落ちた（終了コード ${ran.status ?? "なし（打ち切り）"}。全文: ${log}）\n${failureExcerpt(ran.output, room)}`);

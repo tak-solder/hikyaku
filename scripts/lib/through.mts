@@ -8,6 +8,7 @@
  *   設計の後  ビルドの予測ピークが上限に収まり、並行サイクルの設計と触れるパスが重ならないか
  */
 
+import { trackedCycleDesigns } from "./remote.mts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { draftPath } from "./patch-agreement.mts";
@@ -97,6 +98,14 @@ export function designFit(config: ResolvedConfig, cycle: CycleContext, peak: num
     const known = files;
     const hits = theirs.filter((path) => own.some((mine) => overlaps(mine, path, known)));
     if (hits.length > 0) overlapping.push(`${cycleDirName(record)}: ${[...new Set(hits)].join(", ")}`);
+  }
+  // 別のブランチで進行中のサイクル（マージされるまで、手元の一覧に無い）。手元にあるリモート追跡ブランチの設計を読む（fetch はしない）
+  const known = new Set(loadCycles(config.hikyakuRoot).map((record) => cycleDirName(record)));
+  for (const { cycle: theirs, branch, texts } of trackedCycleDesigns(config, known, DESIGN_DOCUMENTS)) {
+    files ??= repositoryFiles(config);
+    const listed = files;
+    const hits = texts.flatMap((text) => touchedPaths(text)).filter((path) => own.some((mine) => overlaps(mine, path, listed)));
+    if (hits.length > 0) overlapping.push(`${theirs}（origin/${branch} の、最後に fetch した時点の設計）: ${[...new Set(hits)].join(", ")}`);
   }
   return {
     ...(peak !== undefined && peak > limit ? { overPeak: `ビルドの予測ピーク（${formatK(peak)}）が、上限（${formatK(limit)}）を超えています。ビルドを分け直してください` } : {}),

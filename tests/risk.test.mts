@@ -105,6 +105,12 @@ test("overlaps: 字義どおりのパスはもう片方の glob で照合し、�
   assert.equal(overlaps("src/auth", "src/auth/*.ts", files), true);
   assert.equal(overlaps("src/auth/", "src/auth/login.ts", files), true);
   assert.equal(overlaps("src/new/file.ts", "src/new/**", []), true, "まだ無いファイルでも照合できる");
+  // ファイル名の決まった部分が食い違う glob は、同じディレクトリでも重ならない（機能ごとにファイルを分けたビルドを並行にできるように）
+  assert.equal(overlaps("src/import-*.ts", "src/export-*.ts", []), false);
+  assert.equal(overlaps("src/*.test.ts", "src/*.md", []), false);
+  assert.equal(overlaps("src/import-*.ts", "src/import-job-*.ts", []), true, "前の部分が片方の続きなら、当たりうる");
+  assert.equal(overlaps("src/*.ts", "src/a-*.ts", []), true);
+  assert.equal(overlaps("src/**", "src/a-*.ts", []), true);
 });
 
 test("overlaps: / を含まない名前はどの階層のファイル名にも当たる glob として、ファイル一覧で照合する", () => {

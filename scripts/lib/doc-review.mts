@@ -10,8 +10,10 @@
  *                 （言い方が違っても拾う。「他のパソコンから使うとき」と「端末は VPN で入る」）
  *   指す ADR      文書が指す ADR を、今回の設計も指している（置き換えた・見直した判断に乗っている）
  *
- * 「そのまま」には、コードを指す文書なら、決定の1文ごとに確かめた場所を付けさせる。前のサイクルで実装だけが変わった文面は、
- * 今回の差分にも再評価条件にも当たらず、本文を読んで照らさないと気づけないため。場所が実在するかだけを確かめ、合っているかは判定しない
+ * 「そのまま」には、文書が名指ししているファイルそのものが今回変わっていれば、決定の1文ごとに確かめた場所を付けさせる
+ * （本文を読んで照らさないと、実装だけが変わった文面に気づけないため）。場所が実在するかだけを確かめ、合っているかは判定しない。
+ * ディレクトリや glob で広く指しているだけの文書は、理由だけで「そのまま」にできる（決まりの多いリポジトリで、毎回ほぼ全件に
+ * 文ごとの照合が要り、見直しが形だけになった）
  *
  * 決めたことは .tmp/ に置き、PR の本文に並べる。直す・置き換えると決めたのに文書が変わっていなければ、完了にしない
  */
@@ -47,7 +49,7 @@ interface DocCandidate {
   hits: string[];
   /** 再評価条件の語か、前提の種類に当たったか（理由で再評価条件に触れさせる） */
   conditionHit: boolean;
-  /** 「そのまま」と決めるときに、いまのコードと照らす決定の文。コードを指さない文書では空 */
+  /** 「そのまま」と決めるときに、いまのコードと照らす決定の文。文書が名指ししているファイルが今回変わっていなければ空 */
   sentences?: string[];
   /** 今回の変更の前の文面 */
   before: string;
@@ -176,8 +178,6 @@ interface ReviewInput {
   design: string;
   /** 今回のユーザーの答え */
   answers: PremiseAnswer[];
-  /** リポジトリのファイル */
-  files: string[];
   /** 文書の変更前を読むコミット */
   base: string;
 }
@@ -197,7 +197,9 @@ export function docCandidates(config: ResolvedConfig, input: ReviewInput): DocCa
         const terms = conditionTerms(condition).filter((term) => input.design.includes(term));
         const premises = field(entry.text, "外の前提");
         const statement = field(entry.text, name === "decisions" ? "決定" : "制約");
-        const code = input.files.some((existing) => !existing.endsWith(".md") && paths.some((touched) => overlaps(touched, existing, input.files)));
+        // 文書が名指ししているファイルそのもの（ディレクトリと glob は含めない）が変わったか
+        const named = new Set(paths.map((touched) => touched.replace(/^\.\//, "")));
+        const code = files.some((changed) => named.has(changed));
         const adrs = [...new Set(entry.text.match(/\d{8}-[\w-]+(?=\.md)/g) ?? [])].filter((adr) => input.design.includes(adr) && !path.includes(adr));
         const kinds = premiseHits(`${premises}\n${condition}`, input.answers);
         const hits = [
@@ -307,6 +309,7 @@ export function renderDocReview(review: DocReview): string {
         ...candidate.hits.map((hit) => `   手がかり: ${hit}`),
         ...((candidate.sentences ?? []).length === 0 ? [`   文面: ${brief(candidate.statement)}`] : (candidate.sentences ?? []).map((sentence, at) => `   文${at + 1}: ${brief(sentence)}`)),
         `   外の前提: ${brief(candidate.premises)}`, `   再評価条件: ${brief(candidate.condition)}`,
+        ...((candidate.sentences ?? []).length === 0 ? [] : [`   「そのまま」にするなら、照合の場所が ${(candidate.sentences ?? []).length} か所要る（文1 から順に、文の数だけ）`]),
       ] : []),
     ];
   });
@@ -315,7 +318,7 @@ export function renderDocReview(review: DocReview): string {
     ...listed, "",
     "1件ずつ決め、--record の標準入力に「番号: 直す | 置き換える | そのまま — 理由」の行で渡す。",
     "前のサイクルから古いままのものもあるので、今回変えたかではなく、いま合っているかで決める。前提は今回の答えと、文1・文2… はいまのコードと照らす。",
-    ...(open.some((candidate) => (candidate.sentences ?? []).length > 0) ? ["文1… のある項目の「そのまま」は、文ごとに確かめた場所を行の終わりに書く（照合: src/a.ts:12、src/b.ts:30）。1文でも違えば「直す」か「置き換える」。"] : []),
+    ...(open.some((candidate) => (candidate.sentences ?? []).length > 0) ? ["文1… のある項目（名指ししているファイルが今回変わったもの）の「そのまま」は、文の数だけ、文の順に、確かめた場所を行の終わりに書く（照合: src/a.ts:12、src/b.ts:30）。1文でも違えば「直す」か「置き換える」。"] : []),
     ...(open.some((candidate) => candidate.conditionHit) ? ["再評価条件か外の前提の手がかりがある項目は、条件に当たったかと見直した結論を「再評価条件: …」として理由に書く。"] : []),
   ].join("\n");
 }

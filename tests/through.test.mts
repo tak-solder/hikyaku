@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { addTables, cli, cliInput, cliWith, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
+import { addTables, cli, cliInput, cliWith, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 import { MANUAL_LIMIT, MANUAL_TOTAL_LIMIT, SKILL_LIMIT } from "../scripts/lib/steps/engine.mts";
 
 const CYCLE = "docs/hikyaku/cycles/001-test";
@@ -377,6 +377,63 @@ test("through: 並行サイクルの設計と触れるパスが重なれば fit 
   assert.equal(fit.step, "fit");
   assert.match(JSON.stringify(fit.args?.["overlapping"]), /002-other.*src\/a\.ts/);
   assert.equal(report(directory, "fit", "done").step, "build", "ユーザーが進めると決めれば続ける");
+});
+
+test("through: 別のブランチにだけあるサイクルは、origin のブランチ名で番号を避け、古い手元を知らせ、fetch したあとの設計で重なりを示す", (t) => {
+  const directory = planned(t);
+  const origin = temporaryDirectory(t);
+  git(origin, "init", "--bare", "-q", "--initial-branch=main");
+  git(directory, "remote", "add", "origin", origin);
+  git(directory, "push", "-q", "-u", "origin", "main");
+  // 別の人が、002-other を自分のブランチで進めている（main にはまだ無い）
+  const other = temporaryDirectory(t);
+  git(other, "clone", "-q", origin, ".");
+  git(other, "switch", "-qc", "hikyaku/002-other/through");
+  write(other, "docs/hikyaku/cycles/002-other/design/design-delta.md", "`src/a.ts` を変える\n");
+  commit(other);
+  git(other, "push", "-q", "origin", "hikyaku/002-other/through");
+
+  const created = JSON.parse(succeeds(directory, "cycle", "new", "third", "--dry-run", "--json")) as { cycle: { id: string }; cyclesElsewhere: string[] };
+  assert.equal(created.cycle.id, "003", "origin のブランチの名前にある番号を避ける（fetch していなくても）");
+  assert.deepEqual(created.cyclesElsewhere, ["002-other"]);
+
+  start(directory);
+  write(directory, DELTA, "# 設計差分\n");
+  const reported = succeeds(directory, "step", "report", "through", "design", "001", "--result", "done", "--peak", "200k", "--harm", "中", "--paths", "src/a.ts");
+  assert.match(reported, /手元に無いか手元が古い、並行サイクルのブランチがある: hikyaku\/002-other\/through[\s\S]*git fetch origin hikyaku\/002-other\/through/);
+  assert.equal(next(directory).step, "build", "手元に無い設計とは、重なりを判定できない（知らせるだけで、fetch はしない）");
+
+  git(directory, "fetch", "-q", "origin");
+  const fit = design(directory);
+  assert.equal(fit.step, "fit");
+  assert.match(JSON.stringify(fit.args?.["overlapping"]), /002-other（origin\/hikyaku\/002-other\/through の、最後に fetch した時点の設計）: src\/a\.ts/);
+  assert.doesNotMatch(succeeds(directory, "step", "report", "through", "design", "001", "--result", "done", "--peak", "200k", "--harm", "中", "--paths", "src/a.ts"), /手元が古い/);
+});
+
+test("through: 切る元のブランチが origin で進んでいれば、pr の入口で知らせる（取り込めば出ない）", (t) => {
+  const directory = planned(t);
+  const origin = temporaryDirectory(t);
+  git(origin, "init", "--bare", "-q", "--initial-branch=main");
+  git(directory, "remote", "add", "origin", origin);
+  git(directory, "push", "-q", "-u", "origin", "main");
+  start(directory);
+  const event = (step: string, result = "done") => JSON.stringify({ at: "2026-01-01T00:00:00.000Z", skill: "through", step, result });
+  write(directory, `${CYCLE}/progress.jsonl`, `${[event("stories"), event("G1", "approved"), event("design"), event("build"), event("candidates"), event("G10", "approved")].join("\n")}\n`);
+  write(directory, DELTA, "# 設計差分\n");
+  const shown = () => succeeds(directory, "step", "next", "through", "001");
+  assert.match(shown(), /永続ドキュメント・サイクルの終了/);
+  assert.doesNotMatch(shown(), /origin で進んでいる/);
+  // 並行していた別の変更が、先に main に入った
+  const other = temporaryDirectory(t);
+  git(other, "clone", "-q", origin, ".");
+  write(other, "src/b.ts", "export const b = 1;\n");
+  commit(other);
+  git(other, "push", "-q", "origin", "main");
+  assert.match(shown(), /git fetch origin main && git merge origin\/main\s+切る元（main）が origin で進んでいる/, "fetch していなくても、ID の違いで気づく");
+  git(directory, "fetch", "-q", "origin", "main");
+  assert.match(shown(), /origin で進んでいる/, "fetch しただけでは消えない");
+  git(directory, "merge", "-q", "--no-edit", "origin/main");
+  assert.doesNotMatch(shown(), /origin で進んでいる/);
 });
 
 test("step next・step report: v3 の経路で設計かビルドを始めたサイクルは、start と同じ理由で止まる", (t) => {

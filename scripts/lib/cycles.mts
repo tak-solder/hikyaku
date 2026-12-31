@@ -263,13 +263,23 @@ export function renderCyclesFile(records: CycleRecord[]): string {
   ].join("\n");
 }
 
-/** 次のサイクル ID（3桁ゼロ埋め） */
-export function nextCycleId(records: CycleRecord[]): string {
-  const max = records.reduce((acc, record) => {
-    const value = Number.parseInt(record.id, 10);
+/** 次のサイクル ID（3桁ゼロ埋め）。taken は、手元の一覧に無いが使われている番号（origin のブランチの名前から読んだもの） */
+export function nextCycleId(records: CycleRecord[], taken: string[] = []): string {
+  const max = [...records.map((record) => record.id), ...taken].reduce((acc, id) => {
+    const value = Number.parseInt(id, 10);
     return Number.isInteger(value) ? Math.max(acc, value) : acc;
   }, 0);
   return String(max + 1).padStart(3, "0");
+}
+
+/**
+ * ブランチの名前に入っているサイクル名（`015-import/through` の `015-import`）。別のブランチで進行中のサイクルは、マージされるまで
+ * 手元の cycles.md に無いので、名前から読む（番号が重なると、マージのときにディレクトリと一覧がぶつかる）。
+ * 接頭辞と区切りはサイクルごとに変えられるので、決め打ちにせず、番号-slug の後ろにフェーズ名が続く形を拾う
+ */
+export function cycleNamesInBranches(names: string[]): string[] {
+  const found = names.flatMap((name) => /(?:^|[^A-Za-z0-9])(\d{3,}-[a-z0-9][a-z0-9-]*?)[^A-Za-z0-9-]+(?:through|plan|architect|build-\d+|close|conductor)$/.exec(name)?.[1] ?? []);
+  return [...new Set(found)];
 }
 
 /** slug に使える文字へ正規化する（ブランチ名の解析を壊さないため） */

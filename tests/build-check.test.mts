@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
 import { cli, cliInput, succeeds, testEnvironment, workspace, write } from "./helpers.mts";
+import { readFileSync } from "node:fs";
 import { committable, failureExcerpt, type BuildCheck } from "../scripts/lib/build-check.mts";
 
 const git = (directory: string, ...args: string[]) => spawnSync("git", args, { cwd: directory, encoding: "utf8", env: testEnvironment() });
@@ -89,4 +90,36 @@ test("failureExcerpt: 途中にある失敗の印からの数行と末尾を、�
   const started = Date.now();
   failureExcerpt(`not ok 1 - a${"\n".repeat(300_000)}x`);
   assert.ok(Date.now() - started < 2000);
+});
+
+test("build check: 整形のコマンドをテストの前に流し、この段で変えたファイルの整形だけをコミットに足す", (t) => {
+  const directory = workspace(t, true);
+  const cycle = "docs/hikyaku/cycles/001-test";
+  write(directory, `${cycle}/planning/user-stories.md`, "- [ ] US-1.1: a（出所: チケット）\n");
+  write(directory, `${cycle}/design/design-delta.md`, "# 設計差分\n\n## ビルド\n\n- B1: a（基準: US-1.1 / 依存: なし / 触る: src/**）\n");
+  write(directory, "src/old.ts", "old  \n");
+  for (const args of [["config", "user.name", "t"], ["config", "user.email", "t@example.com"], ["add", "-A"], ["commit", "-qm", "base"]]) assert.equal(git(directory, ...args).status, 0);
+  const base = git(directory, "rev-parse", "HEAD").stdout.trim();
+  // この段の前のコミットで変えたファイル（a）と、いま渡すファイル（b）と、段の外のファイル（old）
+  write(directory, "src/a.ts", "a  \n");
+  assert.equal(git(directory, "add", "src/a.ts").status, 0);
+  assert.equal(git(directory, "commit", "-qm", "B1 の途中").status, 0);
+  write(directory, "src/b.ts", "b  \n");
+  assert.equal(cliInput(directory, "US-1.1: `src/a.ts` の「a」\n違えた点: なし", {}, "build", "criteria", "through", "001", "--build", "B1", "--record").status, 0);
+  // 行末の空白を消す整形。リポジトリ全体に効く
+  const format = `node -e ${JSON.stringify("const fs=require('fs');for(const f of ['src/old.ts','src/a.ts','src/b.ts'])fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace(/ +\\n/g,'\\n'))")}`;
+  write(directory, ".tmp/hikyaku-build-001-test.json", JSON.stringify({ args: { tests: exits(0) }, answers: {}, format }));
+  const result = cliInput(directory, "src/b.ts\n", {}, "build", "check", "through", "001", "--since", base, "--build", "B1");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal((JSON.parse(result.stdout) as BuildCheck).passed, true);
+  assert.deepEqual(git(directory, "show", "--name-only", "--format=", "HEAD").stdout.trim().split("\n").sort(), ["src/a.ts", "src/b.ts"]);
+  assert.equal(git(directory, "show", "HEAD:src/a.ts").stdout, "a\n");
+  assert.equal(readFileSync(join(directory, "src/old.ts"), "utf8"), "old\n", "整形は効くが");
+  assert.match(git(directory, "status", "--porcelain").stdout, / M src\/old\.ts/, "段の外のファイルはコミットしない");
+
+  // 整形が失敗したら、そのことを failure に入れる
+  write(directory, ".tmp/hikyaku-build-001-test.json", JSON.stringify({ args: { tests: exits(0) }, answers: {}, format: exits(3, "構文エラー") }));
+  const failed = JSON.parse(cliInput(directory, "", {}, "build", "check", "through", "001", "--since", base, "--build", "B1").stdout) as BuildCheck;
+  assert.equal(failed.passed, false);
+  assert.match(failed.failure, /整形のコマンドが失敗した（終了コード 3）[\s\S]*構文エラー/);
 });

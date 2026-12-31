@@ -9,7 +9,7 @@ import { CRITERIA_BEGIN, CRITERIA_END, replaceGenerated } from "../scripts/comma
 import { AI_ANSWERS_KEY, CONSENT_PLACES, compactAnswers } from "../scripts/lib/build-run.mts";
 import { isUnmet } from "../scripts/lib/criteria-record.mts";
 import { draftTableProblem } from "../scripts/lib/through.mts";
-import { estimateAgents, parseBuilds, planWaves, type BuildInput } from "../scripts/lib/through-build.mts";
+import { estimateAgents, parseBuilds, planWaves, wholeInParallel, type BuildInput } from "../scripts/lib/through-build.mts";
 
 const SOURCE = readFileSync(fileURLToPath(new URL("../workflows/build.js", import.meta.url)), "utf8");
 
@@ -480,6 +480,9 @@ test("build input: 文脈が圧縮されても、起動した入力・答え・R
   const text = cliWith(directory, env, "build", "input", "through", "001", "--answer", "B1:レビュー=fix:Q13 のとおり直す").stdout;
   assert.match(text, /resumeFromRunId: wf_run-1\nanswers: \{"B1:レビュー":"fix Q13"\}/);
   assert.doesNotMatch(text, /"waves"/, "起動の入力をもう一度出さない");
+  // --answer を並べたら、どれも記録する（後ろの1つだけが残り、警告も出なかった）
+  const both = cliWith(directory, env, "build", "input", "through", "001", "--answer", "B1:レビュー=fix:Q13 のとおり直す", "--answer", "B1:直し=fix:Q13 のとおり", "--dry-run").stdout;
+  assert.match(both, /answers: \{"B1:レビュー":"fix Q13","B1:直し":"fix Q13"\}/);
   write(directory, "src/a.ts", "export const a = 1;\n");
   commit();
   assert.match(make("--tests", "npm test").stderr, /始めています（wf_run-1）/);
@@ -908,4 +911,12 @@ test("build workflow: 専任の指摘は、場所が絶対パスでも、その�
   assert.deepEqual(await fixes("README.md:3、/repo/src/B2/x.ts:9（関数 f）"), ["直し B2"], "いくつか並んだ場所のうち、変えたファイルを指すもの");
   assert.deepEqual(await fixes("/repo/src/B2/x.tsx:1"), ["直し B1"], "名前の途中までの一致は、そのファイルではない");
   assert.deepEqual(await fixes("docs/guide.md:1"), ["直し B1"], "どのビルドの変えたファイルも指していなければ、段の先頭");
+});
+
+test("wholeInParallel: 並行するビルドの「確かめる」に全体のコマンドがあれば挙げる（範囲を絞ったコマンドと、並行しないビルドは挙げない）", () => {
+  const build = (id: string, tests?: string) => ({ id, goal: "x", criteria: [], dependsOn: [], scope: [], ...(tests === undefined ? {} : { tests }) });
+  const builds = [build("B1", "npm run lint"), build("B2", "npm test -- tests/a && npx tsc  --noEmit"), build("B3", "npm test -- tests/b && npx tsc -p packages/b"), build("B4")];
+  const whole = "npm test && npx tsc --noEmit && npm run lint";
+  assert.deepEqual(wholeInParallel({ builds, waves: [["B1"], ["B2", "B3", "B4"]] }, whole), ["B2（npx tsc --noEmit）"]);
+  assert.deepEqual(wholeInParallel({ builds, waves: [["B1"], ["B2"], ["B3", "B4"]] }, whole), []);
 });

@@ -167,6 +167,19 @@ function isBareName(path: string): boolean {
   return !path.includes("/") && !WILDCARD.test(path);
 }
 
+/**
+ * 2つのファイル名のパターンが、同じ名前には当たりえないか。ワイルドカードの前の決まった部分どうし、後ろの決まった部分どうしが
+ * 食い違えば当たらない（`import-*.ts` と `export-*.ts`、`*.test.ts` と `*.md`）。`**` を含む区切りは、下の階層にも当たるので見ない。
+ * ディレクトリが重なるだけで重なりとすると、機能ごとにファイルを分けたビルドを並行にできない
+ */
+function basenamesApart(a: string, b: string): boolean {
+  if (a.includes("**") || b.includes("**")) return false;
+  const head = (name: string): string => name.slice(0, name.search(WILDCARD));
+  const tail = (name: string): string => name.slice(Math.max(name.lastIndexOf("*"), name.lastIndexOf("?")) + 1);
+  const [ha, hb, ta, tb] = [head(a), head(b), tail(a), tail(b)];
+  return !(ha.startsWith(hb) || hb.startsWith(ha)) || !(ta.endsWith(tb) || tb.endsWith(ta));
+}
+
 function pairOverlaps(x: string, y: string, files: string[]): boolean {
   if (isLiteral(x) && isLiteral(y)) return x === y || within(x, y) || within(y, x);
   if (isLiteral(y)) return pairOverlaps(y, x, files);
@@ -189,6 +202,7 @@ function pairOverlaps(x: string, y: string, files: string[]): boolean {
   // 設計の文書が触れる名前がすべての重い領域に当たってしまう）
   if (isBareName(x) || isBareName(y)) return false;
   if (hasLiteralBasename(x) || hasLiteralBasename(y)) return false;
+  if (basenamesApart(basenameOf(x), basenameOf(y))) return false;
   const px = staticPrefix(x);
   const py = staticPrefix(y);
   return px === "" || py === "" || within(px, py) || within(py, px);

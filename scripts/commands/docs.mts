@@ -10,7 +10,6 @@ import { parseQuestions } from "../lib/question-answers.mts";
 import { markdownSection } from "../lib/traceability.mts";
 import { draftPath } from "../lib/patch-agreement.mts";
 import { addGitExclude } from "../lib/progress.mts";
-import { repositoryFiles } from "../lib/risk.mts";
 import { requirePhase, resolvePrBase, scopeFor } from "../lib/scope.mts";
 import { readStdin } from "../lib/stdin.mts";
 import { criteriaUnit } from "../lib/through-build.mts";
@@ -205,9 +204,8 @@ register({
       ...((await nameStatus(repoRoot, base, documents)) ?? []).flatMap((entry) => [entry.path, ...(entry.from === undefined ? [] : [entry.from])]),
       ...((await untrackedFiles(repoRoot, documents)) ?? []),
     ];
-    const files = repositoryFiles(config);
     const changed = diff.filter((file) => !file.endsWith(".md"));
-    const candidates = docCandidates(config, { changed, design, answers, files, base });
+    const candidates = docCandidates(config, { changed, design, answers, base });
     // やり直しても、同じ文書に決めたことは残す
     const keys = new Set(candidates.map((candidate) => candidate.key));
     const review: DocReview = { candidates, decisions: Object.fromEntries(Object.entries(saved?.decisions ?? {}).filter(([key]) => keys.has(key))) };

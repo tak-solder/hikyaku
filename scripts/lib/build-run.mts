@@ -17,6 +17,8 @@ interface BuildAnswer { action: "fix" | "accept"; text: string }
 export interface BuildRun {
   args: BuildInput;
   answers: Record<string, BuildAnswer>;
+  /** 段の終わりの検証が、テストの前に流す整形のコマンド（build input --format）。Workflow は使わないので、args には載せない */
+  format?: string;
 }
 
 /** 控えのパス（リポジトリルートから）。作業役も、答えの本文をここで読む */
