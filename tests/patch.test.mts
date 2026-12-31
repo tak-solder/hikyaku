@@ -158,7 +158,20 @@ test("CLI: patch は、合意 → Draft PR → ビルド → 公開と進み、�
   const build = report(t, directory, "pr", "--result", "done", "--pr", "https://github.com/o/r/pull/1");
   assert.equal(build.step, "build");
   assert.match(build.read, /cycle\/references\/build\.md$/, "ビルドの手順書はサイクルと同じ");
-  assert.equal(report(t, directory, "build", "--result", "done").step, "docs");
+  // ビルドのあいだに、切る元のブランチが origin で進んだ（並行していた変更が先にマージされた）
+  const origin = temporaryDirectory(t);
+  git(origin, "init", "--bare", "-q", "--initial-branch=main");
+  git(directory, "remote", "add", "origin", origin);
+  git(directory, "push", "-q", "origin", "main");
+  const other = temporaryDirectory(t);
+  git(other, "clone", "-q", origin, ".");
+  write(other, "src/other.ts", "export const o = 1;\n");
+  git(other, "add", "-A");
+  git(other, "commit", "-qm", "other");
+  git(other, "push", "-q", "origin", "main");
+  const docs = report(t, directory, "build", "--result", "done");
+  assert.equal(docs.step, "docs");
+  assert.match(JSON.stringify(docs.commands), /git fetch origin main && git merge origin\/main\s+切る元（main）が origin で進んでいる/, "PR を公開する前に、fetch していなくても気づく");
   const publish = report(t, directory, "docs", "--result", "skipped", "--reason", "なし");
   assert.deepEqual([publish.step, publish.args.pr], ["publish", "https://github.com/o/r/pull/1"]);
 

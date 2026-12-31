@@ -16,6 +16,7 @@
 
 import { agreedItems, agreedText, agreementProblem, draftPath, readDraft } from "../patch-agreement.mts";
 import { patchUnitDirectory } from "../patch.mts";
+import { advancedBaseCommand } from "../remote.mts";
 import { patchConsent, type PromotionConsent } from "../promotions.mts";
 import { formatK } from "../tokens.mts";
 import { draftTableProblem } from "../through.mts";
@@ -125,6 +126,8 @@ export const PATCH_STEPS: SkillSteps = {
       kind: "run",
       title: "知見と永続ドキュメント（無ければ skipped）",
       skippable: true,
+      // ビルドを終えて、PR を公開する前。切る元のブランチが origin で進んでいれば知らせる（サイクルの pr と同じ）
+      commands: (ctx) => (latest(ctx, "docs") === undefined ? advancedBaseCommand(ctx.config) : []),
     },
     {
       id: "P2",

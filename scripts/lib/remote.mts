@@ -68,3 +68,13 @@ export function advancedBase(config: ResolvedConfig): string | undefined {
   // 手元に無いコミットか、HEAD の祖先でないコミットなら、取り込んでいない
   return gitSync(config.repoRoot, ["merge-base", "--is-ancestor", sha, "HEAD"]) === undefined ? base : undefined;
 }
+
+/**
+ * 切る元のブランチが origin で進んでいるときに、手順の「使うコマンド」に出す1行（サイクルの pr と、patch の docs の入口）。
+ * 並行していた変更が先にマージされても、PR を作る前に気づく手順が無かった。取り込むかは受け取った側が決める
+ */
+export function advancedBaseCommand(config: ResolvedConfig): string[] {
+  const base = advancedBase(config);
+  if (base === undefined) return [];
+  return [`git fetch origin ${base} && git merge origin/${base}   切る元（${base}）が origin で進んでいる。生成物・マイグレーションの番号・同じファイルに関わるなら取り込み、全体のテストを流し直してから進める（関わらなければ、取り込まずに進めてよい）`];
+}

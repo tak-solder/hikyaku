@@ -13,7 +13,7 @@
  */
 
 import { cycleDirName, loadCycles } from "../cycles.mts";
-import { advancedBase, remoteHeads, staleCycleBranches } from "../remote.mts";
+import { advancedBaseCommand, remoteHeads, staleCycleBranches } from "../remote.mts";
 import { closingUserItems, readLedger } from "../ledger.mts";
 import { join } from "node:path";
 import { declarationArgs } from "../premises.mts";
@@ -104,19 +104,9 @@ function buildPlan(ctx: StepContext): BuildPlan | string {
   }
 }
 
-/**
- * design の done に添える、ビルドの段の並び。段と直列にした組が build input で初めて見えると、G4 のあとで、組み直す機会が無い（#196）。
- * 組み直すかは設計した側（LLM）が決める
- */
-/**
- * 切る元のブランチが origin で進んでいれば、PR の手順の入口で知らせる（並行していたサイクルが先にマージされた、など）。
- * 取り込むかは受け取った側が決める（スクリプトは fetch もマージもしない）。まだ報告していない入口でだけ聞く
- */
+/** 切る元のブランチが origin で進んでいれば知らせる。まだ報告していない入口でだけ聞く */
 function baseCommand(ctx: StepContext): string[] {
-  if (own(ctx, "pr").length > 0) return [];
-  const base = advancedBase(ctx.config);
-  if (base === undefined) return [];
-  return [`git fetch origin ${base} && git merge origin/${base}   切る元（${base}）が origin で進んでいる。生成物・マイグレーションの番号・同じファイルに関わるなら取り込み、全体のテストを流し直してから進める（関わらなければ、取り込まずに進めてよい）`];
+  return own(ctx, "pr").length > 0 ? [] : advancedBaseCommand(ctx.config);
 }
 
 /**
@@ -135,6 +125,10 @@ function staleReport(ctx: StepContext): string[] {
   ];
 }
 
+/**
+ * design の done に添える、ビルドの段の並び。段と直列にした組が build input で初めて見えると、G4 のあとで、組み直す機会が無い（#196）。
+ * 組み直すかは設計した側（LLM）が決める
+ */
 function waveReport(ctx: StepContext): string[] {
   const plan = buildPlan(ctx);
   if (typeof plan === "string" || plan.builds.length < 2) return [];
