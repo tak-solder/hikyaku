@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { cli, cliInput, cliWith, succeeds, temporaryDirectory, testEnvironment, workspace, write } from "./helpers.mts";
 import { CRITERIA_BEGIN, CRITERIA_END, replaceGenerated } from "../scripts/commands/pr-body.mts";
+import { fallbackSteps } from "../scripts/lib/build-fallback.mts";
 import { AI_ANSWERS_KEY, CONSENT_PLACES, compactAnswers } from "../scripts/lib/build-run.mts";
 import { isUnmet } from "../scripts/lib/criteria-record.mts";
 import { draftTableProblem } from "../scripts/lib/through.mts";
@@ -919,4 +920,12 @@ test("wholeInParallel: 並行するビルドの「確かめる」に全体のコ
   const whole = "npm test && npx tsc --noEmit && npm run lint";
   assert.deepEqual(wholeInParallel({ builds, waves: [["B1"], ["B2", "B3", "B4"]] }, whole), ["B2（npx tsc --noEmit）"]);
   assert.deepEqual(wholeInParallel({ builds, waves: [["B1"], ["B2"], ["B3", "B4"]] }, whole), []);
+});
+
+test("build fallback: Workflow を使えないときの手順を、作業単位を埋めて出す", () => {
+  const steps = fallbackSteps("HK", "through 001-x");
+  assert.match(steps.join("\n"), /HK build criteria through 001-x --build B1 --record/);
+  assert.match(steps.join("\n"), /HK build check through 001-x --build B1 --since/);
+  // 順序は workflows/build.js と同じ（実装 → 検証 → レビュー → 直し → 検証 → 必要なら2回目）
+  assert.deepEqual(steps.filter((line) => /^\d\./.test(line)).map((line) => /`(build-worker|change-reviewer|printf)|直しをコミット/.exec(line)?.[0]), ["`build-worker", "`printf", "`change-reviewer", "`build-worker", "直しをコミット", "`change-reviewer"]);
 });

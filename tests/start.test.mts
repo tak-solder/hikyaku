@@ -69,11 +69,10 @@ test("start: 切る元ではない作業ブランチに居れば尋ね、--keep-
   git(directory, "switch", "-q", "-c", "work");
   const asked = start(directory, "through");
   assert.equal(asked.status, 2);
-  assert.deepEqual(asked.data["outcome"], {
-    kind: "ask",
-    ask: "branch",
-    message: "切る元ではない作業ブランチに居ます。どのブランチで作業するかをユーザーに尋ねてください",
-  });
+  assert.equal(asked.data["outcome"].kind, "ask");
+  assert.equal(asked.data["outcome"].ask, "branch");
+  // 選択肢は出力にある（SKILL.md には置かない。尋ねる回にだけ要るため）
+  assert.match(asked.data["outcome"].message, /切る元ではない作業ブランチに居ます。.*規則どおりのブランチを作って.*--keep-branch.*別のブランチへ切り替えて/);
   assert.equal(asked.data["state"], undefined, "尋ねる前に状態を読まない");
   assert.equal(git(directory, "branch", "--show-current"), "work");
 

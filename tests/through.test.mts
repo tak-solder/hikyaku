@@ -308,6 +308,9 @@ test("through: 予測ピークが上限を超えたら fit で止まり、ビル
   assert.equal(fit.step, "fit");
   assert.match(String(fit.args?.["overPeak"]), /900k.*600k.*分け直して/);
   assert.match(succeeds(directory, "step", "next", "through", "001"), /overPeak=.*900k/, "テキストの directive でも理由が読める");
+  // することは、当たった条件の分だけ directive に出す（手順書には置かない）
+  assert.match(succeeds(directory, "step", "next", "through", "001"), /使うコマンド:\n  overPeak: 1体に収まるビルドに分け、設計を直して design を done で報告し直す/);
+  assert.doesNotMatch(succeeds(directory, "step", "next", "through", "001"), /overlapping: 重なりを示し/, "当たっていない条件のことは出さない");
   assert.match(cli(directory, "step", "report", "through", "fit", "001", "--result", "done").stderr, /900k/, "超えたままでは終えられない");
   assert.match(cli(directory, "step", "report", "through", "fit", "001", "--result", "skipped", "--reason", "大きい").stderr, /fit に skipped は報告できません/, "フェーズごとの経路へ切り替える道は無い");
   assert.equal(next(directory).step, "fit");
@@ -351,6 +354,9 @@ test("手順書: 通し実行でメインが読む量が上限に収まり、既
   assert.equal(/^## (.+)$/m.exec(skill)?.[1], "ユーザーの同意で止まる点", "止まる点を先頭に置く");
   assert.match(skill, /圧縮されたあとは、`HK step next through C`[\s\S]*build input U --resume/, "現在地とビルドの入力を取り戻す手順も、付け直される SKILL.md に置く");
   for (const text of stages) assert.doesNotMatch(text, /skills\/|steps\//);
+  // Workflow を使えないときの手順は build fallback が出す（使える環境で、起動のたびに文脈に載せない）
+  assert.match(stages[2] as string, /`HK build fallback U`/);
+  assert.doesNotMatch(stages[2] as string, /2回目」として高の指摘/);
   // $ARGUMENTS を書くとチケットの全文がもう一度載り、置き場が1つも無いとホストが末尾に全文を足す
   assert.doesNotMatch(skill, /\$ARGUMENTS/);
   assert.equal(skill.match(/\$0/g)?.length, 1);

@@ -24,6 +24,9 @@ interface Outcome {
   message?: string;
 }
 
+/** ブランチを尋ねるときの選択肢。別の作業のブランチかもしれず、外からは区別できないので、スクリプトは決めない */
+const BRANCH_CHOICES = "規則どおりのブランチを作って切り替え、実行し直す / いまのブランチで進める（--keep-branch を付けて実行し直す）/ 別のブランチへ切り替えて実行し直す、から選んでもらう。別の作業のブランチかもしれず、外からは区別できない";
+
 register({
   name: "start",
   summary: "サイクルを進める冒頭の準備（作業サイクルの記録・ブランチ・状態・セッション名）をまとめて行う",
@@ -90,7 +93,7 @@ register({
       const outcome: Outcome = {
         kind: "ask",
         ask: "branch",
-        message: "切る元ではない作業ブランチに居ます。どのブランチで作業するかをユーザーに尋ねてください",
+        message: `切る元ではない作業ブランチに居ます。どのブランチで作業するかをユーザーに尋ねてください（${BRANCH_CHOICES}）`,
       };
       emit({ ...describe(), outcome }, () => [...header(), "", `次: ${outcome.message}`].join("\n"));
       throw new ValidationError([`ブランチが一致しません（期待: ${check.expected} / 現在: ${check.actual ?? "detached HEAD"}）`]);
@@ -138,7 +141,7 @@ register({
         lines.push(
           sessionTitle === undefined ? "セッション名: 変更しない（[session] title が空）" : `セッション名: ${sessionTitle}`,
           "",
-          outcome.kind === "continue" ? `次: step next ${phase} ${cycle}` : `次: ${outcome.message}`,
+          outcome.kind === "continue" ? `次: 「止まるのは問いと同意だけです」と、上の注意の行（あれば）をユーザーに伝えてから、step next ${phase} ${cycle}` : `次: ${outcome.message}。ユーザーに理由を伝えて終える`,
         );
         return lines.join("\n");
       },

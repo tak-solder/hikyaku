@@ -228,6 +228,14 @@ export const THROUGH_STEPS: SkillSteps = {
       },
       accepts: (ctx) => fitOf(ctx).overPeak,
       args: (ctx) => ({ overPeak: fitOf(ctx).overPeak ?? false, overlapping: fitOf(ctx).overlapping }),
+      // 当たった条件にだけ、することを出す（手順書に置くと、当たらない回にもメインの文脈に載る）
+      commands: (ctx) => {
+        const fit = fitOf(ctx);
+        return [
+          ...(fit.overPeak === undefined ? [] : ["overPeak: 1体に収まるビルドに分け、設計を直して design を done で報告し直す。分けても収まらなければ、サイクルを分ける案をユーザーに示す"]),
+          ...(fit.overlapping.length === 0 ? [] : [`overlapping: 重なりを示し、このまま進める（done）か、相手のマージを待つかを尋ねる。待つなら HK cycle depends ${cycleOf(ctx)} --on <相手> をコミットし、報告せずに終える`]),
+        ];
+      },
     },
     {
       id: "G4",

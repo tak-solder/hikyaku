@@ -4,6 +4,7 @@ import { flagBoolean, flagString, flagStrings, type ParsedArgs } from "../lib/ar
 import { isPatchPhase, type Phase } from "../lib/branch.mts";
 import { CRITERIA_EXCLUDE_LINE, criteriaProblems, isOpen, MAIN_OWNER, parseRecordLines, readCriteria, readNotes, recordCriteria, unmetShapeProblems, unreported } from "../lib/criteria-record.mts";
 import { BUILD_CHECK_EXCLUDE_LINE, buildCheckLog, commitFiles, failureExcerpt, formatFiles, gitLiteral, runTests, type BuildCheck } from "../lib/build-check.mts";
+import { fallbackSteps } from "../lib/build-fallback.mts";
 import { BUILD_RUN_EXCLUDE_LINE, buildRunFile, compactAnswers, findRunId, parseAnswers, readBuildRun, writeBuildRun, type BuildRun } from "../lib/build-run.mts";
 import { appendMark, BUILD_MARKS_EXCLUDE_LINE, buildTiming, formatDuration, markTiming, recordsUnreadable, type AgentTiming, type BuildTiming, type MarkTiming } from "../lib/build-timing.mts";
 import { collectDiffFacts, factsUnit } from "../lib/diff-facts.mts";
@@ -188,6 +189,24 @@ register({
         JSON.stringify(input),
       ].join("\n"),
     );
+  },
+});
+
+register({
+  name: "build fallback",
+  summary: "Workflow（hikyaku:build）を使えないときに、同じ順序を Agent ツールで進める手順を出す",
+  usage: "hikyaku build fallback <through|patch-YYYYMM-slug> [<cycle>] [--root <path>] [--json]",
+  options: [],
+  maxOperands: 2,
+  details: [
+    "Workflow ツールが無い・起動を拒まれたときにだけ使います。実装 → 検証 → レビュー → 直し → 必要なら2回目のレビューの順序は、",
+    "workflows/build.js と同じです。入力（ビルドと段）は build input の args を使います。",
+  ].join("\n"),
+  run: ({ args, operands }) => {
+    const { phase, scope } = target(args, operands);
+    const unit = scope.context === undefined ? phase : `${phase} ${scope.context.name}`;
+    const steps = fallbackSteps("HK", unit);
+    emit({ unit, steps }, () => steps.join("\n"));
   },
 });
 
